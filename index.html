@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=path1" />
+  <link rel="stylesheet" href="./styles.css?v=ach1000" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -59,6 +59,7 @@
     </div>
 
     <div class="hud-right">
+      <button class="hud-btn" id="btn-achievements" title="1,000 Achievements (T)">🏆 <span id="hud-ach-count">0/1000</span></button>
       <button class="hud-btn" id="btn-map" title="Toggle Underground Map (M)">🗺️ <kbd>M</kbd></button>
       <button class="hud-btn" id="btn-music" title="Toggle Relaxing Music">🎵</button>
       <button class="hud-btn" id="btn-mute" title="Mute / Unmute All Audio">🔊</button>
@@ -122,9 +123,9 @@
     </div>
   </div>
 
-  <!-- BUILDING MODAL (FUEL / SELL / SHOP / REPAIR / HQ) -->
+  <!-- BUILDING MODAL (FUEL / SELL / SHOP / REPAIR / HQ / ACHIEVEMENTS) -->
   <div id="building-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
+    <div id="bld-card" class="modal-card">
       <div class="modal-head">
         <h2 id="bld-title">BUILDING</h2>
         <button class="close-btn" id="btn-close-building">✕</button>
@@ -156,10 +157,11 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=path1"></script>
-  <script src="./js/audio.js?v=path1"></script>
-  <script src="./js/world.js?v=path1"></script>
-  <script src="./js/game.js?v=path1"></script>
-  <script src="./js/ui.js?v=path1"></script>
+  <script src="./js/config.js?v=ach1000"></script>
+  <script src="./js/achievements.js?v=ach1000"></script>
+  <script src="./js/audio.js?v=ach1000"></script>
+  <script src="./js/world.js?v=ach1000"></script>
+  <script src="./js/game.js?v=ach1000"></script>
+  <script src="./js/ui.js?v=ach1000"></script>
 </body>
 </html>

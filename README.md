@@ -5,8 +5,9 @@ A classic 2D pixel-art underground mining expedition built around fuel managemen
 - **Play Online (Free):** <https://antonbelski.github.io/deep-miner/>
 
 ## Features
-- **2,000-Row Mirrored Planet (`10,000 m`):** Dig through 11 distinct geological strata down to **Black Obsidian (`4,505 m–5,000 m`)**, breach the blazing **5×5 Planet Core at `5,000 m`**, and tunnel past it to emerge on the reversed **10,000 m Antipode Surface** (sky & clouds, no surface buildings).
-- **20 Minerals + 11 Drill Tiers:** Mine from **Coal** up to **Astral Heart (`$1,350,000`)** and unlock **Drill Lv.11 (`Planetary Core-Breaker`, `$152,000,000`)** to breach Black Obsidian and the Planet Core.
+- **2,000-Row Mirrored Planet (`10,000 m`):** Dig through 11 distinct geological strata down to `4,750 m`, cross **250 m of Black Obsidian (`4,755 m–5,000 m`)**, breach the centered blazing **5×5 Planet Core at `5,000 m`**, pass through another **250 m of Black Obsidian**, and tunnel back upward to the reversed **10,000 m Antipode Surface** (sky & clouds, no surface buildings).
+- **20 Minerals + Synchronized Planetary Rig Tiers:** Mine from **Coal** up to **Astral Heart (`$1,350,000`)** and unlock matching **Planetary** upgrades (`Drill Bit Lv.11` `$152,000,000`, `9000L Planetary Tank Lv.11` `$142,000,000`, `100-Slot Planetary Vault Lv.7` `$128,000,000`, `Planetary Hyper-Drive Lv.7` `$135,000,000`, `Planetary Aegis Lv.7` `$120,000,000`) — all reflected dynamically on your miner rig and garage border colors.
+- **1,000 Achievements Grid:** Track 1,000 logic-based achievements (`T` or HUD `🏆`) across 6 complexity color tiers with live hover inspection and automatic retroactive unlocks on existing saves.
 - **Symmetric Teleport Network:** Discover 9 teleports hidden every `~1,000 m` (`±200 m`, including `Core Gate #5` near `~5,000 m`) and track the single closest gate via **Teleport Locator** upgrades.
 - **Lightweight Web Engine:** Single `256×128` offscreen sprite atlas, cached `ImageData` minimap, compact RLE saves (~125 KB), dirty-checked DOM HUD updates, and idle/background CPU & audio suspension.
 - **Save Anywhere:** Automatic 1-second local auto-save, JSON export/import, and optional Cloud Save recovery codes in **Mining HQ (`Esc`)**.

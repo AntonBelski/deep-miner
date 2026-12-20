@@ -121,7 +121,7 @@
           for (let dc = 0; dc < w; dc++) {
             const c = cc + dc;
             const r = cr + dr;
-            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEffectiveRow(r) < 892) {
+            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEffectiveRow(r) < 942) {
               this.setCell(c, r, TILE.EMPTY, 0);
             }
           }
@@ -142,14 +142,14 @@
         this.setCell(sc, sr, TILE.MINERAL, sm);
       }
 
-      // 5. Place Boulders, Gas Pockets & Lava Pockets (mirrored, excluding Black Obsidian & Core)
+      // 5. Place Boulders, Gas Pockets & Lava Pockets (mirrored, excluding Black Obsidian 4,755m+ & Core)
       for (let r = 34; r < this.rows - 2; r++) {
         const effR = getEffectiveRow(r);
-        if (effR < 34 || effR >= 900) continue;
+        if (effR < 34 || effR >= 950) continue;
         for (let c = 1; c < this.cols - 1; c++) {
           if (this.getType(c, r) !== TILE.DIRT) continue;
           const p = rand();
-          const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 900) * 0.08);
+          const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 950) * 0.08);
           if (p < boulderChance) {
             this.setCell(c, r, TILE.BOULDER, 0);
           } else if (effR >= 105 && p < boulderChance + 0.018) {
@@ -164,7 +164,7 @@
       for (let k = 0; k < 55; k++) {
         const rr = 22 + Math.floor(rand() * (this.rows - 45));
         const effR = getEffectiveRow(rr);
-        if (effR >= 895) continue;
+        if (effR >= 945) continue;
         const rc = 2 + Math.floor(rand() * (this.cols - 4));
         if (this.getType(rc, rr) !== TILE.DIRT) continue;
         const rTier = effR < 180 ? 1 : effR < 460 ? 2 : 3;
@@ -210,8 +210,8 @@
     populateMinerals(rand) {
       for (let r = 1; r < this.rows - 1; r++) {
         const effR = getEffectiveRow(r);
-        if (effR >= 900) continue; // Pure Black Obsidian guards 4,505m..5,000m Core
-        const depthFrac = Math.max(0, Math.min(1, effR / 899));
+        if (effR >= 950) continue; // Pure Black Obsidian guards 4,755m..5,000m Core
+        const depthFrac = Math.max(0, Math.min(1, effR / 949));
         const targetTileFreq = 0.026 + depthFrac * 0.032;
 
         const pool = [];

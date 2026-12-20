@@ -4,6 +4,7 @@
   const C = window.MinerApp.Config;
   const sound = window.MinerApp.soundEngine;
   const MinerGame = window.MinerApp.MinerGame;
+  const Ach = window.MinerApp.Achievements;
 
   const {
     TILE_SIZE,
@@ -16,6 +17,7 @@
     MISSIONS,
     TELEPORT_GATES,
     getStratumForRow,
+    getUpgradeFamily,
   } = C;
 
   const FUEL_PRICE_PER_LITER = 3.0;
@@ -26,9 +28,14 @@
 
   let activeShopTab = "upgrades";
   let currentBuildingId = null;
+  let achFilterStatus = "all";
+  let achFilterCat = "all";
+  let achFilterTier = "all";
+  let achSelectedIdx = 0;
 
   const welcomeModal = document.getElementById("welcome-modal");
   const buildingModal = document.getElementById("building-modal");
+  const bldCard = document.getElementById("bld-card");
   const deathModal = document.getElementById("death-modal");
   const victoryModal = document.getElementById("victory-modal");
   const bldTitle = document.getElementById("bld-title");
@@ -48,6 +55,7 @@
     heatRow: document.getElementById("heat-row"),
     heatFill: document.getElementById("heat-fill"),
     heat: document.getElementById("hud-heat"),
+    achCount: document.getElementById("hud-ach-count"),
     btnMute: document.getElementById("btn-mute"),
     btnMusic: document.getElementById("btn-music"),
     saveBadge: document.getElementById("hud-save-badge"),
@@ -237,6 +245,14 @@
       HUD.btnMusic.classList.toggle("dim", !sound.musicEnabled);
     }
 
+    if (HUD.achCount) {
+      const achTxt = `${game.achUnlockedCount}/1000`;
+      if (hudCache.achTxt !== achTxt) {
+        hudCache.achTxt = achTxt;
+        HUD.achCount.textContent = achTxt;
+      }
+    }
+
     if (HUD.saveBadge) {
       let badgeTxt;
       let isTest = false;
@@ -325,9 +341,11 @@
     }
     st.money += totalVal;
     st.totalEarned += totalVal;
+    st.maxSaleValue = Math.max(st.maxSaleValue || 0, totalVal);
     st.cargo = [];
     sound.playCash();
     game.checkMissions();
+    game.checkAchievements(false);
     game.markSaveDirty();
     game.saveNow();
     refreshHUD();
@@ -386,6 +404,7 @@
     game.modalOpen = true;
     game.keys = {};
     game.clearPathState();
+    bldCard.classList.toggle("wide-ach", id === "achievements");
     buildingModal.classList.remove("hidden");
     renderBuildingModal();
     wakeLoop();
@@ -393,7 +412,9 @@
 
   function closeBuildingModal() {
     currentBuildingId = null;
+    buildingModal.classList.remove("hidden");
     buildingModal.classList.add("hidden");
+    bldCard.classList.remove("wide-ach");
     bldBody.innerHTML = "";
     game.modalOpen = false;
     game.paused =
@@ -509,10 +530,11 @@
             const lv = st.upgrades[tr.id] || 0;
             const cur = tr.tiers[lv];
             const next = tr.tiers[lv + 1];
-            const maxLv = tr.tiers.length - 1;
+            const curFam = getUpgradeFamily(tr.id, lv);
+            const nextFam = next ? getUpgradeFamily(tr.id, lv + 1) : null;
             const pips = tr.tiers
               .slice(1)
-              .map((_, idx) => `<span class="pip ${idx < lv ? "filled" : ""}"></span>`)
+              .map((_, idx) => `<span class="pip ${idx < lv ? "filled" : ""}" style="${idx < lv ? `background:${curFam.color}` : ""}"></span>`)
               .join("");
 
             const unlockHint =
@@ -525,7 +547,7 @@
                 : "";
             const cargoHint =
               tr.id === "cargo"
-                ? `<br/><span style="color:#fbbf24">Cargo Capacity: ${cur.capacity} slots${next ? ` → ${next.capacity} slots` : " (MAX 30)"}</span>`
+                ? `<br/><span style="color:#fbbf24">Cargo Capacity: ${cur.capacity} slots${next ? ` → ${next.capacity} slots` : " (MAX 100)"}</span>`
                 : "";
             const engineHint =
               tr.id === "engine"
@@ -541,16 +563,16 @@
                 : "";
 
             return `
-              <div class="row-card">
+              <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
-                  <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})</h4>
+                  <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
                   <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${mapHint}${tpHint}</p>
                   <div class="pip-bar">${pips}</div>
                 </div>
                 ${
                   next
-                    ? `<button class="cta-btn primary" data-upg="${tr.id}" ${st.money < next.cost ? "disabled" : ""}>${next.name}<br/>$${next.cost.toLocaleString()}</button>`
-                    : `<strong style="color:#4ade80">MAXED</strong>`
+                    ? `<button class="cta-btn primary" data-upg="${tr.id}" style="border-color:${nextFam.color};" ${st.money < next.cost ? "disabled" : ""}>${next.name}<br/>$${next.cost.toLocaleString()}</button>`
+                    : `<strong style="color:${curFam.color}">MAXED</strong>`
                 }
               </div>
             `;
@@ -573,6 +595,7 @@
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();
             sound.playUpgrade();
+            game.checkAchievements(false);
             game.saveNow();
             refreshHUD();
             renderBuildingModal();
@@ -604,6 +627,7 @@
             }
             st.money -= c.cost;
             st.consumables[cid] = (st.consumables[cid] || 0) + 1;
+            game.checkAchievements(false);
             game.markSaveDirty();
             sound.playCash();
             game.saveNow();
@@ -644,7 +668,8 @@
             <h4>Expedition Stats${st.planetCoreBroken ? ' · <span style="color:#fde047">🏆 CORE CONQUERED</span>' : ""}</h4>
             <p>Max Depth: ${st.maxDepthM}m · Blocks Dug: ${st.blocksDug.toLocaleString()} · Lifetime Earned: $${st.totalEarned.toLocaleString()} · Rescues: ${st.deaths}</p>
           </div>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="cta-btn primary" id="act-open-ach">🏆 ${game.achUnlockedCount}/1000</button>
             <button class="cta-btn" id="act-save-now">💾 SAVE NOW</button>
             <button class="cta-btn" id="act-reset-mine" style="border-color:#ef4444;color:#fca5a5;">🔄 NEW MINE</button>
           </div>
@@ -707,6 +732,8 @@
           `;
         }).join("")}
       `;
+
+      document.getElementById("act-open-ach").onclick = () => openBuilding("achievements");
 
       document.getElementById("act-save-now").onclick = () => {
         if (IS_TEST_MODE) {
@@ -961,6 +988,122 @@
           refreshHUD();
         };
       });
+    } else if (currentBuildingId === "achievements") {
+      game.checkAchievements(true);
+      const totalAch = Ach.ACHIEVEMENTS.length;
+      const doneAch = game.achUnlockedCount;
+      bldTitle.textContent = `🏆 ACHIEVEMENTS (${doneAch} / ${totalAch})`;
+
+      const agg = Ach.computeAggregates(st);
+      const filtered = [];
+      for (let i = 0; i < Ach.ACHIEVEMENTS.length; i++) {
+        const a = Ach.ACHIEVEMENTS[i];
+        const unlocked = Ach.isUnlocked(game.achBits, a.idx);
+        if (achFilterStatus === "done" && !unlocked) continue;
+        if (achFilterStatus === "locked" && unlocked) continue;
+        if (achFilterCat !== "all" && a.cat !== achFilterCat) continue;
+        if (achFilterTier !== "all" && String(a.tier) !== achFilterTier) continue;
+        filtered.push(a);
+      }
+
+      if (filtered.length > 0 && !filtered.some((a) => a.idx === achSelectedIdx)) {
+        achSelectedIdx = filtered[0].idx;
+      }
+
+      const legendHtml = [1, 2, 3, 4, 5, 6]
+        .map((t) => {
+          const ti = Ach.ACH_TIERS[t];
+          return `<span class="ach-leg-item"><span class="ach-leg-dot" style="background:${ti.color};"></span>${ti.name}</span>`;
+        })
+        .join("");
+
+      const squaresHtml = filtered
+        .map((a) => {
+          const done = Ach.isUnlocked(game.achBits, a.idx);
+          const sel = a.idx === achSelectedIdx ? " selected" : "";
+          return `<div class="ach-sq${done ? ` done t${a.tier}` : ""}${sel}" data-ach="${a.idx}" title="#${a.idx + 1}: ${a.name}"></div>`;
+        })
+        .join("");
+
+      bldBody.innerHTML = `
+        <div class="ach-summary">
+          <div><strong style="color:#facc15">${doneAch.toLocaleString()} / ${totalAch.toLocaleString()}</strong> Completed (${((doneAch / totalAch) * 100).toFixed(1)}%) · Showing <strong>${filtered.length}</strong></div>
+          <div class="ach-legend">
+            <span class="ach-leg-item"><span class="ach-leg-dot" style="background:#1e293b;"></span>Locked</span>
+            ${legendHtml}
+          </div>
+        </div>
+        <div class="ach-filters">
+          <select id="ach-filter-status" class="ach-select">
+            <option value="all"${achFilterStatus === "all" ? " selected" : ""}>All Status</option>
+            <option value="done"${achFilterStatus === "done" ? " selected" : ""}>Completed (${doneAch})</option>
+            <option value="locked"${achFilterStatus === "locked" ? " selected" : ""}>Locked (${totalAch - doneAch})</option>
+          </select>
+          <select id="ach-filter-cat" class="ach-select">
+            ${Ach.ACH_CATEGORIES.map((c) => `<option value="${c.id}"${achFilterCat === c.id ? " selected" : ""}>${c.label}</option>`).join("")}
+          </select>
+          <select id="ach-filter-tier" class="ach-select">
+            <option value="all"${achFilterTier === "all" ? " selected" : ""}>All Complexities</option>
+            ${[1, 2, 3, 4, 5, 6].map((t) => `<option value="${t}"${achFilterTier === String(t) ? " selected" : ""}>Tier ${t}: ${Ach.ACH_TIERS[t].name}</option>`).join("")}
+          </select>
+        </div>
+        <div id="ach-detail" class="ach-detail-bar"></div>
+        <div id="ach-grid" class="ach-grid">
+          ${squaresHtml || `<div style="grid-column:1/-1;color:#94a3b8;text-align:center;padding:16px;">No achievements match the selected filters.</div>`}
+        </div>
+      `;
+
+      const detailEl = document.getElementById("ach-detail");
+      const updateDetail = (idx) => {
+        const a = Ach.ACHIEVEMENTS[idx];
+        if (!a) {
+          detailEl.innerHTML = `<div class="ach-detail-desc">Hover or click any square below to inspect achievement details.</div>`;
+          return;
+        }
+        const done = Ach.isUnlocked(game.achBits, idx);
+        const ti = Ach.ACH_TIERS[a.tier];
+        const prog = Ach.getProgress(st, idx, agg);
+        detailEl.style.borderColor = done ? ti.color : "#475569";
+        detailEl.innerHTML = `
+          <div class="ach-detail-top">
+            <div>
+              <strong style="color:${done ? ti.text : "#f8fafc"}">#${idx + 1} · ${a.name}</strong>
+              <span class="ach-tier-badge" style="color:${ti.text};border-color:${ti.color};margin-left:6px;">${ti.name}</span>
+            </div>
+            <span style="font-size:12px;font-weight:900;color:${done ? "#4ade80" : "#94a3b8"}">${done ? "✅ COMPLETED" : `🔒 ${prog.cur.toLocaleString()} / ${prog.target.toLocaleString()}`}</span>
+          </div>
+          <div class="ach-detail-desc">${a.desc}</div>
+        `;
+      };
+      updateDetail(achSelectedIdx);
+
+      document.getElementById("ach-filter-status").onchange = (e) => {
+        achFilterStatus = e.target.value;
+        renderBuildingModal();
+      };
+      document.getElementById("ach-filter-cat").onchange = (e) => {
+        achFilterCat = e.target.value;
+        renderBuildingModal();
+      };
+      document.getElementById("ach-filter-tier").onchange = (e) => {
+        achFilterTier = e.target.value;
+        renderBuildingModal();
+      };
+
+      const gridEl = document.getElementById("ach-grid");
+      const onSquareInspect = (e) => {
+        const sq = e.target.closest(".ach-sq");
+        if (!sq) return;
+        const idx = Number(sq.dataset.ach);
+        if (idx === achSelectedIdx && e.type === "mouseover") return;
+        const prev = gridEl.querySelector(".ach-sq.selected");
+        if (prev) prev.classList.remove("selected");
+        sq.classList.add("selected");
+        achSelectedIdx = idx;
+        updateDetail(idx);
+      };
+      gridEl.addEventListener("mouseover", onSquareInspect);
+      gridEl.addEventListener("click", onSquareInspect);
     }
   }
 
@@ -1049,6 +1192,10 @@
       wakeLoop();
       return;
     }
+    if (e.code === "KeyT" && !e.repeat) {
+      openBuilding("achievements");
+      return;
+    }
     if ((e.code === "KeyE" || e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) {
       if (game.player.nearBuilding) {
         e.preventDefault();
@@ -1125,6 +1272,11 @@
   document.getElementById("building-prompt").onclick = () => {
     sound.unlock();
     if (game.player.nearBuilding) openBuilding(game.player.nearBuilding.id);
+  };
+  document.getElementById("btn-achievements").onclick = () => {
+    sound.unlock();
+    if (!buildingModal.classList.contains("hidden") && currentBuildingId === "achievements") closeBuildingModal();
+    else openBuilding("achievements");
   };
   document.getElementById("btn-close-building").onclick = closeBuildingModal;
   document.getElementById("btn-map").onclick = () => {
@@ -1250,6 +1402,8 @@
       particles: game.particles.length,
       floatingTexts: game.floatingTexts.length,
       statsHits: game._statsHits,
+      achievementsTotal: Ach.ACHIEVEMENTS.length,
+      achievementsUnlocked: game.achUnlockedCount,
     }),
     openBuilding,
     closeBuildingModal,

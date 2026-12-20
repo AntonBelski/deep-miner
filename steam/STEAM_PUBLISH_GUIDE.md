@@ -11,7 +11,7 @@ Because Steam publishing involves identity/tax/bank onboarding, Valve's one-time
 2. Reserve your App in Steamworks to obtain:
    - Your **AppID** (e.g. `1234560`)
    - Windows Depot ID (usually `AppID + 1`) & macOS Depot ID (usually `AppID + 2`)
-3. In Steamworks → **Stats & Achievements → Achievements**, create an achievement with API Name **`CORE_BREAKER`** (the game automatically calls `window.SteamBridge.unlockAchievement("CORE_BREAKER")` when the player destroys the red center of the 5×5 Planet Core at `5,000 m`).
+3. In Steamworks → **Stats & Achievements → Achievements**, create an achievement with API Name **`CORE_BREAKER`** (the game automatically calls `window.SteamBridge.unlockAchievement("CORE_BREAKER")` when the player destroys the red center of the 5×5 Planet Core at `5,000 m`). Note that Valve limits new Steamworks titles to 100 Steam-hosted achievements until Store Profile Features unlock, while the full **1,000-achievement pixel grid** works completely offline and online inside the desktop build.
 4. Optional (**Steam Cloud**): Under **Cloud → Auto-Cloud**, add Electron's Chromium `Local Storage` folder for `deep-miner` (`com.antonbelski.deepminer`) so Steam syncs saves automatically across PCs.
 
 ---

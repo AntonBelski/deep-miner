@@ -5,7 +5,7 @@
   const GRID_COLS = 42;
   const GRID_ROWS = 2000;
   const METERS_PER_ROW = 5;
-  const CORE_CENTER = { col: 20, row: 999 };
+  const CORE_CENTER = { col: Math.floor((GRID_COLS - 1) / 2), row: 999 };
   const SAVE_KEY = "deep_miner_pixel_hard_v3";
   const BACKUP_SAVE_KEY = "deep_miner_pixel_hard_v3_backup";
   const AUDIO_PREFS_KEY = "deep_miner_audio_prefs_v1";
@@ -170,7 +170,7 @@
       id: "singularity",
       name: "Astral Singularity",
       rowStart: 740,
-      rowEnd: 899,
+      rowEnd: 949,
       minDrillLv: 10,
       hardness: 76.0,
       fill: "#220c3b",
@@ -182,7 +182,7 @@
     {
       id: "black_obsidian",
       name: "Black Obsidian",
-      rowStart: 900,
+      rowStart: 950,
       rowEnd: 999,
       minDrillLv: 11,
       hardness: 115.0,
@@ -448,7 +448,7 @@
       value: 250000,
       minDrillLv: 9,
       minRow: 580,
-      maxRow: 830,
+      maxRow: 880,
       weight: 6,
       veinSize: 2,
       hardnessMult: 3.8,
@@ -464,7 +464,7 @@
       value: 420000,
       minDrillLv: 9,
       minRow: 650,
-      maxRow: 870,
+      maxRow: 920,
       weight: 5,
       veinSize: 2,
       hardnessMult: 5.0,
@@ -480,7 +480,7 @@
       value: 720000,
       minDrillLv: 10,
       minRow: 740,
-      maxRow: 899,
+      maxRow: 949,
       weight: 5,
       veinSize: 1,
       hardnessMult: 7.2,
@@ -496,7 +496,7 @@
       value: 1350000,
       minDrillLv: 10,
       minRow: 770,
-      maxRow: 899,
+      maxRow: 949,
       weight: 4,
       veinSize: 1,
       hardnessMult: 12.0,
@@ -577,6 +577,21 @@
     },
   ];
 
+  const UPGRADE_FAMILIES = {
+    starter: { id: "starter", label: "Starter", color: "#94a3b8", windowColor: "#334155", shineColor: "#e2e8f0" },
+    iron: { id: "iron", label: "Iron", color: "#cbd5e1", windowColor: "#475569", shineColor: "#ffffff" },
+    bronze: { id: "bronze", label: "Bronze", color: "#f97316", windowColor: "#9a3412", shineColor: "#fed7aa" },
+    titanium: { id: "titanium", label: "Titanium", color: "#facc15", windowColor: "#a16207", shineColor: "#fef9c3" },
+    sapphire: { id: "sapphire", label: "Sapphire", color: "#38bdf8", windowColor: "#0369a1", shineColor: "#bae6fd" },
+    diamond: { id: "diamond", label: "Diamond", color: "#22d3ee", windowColor: "#0e7490", shineColor: "#cffafe" },
+    plasma: { id: "plasma", label: "Plasma", color: "#4ade80", windowColor: "#15803d", shineColor: "#dcfce7" },
+    quantum: { id: "quantum", label: "Quantum", color: "#a855f7", windowColor: "#581c87", shineColor: "#f3e8ff" },
+    void: { id: "void", label: "Void", color: "#818cf8", windowColor: "#312e81", shineColor: "#e0e7ff" },
+    neutron: { id: "neutron", label: "Neutron", color: "#fb7185", windowColor: "#9f1239", shineColor: "#ffe4e6" },
+    singularity: { id: "singularity", label: "Singularity", color: "#ec4899", windowColor: "#831843", shineColor: "#fce7f3" },
+    planetary: { id: "planetary", label: "Planetary", color: "#ffffff", windowColor: "#475569", shineColor: "#bae6fd" },
+  };
+
   const UPGRADE_TRACKS = {
     drill: {
       id: "drill",
@@ -584,18 +599,18 @@
       icon: "⚙️",
       desc: "Unlocks harder rock strata, deeper minerals, and faster drilling.",
       tiers: [
-        { name: "Rusty Auger", cost: 0, speed: 0.95, boulder: false, unlocks: "Coal & Topsoil" },
-        { name: "Iron Spiral", cost: 380, speed: 1.75, boulder: false, unlocks: "Bronze, Iron & Sandstone" },
-        { name: "Bronze Carbide", cost: 1650, speed: 2.95, boulder: false, unlocks: "Silver, Gold & Granite" },
-        { name: "Titanium Teeth", cost: 6200, speed: 4.85, boulder: true, unlocks: "Sapphire, Platinum, Basalt & Boulders" },
-        { name: "Sapphire Cutter", cost: 22000, speed: 7.8, boulder: true, unlocks: "Emerald, Ruby & Obsidian" },
-        { name: "Diamond Bore", cost: 78000, speed: 12.5, boulder: true, unlocks: "Diamond, Uranium & Magma Mantle" },
-        { name: "Plasma Grinder", cost: 260000, speed: 20.0, boulder: true, unlocks: "Core Crystal & Abyssal Crust" },
-        { name: "Quantum Laser", cost: 750000, speed: 30.0, boulder: true, unlocks: "Flux Amethyst, Solar Topaz & Tectonic Rift" },
-        { name: "Void Disruptor", cost: 2100000, speed: 44.0, boulder: true, unlocks: "Void Opal, Crimson Bismuth & Molten Core" },
-        { name: "Neutron Crusher", cost: 5800000, speed: 62.0, boulder: true, unlocks: "Aether Quartz & Chronos Shard" },
-        { name: "Singularity Drill", cost: 16000000, speed: 85.0, boulder: true, unlocks: "Astral Singularity (3,705m), Nova Prism & Astral Heart" },
-        { name: "Planetary Core-Breaker", cost: 152000000, speed: 900.0, boulder: true, unlocks: "Black Obsidian (4,505m) & 5×5 Planet Core (5,000m)" },
+        { name: "Starter Auger", cost: 0, speed: 0.95, boulder: false, family: "starter", unlocks: "Coal & Topsoil" },
+        { name: "Iron Drill", cost: 380, speed: 1.75, boulder: false, family: "iron", unlocks: "Bronze, Iron & Sandstone" },
+        { name: "Bronze Drill", cost: 1650, speed: 2.95, boulder: false, family: "bronze", unlocks: "Silver, Gold & Granite" },
+        { name: "Titanium Drill", cost: 6200, speed: 4.85, boulder: true, family: "titanium", unlocks: "Sapphire, Platinum, Basalt & Boulders" },
+        { name: "Sapphire Drill", cost: 22000, speed: 7.8, boulder: true, family: "sapphire", unlocks: "Emerald, Ruby & Obsidian" },
+        { name: "Diamond Drill", cost: 78000, speed: 12.5, boulder: true, family: "diamond", unlocks: "Diamond, Uranium & Magma Mantle" },
+        { name: "Plasma Drill", cost: 260000, speed: 20.0, boulder: true, family: "plasma", unlocks: "Core Crystal & Abyssal Crust" },
+        { name: "Quantum Drill", cost: 750000, speed: 30.0, boulder: true, family: "quantum", unlocks: "Flux Amethyst, Solar Topaz & Tectonic Rift" },
+        { name: "Void Drill", cost: 2100000, speed: 44.0, boulder: true, family: "void", unlocks: "Void Opal, Crimson Bismuth & Molten Core" },
+        { name: "Neutron Drill", cost: 5800000, speed: 62.0, boulder: true, family: "neutron", unlocks: "Aether Quartz & Chronos Shard" },
+        { name: "Singularity Drill", cost: 16000000, speed: 85.0, boulder: true, family: "singularity", unlocks: "Astral Singularity (3,705m), Nova Prism & Astral Heart" },
+        { name: "Planetary Core-Breaker", cost: 152000000, speed: 900.0, boulder: true, family: "planetary", unlocks: "Black Obsidian (4,755m) & 5×5 Planet Core (5,000m)" },
       ],
     },
     fuel: {
@@ -604,32 +619,34 @@
       icon: "⛽",
       desc: "Extends underground expedition range before you must return.",
       tiers: [
-        { name: "14L Canister", cost: 0, maxFuel: 14 },
-        { name: "24L Twin Tank", cost: 320, maxFuel: 24 },
-        { name: "38L Industrial Drum", cost: 1350, maxFuel: 38 },
-        { name: "60L Deep Cell", cost: 5000, maxFuel: 60 },
-        { name: "92L Cryo Tank", cost: 17500, maxFuel: 92 },
-        { name: "140L Fusion Tank", cost: 62000, maxFuel: 140 },
-        { name: "210L Quantum Core", cost: 210000, maxFuel: 210 },
-        { name: "330L Plasma Reservoir", cost: 620000, maxFuel: 330 },
-        { name: "510L Antimatter Cell", cost: 1800000, maxFuel: 510 },
-        { name: "780L Void Reactor", cost: 4900000, maxFuel: 780 },
-        { name: "1200L Singularity Tank", cost: 13500000, maxFuel: 1200 },
+        { name: "14L Starter Tank", cost: 0, maxFuel: 14, family: "starter" },
+        { name: "24L Iron Tank", cost: 320, maxFuel: 24, family: "iron" },
+        { name: "38L Bronze Tank", cost: 1350, maxFuel: 38, family: "bronze" },
+        { name: "60L Titanium Tank", cost: 5000, maxFuel: 60, family: "titanium" },
+        { name: "92L Sapphire Tank", cost: 17500, maxFuel: 92, family: "sapphire" },
+        { name: "140L Diamond Tank", cost: 62000, maxFuel: 140, family: "diamond" },
+        { name: "210L Plasma Tank", cost: 210000, maxFuel: 210, family: "plasma" },
+        { name: "330L Quantum Tank", cost: 620000, maxFuel: 330, family: "quantum" },
+        { name: "510L Void Tank", cost: 1800000, maxFuel: 510, family: "void" },
+        { name: "780L Neutron Tank", cost: 4900000, maxFuel: 780, family: "neutron" },
+        { name: "1200L Singularity Tank", cost: 13500000, maxFuel: 1200, family: "singularity" },
+        { name: "9000L Planetary Tank", cost: 142000000, maxFuel: 9000, family: "planetary" },
       ],
     },
     cargo: {
       id: "cargo",
       name: "Cargo Bay",
       icon: "📦",
-      desc: "Holds more mined minerals per trip (max 30 slots).",
+      desc: "Holds more mined minerals per trip (up to 100 slots).",
       tiers: [
-        { name: "5-Slot Hopper", cost: 0, capacity: 5 },
-        { name: "8-Slot Bin", cost: 340, capacity: 8 },
-        { name: "12-Slot Crate", cost: 1450, capacity: 12 },
-        { name: "16-Slot Container", cost: 5400, capacity: 16 },
-        { name: "20-Slot Ore Hauler", cost: 19000, capacity: 20 },
-        { name: "25-Slot Vault Bay", cost: 66000, capacity: 25 },
-        { name: "30-Slot Leviathan", cost: 220000, capacity: 30 },
+        { name: "5-Slot Starter Hopper", cost: 0, capacity: 5, family: "starter" },
+        { name: "8-Slot Iron Bin", cost: 340, capacity: 8, family: "iron" },
+        { name: "12-Slot Bronze Crate", cost: 1450, capacity: 12, family: "bronze" },
+        { name: "16-Slot Titanium Bay", cost: 5400, capacity: 16, family: "titanium" },
+        { name: "20-Slot Diamond Bay", cost: 19000, capacity: 20, family: "diamond" },
+        { name: "25-Slot Quantum Bay", cost: 66000, capacity: 25, family: "quantum" },
+        { name: "30-Slot Singularity Vault", cost: 220000, capacity: 30, family: "singularity" },
+        { name: "100-Slot Planetary Vault", cost: 128000000, capacity: 100, family: "planetary" },
       ],
     },
     engine: {
@@ -638,13 +655,14 @@
       icon: "⚙️",
       desc: "Speeds up underground tunnel travel & saves fuel (top base speed unchanged).",
       tiers: [
-        { name: "Coal Motor", cost: 0, moveSpeed: 1.0, surfaceSpeed: 1.0, fuelEff: 1.0 },
-        { name: "Diesel V4", cost: 420, moveSpeed: 1.55, surfaceSpeed: 1.35, fuelEff: 1.12 },
-        { name: "Turbo Drive", cost: 1750, moveSpeed: 2.3, surfaceSpeed: 1.8, fuelEff: 1.26 },
-        { name: "Twin Torque", cost: 6500, moveSpeed: 3.35, surfaceSpeed: 2.4, fuelEff: 1.42 },
-        { name: "Track Overdrive", cost: 23000, moveSpeed: 4.75, surfaceSpeed: 3.2, fuelEff: 1.62 },
-        { name: "Ion Gearbox", cost: 82000, moveSpeed: 6.55, surfaceSpeed: 4.2, fuelEff: 1.85 },
-        { name: "Hyper Crawler", cost: 275000, moveSpeed: 8.8, surfaceSpeed: 5.4, fuelEff: 2.15 },
+        { name: "Starter Motor", cost: 0, moveSpeed: 1.0, surfaceSpeed: 1.0, fuelEff: 1.0, family: "starter" },
+        { name: "Iron Drive", cost: 420, moveSpeed: 1.55, surfaceSpeed: 1.35, fuelEff: 1.12, family: "iron" },
+        { name: "Bronze Drive", cost: 1750, moveSpeed: 2.3, surfaceSpeed: 1.8, fuelEff: 1.26, family: "bronze" },
+        { name: "Titanium Drive", cost: 6500, moveSpeed: 3.35, surfaceSpeed: 2.4, fuelEff: 1.42, family: "titanium" },
+        { name: "Diamond Drive", cost: 23000, moveSpeed: 4.75, surfaceSpeed: 3.2, fuelEff: 1.62, family: "diamond" },
+        { name: "Quantum Drive", cost: 82000, moveSpeed: 6.55, surfaceSpeed: 4.2, fuelEff: 1.85, family: "quantum" },
+        { name: "Singularity Drive", cost: 275000, moveSpeed: 8.8, surfaceSpeed: 5.4, fuelEff: 2.15, family: "singularity" },
+        { name: "Planetary Hyper-Drive", cost: 135000000, moveSpeed: 14.5, surfaceSpeed: 5.4, fuelEff: 3.2, family: "planetary" },
       ],
     },
     hull: {
@@ -653,13 +671,14 @@
       icon: "🛡️",
       desc: "Protects your rig against underground gas pockets, lava, and heat.",
       tiers: [
-        { name: "Sheet Steel", cost: 0, maxHull: 25 },
-        { name: "Riveted Iron", cost: 360, maxHull: 45 },
-        { name: "Reinforced Alloy", cost: 1500, maxHull: 80 },
-        { name: "Titanium Plating", cost: 5600, maxHull: 135 },
-        { name: "Ceramic Composite", cost: 19500, maxHull: 220 },
-        { name: "Tungsten Shell", cost: 68000, maxHull: 360 },
-        { name: "Unobtanium Chassis", cost: 230000, maxHull: 560 },
+        { name: "Starter Hull", cost: 0, maxHull: 25, family: "starter" },
+        { name: "Iron Hull", cost: 360, maxHull: 45, family: "iron" },
+        { name: "Bronze Hull", cost: 1500, maxHull: 80, family: "bronze" },
+        { name: "Titanium Hull", cost: 5600, maxHull: 135, family: "titanium" },
+        { name: "Diamond Hull", cost: 19500, maxHull: 220, family: "diamond" },
+        { name: "Quantum Hull", cost: 68000, maxHull: 360, family: "quantum" },
+        { name: "Singularity Hull", cost: 230000, maxHull: 560, family: "singularity" },
+        { name: "Planetary Aegis", cost: 120000000, maxHull: 1500, family: "planetary" },
       ],
     },
     cooler: {
@@ -668,13 +687,13 @@
       icon: "❄️",
       desc: "Prevents overheating in Obsidian, Mantle, and Core depths.",
       tiers: [
-        { name: "Air Vents", cost: 0, safeDepth: 650, lavaMult: 1.0 },
-        { name: "Copper Pipes", cost: 900, safeDepth: 1150, lavaMult: 0.85 },
-        { name: "Freon Coils", cost: 3600, safeDepth: 1800, lavaMult: 0.7 },
-        { name: "Liquid Nitrogen", cost: 13500, safeDepth: 2550, lavaMult: 0.55 },
-        { name: "Cryo Jacket", cost: 46000, safeDepth: 3400, lavaMult: 0.4 },
-        { name: "Phase Sink", cost: 145000, safeDepth: 4300, lavaMult: 0.25 },
-        { name: "Zero-K Shield", cost: 380000, safeDepth: 5200, lavaMult: 0.15 },
+        { name: "Starter Air Vents", cost: 0, safeDepth: 650, lavaMult: 1.0, family: "starter" },
+        { name: "Bronze Coils", cost: 900, safeDepth: 1150, lavaMult: 0.85, family: "bronze" },
+        { name: "Titanium Radiator", cost: 3600, safeDepth: 1800, lavaMult: 0.7, family: "titanium" },
+        { name: "Sapphire Cryo Pipes", cost: 13500, safeDepth: 2550, lavaMult: 0.55, family: "sapphire" },
+        { name: "Diamond Cryo Jacket", cost: 46000, safeDepth: 3400, lavaMult: 0.4, family: "diamond" },
+        { name: "Quantum Phase Sink", cost: 145000, safeDepth: 4300, lavaMult: 0.25, family: "quantum" },
+        { name: "Singularity Zero-K Shield", cost: 380000, safeDepth: 5200, lavaMult: 0.15, family: "singularity" },
       ],
     },
     mapRange: {
@@ -683,13 +702,13 @@
       icon: "🗺️",
       desc: "Controls how far past your screen you can see on the underground map [M].",
       tiers: [
-        { name: "Screen View", cost: 0, extraTiles: 0, summary: "Shows only what fits on your screen" },
-        { name: "Scout Optics (+6 sq)", cost: 400, extraTiles: 6, summary: "+6 squares (+30m) beyond screen" },
-        { name: "Survey Lens (+14 sq)", cost: 1600, extraTiles: 14, summary: "+14 squares (+70m) beyond screen" },
-        { name: "Cartographer (+26 sq)", cost: 5800, extraTiles: 26, summary: "+26 squares (+130m) beyond screen" },
-        { name: "Deep Radar Map (+44 sq)", cost: 20000, extraTiles: 44, summary: "+44 squares (+220m) beyond screen" },
-        { name: "Mantle Satellite (+75 sq)", cost: 70000, extraTiles: 75, summary: "+75 squares (+375m) beyond screen" },
-        { name: "Planetary Scan (Full)", cost: 220000, extraTiles: 2200, summary: "Reveals the entire planet!" },
+        { name: "Starter Screen View", cost: 0, extraTiles: 0, family: "starter", summary: "Shows only what fits on your screen" },
+        { name: "Iron Scout Optics (+6 sq)", cost: 400, extraTiles: 6, family: "iron", summary: "+6 squares (+30m) beyond screen" },
+        { name: "Bronze Survey Lens (+14 sq)", cost: 1600, extraTiles: 14, family: "bronze", summary: "+14 squares (+70m) beyond screen" },
+        { name: "Titanium Cartographer (+26 sq)", cost: 5800, extraTiles: 26, family: "titanium", summary: "+26 squares (+130m) beyond screen" },
+        { name: "Diamond Deep Radar (+44 sq)", cost: 20000, extraTiles: 44, family: "diamond", summary: "+44 squares (+220m) beyond screen" },
+        { name: "Quantum Satellite (+75 sq)", cost: 70000, extraTiles: 75, family: "quantum", summary: "+75 squares (+375m) beyond screen" },
+        { name: "Singularity Full Scan", cost: 220000, extraTiles: 2200, family: "singularity", summary: "Reveals the entire planet!" },
       ],
     },
     tpScanner: {
@@ -698,12 +717,12 @@
       icon: "🌀",
       desc: "Shows a map-edge navigation dot & distance to whichever symmetric teleport gate is closest.",
       tiers: [
-        { name: "No Locator", cost: 0, maxGate: 0, summary: "No teleport hints on map" },
-        { name: "1,000m / 9,000m Beacon", cost: 2200, maxGate: 1, summary: "Tracks closest of ~1,000m & ~9,000m Gates" },
-        { name: "2,000m / 8,000m Beacon", cost: 12000, maxGate: 2, summary: "Adds ~2,000m & ~8,000m Gates" },
-        { name: "3,000m / 7,000m Beacon", cost: 48000, maxGate: 3, summary: "Adds ~3,000m & ~7,000m Gates" },
-        { name: "4,000m / 6,000m Beacon", cost: 150000, maxGate: 4, summary: "Adds ~4,000m & ~6,000m Gates" },
-        { name: "5,000m Core Beacon", cost: 650000, maxGate: 5, summary: "Adds ~5,000m Core Gate (tracks closest of all 9)" },
+        { name: "No Locator", cost: 0, maxGate: 0, family: "starter", summary: "No teleport hints on map" },
+        { name: "Bronze 1,000m Beacon", cost: 2200, maxGate: 1, family: "bronze", summary: "Tracks closest of ~1,000m & ~9,000m Gates" },
+        { name: "Titanium 2,000m Beacon", cost: 12000, maxGate: 2, family: "titanium", summary: "Adds ~2,000m & ~8,000m Gates" },
+        { name: "Diamond 3,000m Beacon", cost: 48000, maxGate: 3, family: "diamond", summary: "Adds ~3,000m & ~7,000m Gates" },
+        { name: "Quantum 4,000m Beacon", cost: 150000, maxGate: 4, family: "quantum", summary: "Adds ~4,000m & ~6,000m Gates" },
+        { name: "Singularity 5,000m Core Beacon", cost: 650000, maxGate: 5, family: "singularity", summary: "Adds ~5,000m Core Gate (tracks closest of all 9)" },
       ],
     },
   };
@@ -869,6 +888,14 @@
     return RELICS[idx - 1] || RELICS[0];
   }
 
+  function getUpgradeFamily(trackId, lv = 0) {
+    const tr = UPGRADE_TRACKS[trackId];
+    if (!tr) return UPGRADE_FAMILIES.starter;
+    const idx = Math.max(0, Math.min(tr.tiers.length - 1, Number(lv) || 0));
+    const famId = tr.tiers[idx]?.family || "starter";
+    return UPGRADE_FAMILIES[famId] || UPGRADE_FAMILIES.starter;
+  }
+
   window.MinerApp = window.MinerApp || {};
   window.MinerApp.Config = {
     TILE_SIZE,
@@ -894,6 +921,7 @@
     MINERAL_RGB,
     RELICS,
     SURFACE_BUILDINGS,
+    UPGRADE_FAMILIES,
     UPGRADE_TRACKS,
     CONSUMABLES,
     MISSIONS,
@@ -903,5 +931,6 @@
     getStratumForRow,
     getMineralByIndex,
     getRelicByIndex,
+    getUpgradeFamily,
   };
 })();

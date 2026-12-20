@@ -4,6 +4,7 @@
   const C = window.MinerApp.Config;
   const sound = window.MinerApp.soundEngine;
   const World = window.MinerApp.World;
+  const Ach = window.MinerApp.Achievements;
 
   const {
     TILE,
@@ -34,6 +35,7 @@
     getStratumForRow,
     getMineralByIndex,
     getRelicByIndex,
+    getUpgradeFamily,
   } = C;
 
   const P = 3; // 1 pixel-art unit = 3x3 canvas pixels (16 * 3 = 48 = TILE_SIZE)
@@ -70,6 +72,10 @@
       this.saveDirty = false;
       this.lastHudNotifyAt = 0;
       this.lastSaveBytes = 0;
+      this.achBits = new Uint8Array(Ach.BITFIELD_BYTES);
+      this.achUnlockedCount = 0;
+      this.lastAchCheckAt = 0;
+      this.lastAchCheckDepth = 0;
 
       this.stateRevision = 1;
       this._statsVersion = -1;
@@ -135,6 +141,21 @@
         deaths: 0,
         foundHeartRelic: false,
         planetCoreBroken: false,
+        achievementsHex: "",
+        maxCashHeld: TEST_START_CASH,
+        maxCargoHeld: 0,
+        warpsCount: 0,
+        relicsFound: 0,
+        bouldersBroken: 0,
+        hazardsHit: 0,
+        consumablesUsed: 0,
+        fuelCansUsed: 0,
+        repairKitsUsed: 0,
+        tntUsed: 0,
+        warpItemsUsed: 0,
+        maxSaleValue: 0,
+        coreYellowBroken: 0,
+        coreOrangeBroken: 0,
         upgrades,
         discoveredTeleports: TEST_DISCOVERED_TPS > 0 ? TELEPORT_GATES.slice(0, TEST_DISCOVERED_TPS).map((g) => g.id) : [],
         consumables: {
@@ -166,6 +187,9 @@
 
     resetState(regenerateWorld = true) {
       this.state = this.createInitialState();
+      this.achBits = new Uint8Array(Ach.BITFIELD_BYTES);
+      this.achUnlockedCount = 0;
+      this.lastAchCheckDepth = 0;
       this.invalidateStats();
       if (regenerateWorld) {
         this.world.generate(Date.now());
@@ -173,6 +197,36 @@
       this.resetPlayerToSurface();
       this.particles = [];
       this.floatingTexts = [];
+      this.checkAchievements(true);
+    }
+
+    checkAchievements(silent = false) {
+      if (this.state.money > (this.state.maxCashHeld || 0)) {
+        this.state.maxCashHeld = this.state.money;
+      }
+      if (Array.isArray(this.state.cargo) && this.state.cargo.length > (this.state.maxCargoHeld || 0)) {
+        this.state.maxCargoHeld = this.state.cargo.length;
+      }
+      const unlocked = Ach.evaluateAll(this.state, this.achBits);
+      if (unlocked.length > 0) {
+        this.state.achievementsHex = Ach.encodeBits(this.achBits);
+        this.achUnlockedCount = Ach.countUnlocked(this.achBits);
+        this.markSaveDirty();
+        if (!silent) {
+          sound.playUpgrade();
+          if (unlocked.length === 1) {
+            const a = unlocked[0];
+            this.toast(`🏆 ${a.name}`, `[${Ach.ACH_TIERS[a.tier].name}] ${a.desc}`, "good");
+          } else {
+            const top = unlocked[unlocked.length - 1];
+            this.toast(`🏆 +${unlocked.length} Achievements Unlocked!`, `Latest: ${top.name} (${this.achUnlockedCount}/1,000)`, "good");
+          }
+          this.notifyUI("achievements");
+        }
+      } else {
+        this.achUnlockedCount = Ach.countUnlocked(this.achBits);
+      }
+      return unlocked;
     }
 
     resetPlayerToSurface() {
@@ -255,7 +309,7 @@
         drillSpeed: drill.speed,
         canBreakBoulder: drill.boulder,
         maxFuel: fuel.maxFuel,
-        maxCargo: Math.min(30, cargo.capacity),
+        maxCargo: cargo.capacity,
         moveSpeed: engine.moveSpeed,
         surfaceSpeed: engine.surfaceSpeed || engine.moveSpeed,
         fuelEff: engine.fuelEff,
@@ -285,6 +339,7 @@
         this.spawnParticles(wx, wy, "#22d3ee", 14, 150);
         this.spawnFloatText(wx, wy - 16, `🌀 ${gate.name.toUpperCase()} LINKED!`, "#e879f9");
         this.toast("🌀 Teleport Gate Activated!", `${gate.name} added to your Fast Travel Network!`, "good");
+        this.checkAchievements(false);
         this.markSaveDirty();
         this.saveNow(true);
       }
@@ -387,6 +442,8 @@
       this.spawnParticles(this.player.x, this.player.y - 24, "#e879f9", 18, 180);
       this.spawnParticles(this.player.x, this.player.y - 24, "#22d3ee", 14, 150);
       this.toast("🌀 Warped!", `Arrived at ${destLabel}.`, "good");
+      this.state.warpsCount = (this.state.warpsCount || 0) + 1;
+      this.checkAchievements(false);
       this.markSaveDirty();
       this.saveNow(true);
       this.notifyUI("warp");
@@ -525,6 +582,9 @@
         this.clearPathState();
         this.clearDigHold();
         this.invalidateStats();
+        this.achBits = Ach.decodeBits(this.state.achievementsHex);
+        this.lastAchCheckDepth = this.state.maxDepthM || 0;
+        this.checkAchievements(true);
         if (persist) this.saveNow(true);
         return { ok: true };
       } catch {
@@ -706,6 +766,7 @@
         }
       } else if (type === TILE.RELIC) {
         const relic = getRelicByIndex(sub);
+        this.state.relicsFound = (this.state.relicsFound || 0) + 1;
         this.state.money += relic.value;
         this.state.totalEarned += relic.value;
         if (relic.id === "heart_of_earth") this.state.foundHeartRelic = true;
@@ -717,6 +778,7 @@
         sound.playExplosion();
         this.spawnParticles(wx, wy, "#84cc16", 20, 200);
         if (!fromBlast) {
+          this.state.hazardsHit = (this.state.hazardsHit || 0) + 1;
           this.spawnFloatText(wx, wy - 16, `GAS POCKET EXPLOSION!`, "#bef264");
           this.damageHull(Math.max(6, Math.round(18 * stats.lavaMult)), "GAS EXPLOSION");
         }
@@ -724,6 +786,7 @@
         sound.playExplosion();
         this.spawnParticles(wx, wy, "#f97316", 18, 190);
         if (!fromBlast) {
+          this.state.hazardsHit = (this.state.hazardsHit || 0) + 1;
           this.spawnFloatText(wx, wy - 16, `MAGMA BURN!`, "#fb923c");
           this.damageHull(Math.max(8, Math.round(28 * stats.lavaMult)), "MELTED IN LAVA");
         }
@@ -737,6 +800,7 @@
           this.spawnFloatText(wx, wy - 20, "🏆 PLANET CORE BREACHED!", "#fde047");
           this.toast("🏆 PLANET CORE BREACHED!", "You shattered the fiery heart at 5,000m!", "good");
         } else if (sub === 2) {
+          this.state.coreOrangeBroken = (this.state.coreOrangeBroken || 0) + 1;
           sound.playExplosion();
           this.addShake(10, 0.35);
           this.state.money += 750000;
@@ -744,6 +808,7 @@
           this.spawnParticles(wx, wy, "#ff5e00", 24, 210);
           this.spawnFloatText(wx, wy - 16, "🔥 INNER CORE +$750,000!", "#fb923c");
         } else {
+          this.state.coreYellowBroken = (this.state.coreYellowBroken || 0) + 1;
           sound.playExplosion();
           this.addShake(8, 0.25);
           this.state.money += 250000;
@@ -752,6 +817,9 @@
           this.spawnFloatText(wx, wy - 16, "⚡ OUTER CORE +$250,000!", "#fef08a");
         }
       } else {
+        if (type === TILE.BOULDER) {
+          this.state.bouldersBroken = (this.state.bouldersBroken || 0) + 1;
+        }
         this.spawnParticles(wx, wy, st.fill, 8, 100);
         sound.playRockBreak();
       }
@@ -759,6 +827,10 @@
       this.world.setCell(col, row, TILE.EMPTY, 0);
       this.state.blocksDug++;
       this.checkMissions();
+      if (type !== TILE.DIRT || this.time - this.lastAchCheckAt >= 0.5) {
+        this.lastAchCheckAt = this.time;
+        this.checkAchievements(false);
+      }
       this.markSaveDirty();
       this.saveNow();
       this.notifyUI("dig");
@@ -812,6 +884,8 @@
       if (id === "reserve_fuel") {
         if (this.state.fuel >= stats.maxFuel - 0.1) return false;
         this.state.consumables[id]--;
+        this.state.fuelCansUsed = (this.state.fuelCansUsed || 0) + 1;
+        this.state.consumablesUsed = (this.state.consumablesUsed || 0) + 1;
         this.state.fuel = Math.min(stats.maxFuel, this.state.fuel + 28);
         this.player.fuelOutTimer = 0;
         sound.playRefuel();
@@ -819,12 +893,16 @@
       } else if (id === "repair_kit") {
         if (this.state.hull >= stats.maxHull) return false;
         this.state.consumables[id]--;
+        this.state.repairKitsUsed = (this.state.repairKitsUsed || 0) + 1;
+        this.state.consumablesUsed = (this.state.consumablesUsed || 0) + 1;
         const heal = Math.ceil(stats.maxHull * 0.55);
         this.state.hull = Math.min(stats.maxHull, this.state.hull + heal);
         sound.playRepair();
         this.spawnFloatText(this.player.x, this.player.y - 45, `+${heal} HULL`, "#4ade80");
       } else if (id === "dynamite") {
         this.state.consumables[id]--;
+        this.state.tntUsed = (this.state.tntUsed || 0) + 1;
+        this.state.consumablesUsed = (this.state.consumablesUsed || 0) + 1;
         const cc = this.player.col;
         const cr = Math.max(0, this.player.row);
         this.player.step = null;
@@ -852,6 +930,8 @@
         this.spawnParticles(this.player.x, this.player.y - 24, "#f97316", 24, 220);
       } else if (id === "teleporter") {
         this.state.consumables[id]--;
+        this.state.warpItemsUsed = (this.state.warpItemsUsed || 0) + 1;
+        this.state.consumablesUsed = (this.state.consumablesUsed || 0) + 1;
         this.player.teleportFlash = 0.6;
         sound.playTeleport();
         this.player.col = 20;
@@ -863,6 +943,7 @@
         this.toast("Teleported!", "Safely warped back to base with all your cargo!", "good");
       }
 
+      this.checkAchievements(false);
       this.markSaveDirty();
       this.notifyUI("consumable");
       this.saveNow();
@@ -1253,6 +1334,10 @@
         this.state.maxDepthM = depthM;
         this.markSaveDirty();
         this.checkMissions();
+        if (Math.floor(depthM / 100) > Math.floor(this.lastAchCheckDepth / 100)) {
+          this.lastAchCheckDepth = depthM;
+          this.checkAchievements(false);
+        }
       }
 
       // Ambient heat deep underground (peaks near 5,000m Core, cools toward both surfaces)
@@ -1773,6 +1858,13 @@
 
     drawRig(ctx) {
       const p = this.player;
+      const u = this.state.upgrades;
+      const drillFam = getUpgradeFamily("drill", u.drill);
+      const fuelFam = getUpgradeFamily("fuel", u.fuel);
+      const cargoFam = getUpgradeFamily("cargo", u.cargo);
+      const engineFam = getUpgradeFamily("engine", u.engine);
+      const hullFam = getUpgradeFamily("hull", u.hull);
+
       const rx = Math.round((p.x - 8 * P) / P) * P;
       const ry = Math.round((p.y - 16 * P) / P) * P;
       const shakeX = p.step && p.step.isDig && Math.floor(this.time * 30) % 2 === 0 ? P : 0;
@@ -1780,50 +1872,47 @@
       ctx.save();
       ctx.translate(rx + shakeX, ry);
 
-      // 1. Pixel Caterpillar Treads (bottom 4px)
+      // 1. Drive Engine Treads (vertical bars match Drive Engine upgrade family color)
       ctx.fillStyle = "#09090b";
       ctx.fillRect(P * 2, P * 12, P * 12, P * 4);
-      ctx.fillStyle = "#334155";
+      ctx.fillStyle = engineFam.windowColor;
       ctx.fillRect(P * 3, P * 13, P * 10, P * 2);
       const tOff = Math.floor(p.treadPhase) % 2;
-      ctx.fillStyle = "#94a3b8";
+      ctx.fillStyle = engineFam.color;
       ctx.fillRect(P * (3 + tOff), P * 13, P, P * 2);
       ctx.fillRect(P * (7 + tOff), P * 13, P, P * 2);
       ctx.fillRect(P * (11 + tOff), P * 13, P, P * 2);
 
-      // 2. Fuel Canister on back
+      // 2. Fuel Tank Canister on back (matches Fuel Tank upgrade family color)
       const bx = p.facing > 0 ? P * 2 : P * 11;
       ctx.fillStyle = "#09090b";
       ctx.fillRect(bx, P * 5, P * 3, P * 7);
-      ctx.fillStyle = "#ea580c";
+      ctx.fillStyle = fuelFam.color;
       ctx.fillRect(bx + (p.facing > 0 ? 0 : P), P * 6, P * 2, P * 5);
 
-      // 3. Armored Cab (hull tier tint)
-      const hullLv = this.state.upgrades.hull;
-      const cabColors = ["#f59e0b", "#fbbf24", "#e2e8f0", "#38bdf8", "#a855f7", "#ef4444", "#22d3ee"];
+      // 3. Armored Hull Cab (body matches Hull upgrade family color)
       ctx.fillStyle = "#09090b";
       ctx.fillRect(P * 4, P * 4, P * 8, P * 8);
-      ctx.fillStyle = cabColors[Math.min(cabColors.length - 1, hullLv)];
+      ctx.fillStyle = hullFam.color;
       ctx.fillRect(P * 5, P * 5, P * 6, P * 6);
 
-      // 4. Pixel Cockpit Window
+      // 4. Pixel Cockpit Window (always darker windowColor matching Hull upgrade family)
       const wx = p.facing > 0 ? P * 8 : P * 5;
-      ctx.fillStyle = "#0284c7";
+      ctx.fillStyle = hullFam.windowColor;
       ctx.fillRect(wx, P * 6, P * 3, P * 3);
-      ctx.fillStyle = "#bae6fd";
+      ctx.fillStyle = hullFam.shineColor;
       ctx.fillRect(wx, P * 6, P, P);
 
-      // 5. Pixel Headlamp on roof
+      // 5. Roof Cargo Bay Indicator Pixel (matches Cargo Bay upgrade family color)
       ctx.fillStyle = "#09090b";
       ctx.fillRect(P * 7, P * 2, P * 2, P * 2);
-      ctx.fillStyle = "#fde047";
+      ctx.fillStyle = cargoFam.color;
       ctx.fillRect(p.facing > 0 ? P * 8 : P * 7, P * 2, P, P);
 
-      // 6. Directional Pixel Drill Cone (Right / Left / Down / Up)
-      const drillLv = this.state.upgrades.drill;
-      const drillColors = ["#94a3b8", "#e2e8f0", "#cd7f32", "#38bdf8", "#3b82f6", "#22d3ee", "#e879f9", "#a855f7", "#f43f5e", "#facc15", "#ff2e93", "#ffffff"];
-      const dCol = drillColors[Math.min(drillColors.length - 1, drillLv)];
+      // 6. Directional Pixel Drill Cone (matches Drill Bit upgrade family color)
+      const dCol = drillFam.color;
       const spinBit = p.step && p.step.isDig && Math.floor(this.time * 24) % 2 === 0;
+      const spinCol = drillFam.id === "planetary" ? "#bae6fd" : "#ffffff";
       const dir = p.step ? p.step.dir : p.aimDir;
 
       if (dir === "down") {
@@ -1834,7 +1923,7 @@
         ctx.fillRect(P * 6.5, P * 12, P * 3, P);
         ctx.fillRect(P * 7, P * 13, P * 2, P * 2);
         if (spinBit) {
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = spinCol;
           ctx.fillRect(P * 7, P * 13, P, P);
         }
       } else if (dir === "up") {
@@ -1845,7 +1934,7 @@
         ctx.fillRect(P * 6.5, P * 3, P * 3, P);
         ctx.fillRect(P * 7, P, P * 2, P * 2);
         if (spinBit) {
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = spinCol;
           ctx.fillRect(P * 7, P * 2, P, P);
         }
       } else if (dir === "left" || p.facing < 0) {
@@ -1856,7 +1945,7 @@
         ctx.fillRect(P * 2, P * 8, P * 2, P * 2);
         ctx.fillRect(P, P * 8.5, P, P);
         if (spinBit) {
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = spinCol;
           ctx.fillRect(P * 2, P * 8, P, P);
         }
       } else {
@@ -1867,7 +1956,7 @@
         ctx.fillRect(P * 12, P * 8, P * 2, P * 2);
         ctx.fillRect(P * 14, P * 8.5, P, P);
         if (spinBit) {
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = spinCol;
           ctx.fillRect(P * 13, P * 8, P, P);
         }
       }
@@ -1937,7 +2026,7 @@
           const r = startR + Math.floor((mpy * visRows) / imgH);
           const effR = getEffectiveRow(r);
           const rowOff = r * GRID_COLS;
-          const isObs = effR >= 900;
+          const isObs = effR >= 950;
           for (let mpx = 0; mpx < imgW; mpx++) {
             const c = startC + Math.floor((mpx * visCols) / imgW);
             const idx = rowOff + c;
