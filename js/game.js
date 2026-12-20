@@ -196,7 +196,8 @@
         freshPressDir: null,
         freshPressCol: -999,
         freshPressRow: -999,
-        justDugHere: false,
+        pathDir: null,
+        clearedOnPath: false,
         digHoldDir: null,
         digHoldTimer: 0,
         digHoldTargetCol: -1,
@@ -215,6 +216,10 @@
       this.player.freshPressDir = dir;
       this.player.freshPressCol = this.player.step ? this.player.step.targetCol : this.player.col;
       this.player.freshPressRow = this.player.step ? this.player.step.targetRow : this.player.row;
+      if (this.player.pathDir !== dir) {
+        this.player.pathDir = dir;
+        this.player.clearedOnPath = false;
+      }
       this.player.digHoldTimer = 0;
     }
 
@@ -223,6 +228,11 @@
       this.player.digHoldTimer = 0;
       this.player.digHoldTargetCol = -1;
       this.player.digHoldTargetRow = -1;
+    }
+
+    clearPathState() {
+      this.player.pathDir = null;
+      this.player.clearedOnPath = false;
     }
 
     getStats() {
@@ -335,7 +345,7 @@
       this.player.y = (destRow + 1) * TILE_SIZE;
       this.player.step = null;
       this.player.freshPressDir = null;
-      this.player.justDugHere = false;
+      this.clearPathState();
       this.clearDigHold();
       this.player.teleportFlash = 0.65;
 
@@ -512,6 +522,7 @@
         this.player.x = (this.player.col + 0.5) * TILE_SIZE;
         this.player.y = (this.player.row + 1) * TILE_SIZE;
         this.player.step = null;
+        this.clearPathState();
         this.clearDigHold();
         this.invalidateStats();
         if (persist) this.saveNow(true);
@@ -876,7 +887,12 @@
     tryStartStep(dir, dt = 0.016) {
       if (!dir) {
         this.clearDigHold();
+        this.clearPathState();
         return false;
+      }
+      if (this.player.pathDir !== dir) {
+        this.player.pathDir = dir;
+        this.player.clearedOnPath = false;
       }
       const c = this.player.col;
       const r = this.player.row;
@@ -914,7 +930,6 @@
         }
         if (dir === "left" || dir === "right") {
           this.clearDigHold();
-          this.player.justDugHere = false;
           consumeFreshIfMatch();
           this.player.step = {
             startX: this.player.x,
@@ -938,7 +953,6 @@
       // Climbing back onto the top surface from row 0
       if (tr === -1) {
         this.clearDigHold();
-        this.player.justDugHere = false;
         if (!hasFuel) {
           sound.playDenied();
           return false;
@@ -969,7 +983,6 @@
         }
         if (dir === "left" || dir === "right") {
           this.clearDigHold();
-          this.player.justDugHere = false;
           consumeFreshIfMatch();
           this.player.step = {
             startX: this.player.x,
@@ -1004,7 +1017,6 @@
       // Already-mined ("used") empty square or indestructible Teleport Gate: immediate, faster & much cheaper fuel!
       if (type === TILE.EMPTY || type === TILE.TELEPORT) {
         this.clearDigHold();
-        this.player.justDugHere = false;
         if (!hasFuel) {
           sound.playDenied();
           return false;
@@ -1028,12 +1040,14 @@
       }
 
       // Non-empty solid square: instant dig if freshly pressed on this same cell
-      // OR continuing right after mining the current cell; otherwise 0.30s hold brace.
+      // OR at least one solid block was already cleared on this continuous direction path;
+      // otherwise 0.30s hold brace.
       const isFreshOnSameCell =
         this.player.freshPressDir === dir &&
         this.player.freshPressCol === c &&
         this.player.freshPressRow === r;
-      const canDigImmediately = isFreshOnSameCell || this.player.justDugHere;
+      const clearedEarlierOnPath = this.player.pathDir === dir && this.player.clearedOnPath;
+      const canDigImmediately = isFreshOnSameCell || clearedEarlierOnPath;
 
       if (!canDigImmediately) {
         if (
@@ -1055,7 +1069,6 @@
 
       this.clearDigHold();
       this.player.freshPressDir = null;
-      this.player.justDugHere = false;
 
       const canWarn = isFreshOnSameCell || this.player.deniedCooldown <= 0;
 
@@ -1273,7 +1286,7 @@
           const dir = this.getDesiredDirection();
           if (!dir) {
             this.clearDigHold();
-            this.player.justDugHere = false;
+            this.clearPathState();
             break;
           }
           if (!this.tryStartStep(dir, budget)) {
@@ -1316,7 +1329,10 @@
           this.player.x = stp.endX;
           this.player.y = stp.endY;
           this.player.step = null;
-          this.player.justDugHere = !!stp.isDig;
+          if (stp.isDig) {
+            this.player.pathDir = stp.dir;
+            this.player.clearedOnPath = true;
+          }
           this.markSaveDirty();
 
           if (stp.isDig) {

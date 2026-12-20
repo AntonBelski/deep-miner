@@ -385,6 +385,7 @@
     game.paused = true;
     game.modalOpen = true;
     game.keys = {};
+    game.clearPathState();
     buildingModal.classList.remove("hidden");
     renderBuildingModal();
     wakeLoop();
@@ -1083,12 +1084,23 @@
     ) {
       game.clearDigHold();
     }
+    const pd = game.player.pathDir;
+    if (pd) {
+      const stillHeld =
+        (pd === "up" && (game.keys["KeyW"] || game.keys["ArrowUp"])) ||
+        (pd === "down" && (game.keys["KeyS"] || game.keys["ArrowDown"])) ||
+        (pd === "left" && (game.keys["KeyA"] || game.keys["ArrowLeft"])) ||
+        (pd === "right" && (game.keys["KeyD"] || game.keys["ArrowRight"]));
+      if (!stillHeld) {
+        game.clearPathState();
+      }
+    }
   });
 
   window.addEventListener("blur", () => {
     game.keys = {};
     game.lastDir = null;
-    game.player.justDugHere = false;
+    game.clearPathState();
     game.clearDigHold();
   });
 
