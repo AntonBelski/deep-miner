@@ -33,6 +33,8 @@
   let achFilterTier = "all";
   let achSelectedIdx = 0;
   let tpSelectedIdx = 0;
+  let tpLastMouseX = null;
+  let tpLastMouseY = null;
 
   const hudEl = document.getElementById("hud");
   const fullmapBar = document.getElementById("fullmap-bar");
@@ -200,7 +202,8 @@
       HUD.fuel.textContent = fuelTxt;
     }
 
-    const showTick = estReturn > 0 && estReturn < stats.maxFuel;
+    const estRatio = estReturn / Math.max(1, stats.maxFuel);
+    const showTick = estReturn > 0 && estReturn < stats.maxFuel && st.fuel > estReturn && estRatio >= 0.04;
     if (hudCache.showTick !== showTick) {
       hudCache.showTick = showTick;
       HUD.fuelTick.classList.toggle("hidden", !showTick);
@@ -414,7 +417,11 @@
       }
     }
     currentBuildingId = id;
-    if (id === "teleport") tpSelectedIdx = 0;
+    if (id === "teleport") {
+      tpSelectedIdx = 0;
+      tpLastMouseX = null;
+      tpLastMouseY = null;
+    }
     game.paused = true;
     game.modalOpen = true;
     game.keys = {};
@@ -1037,11 +1044,29 @@
       `;
 
       bldBody.querySelectorAll(".tp-dest-card").forEach((card) => {
-        card.addEventListener("mouseenter", () => {
+        card.addEventListener("mousemove", (e) => {
+          if (tpLastMouseX === null || tpLastMouseY === null) {
+            tpLastMouseX = e.clientX;
+            tpLastMouseY = e.clientY;
+            return;
+          }
+          if (Math.abs(e.clientX - tpLastMouseX) < 4 && Math.abs(e.clientY - tpLastMouseY) < 4) {
+            return;
+          }
+          tpLastMouseX = e.clientX;
+          tpLastMouseY = e.clientY;
           const targetIdx = Number(card.dataset.tpIdx) || 0;
           if (targetIdx !== tpSelectedIdx) {
             tpSelectedIdx = targetIdx;
-            stepTeleportSelection(0);
+            stepTeleportSelection(0, false);
+          }
+        });
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("[data-tp-dest]")) return;
+          const targetIdx = Number(card.dataset.tpIdx) || 0;
+          if (targetIdx !== tpSelectedIdx) {
+            tpSelectedIdx = targetIdx;
+            stepTeleportSelection(0, false);
           }
         });
       });
@@ -1173,7 +1198,7 @@
     }
   }
 
-  function stepTeleportSelection(delta) {
+  function stepTeleportSelection(delta, shouldScroll = true) {
     const cards = bldBody.querySelectorAll(".tp-dest-card");
     if (cards.length === 0) return;
     tpSelectedIdx = (((tpSelectedIdx + delta) % cards.length) + cards.length) % cards.length;
@@ -1187,7 +1212,7 @@
         const keyBadge = isSel ? " [ENTER]" : i < 4 ? ` [${i + 1}]` : "";
         btn.textContent = `WARP${keyBadge}`;
       }
-      if (isSel) card.scrollIntoView({ block: "nearest" });
+      if (isSel && shouldScroll) card.scrollIntoView({ block: "nearest" });
     });
   }
 

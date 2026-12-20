@@ -81,7 +81,8 @@
       this.fullMapScrollHoldTime = 0;
       this.fullMapScrollDir = 0;
       this.fullMapWheelVel = 0;
-      this.fullMapWheelStreak = 1.0;
+      this.fullMapWheelStreak = 0;
+      this.fullMapWheelHold = 0;
       this.fullMapWheelLastAt = 0;
       this.fullMapWheelLastDir = 0;
       this.time = 0;
@@ -649,7 +650,8 @@
       this.fullMapScrollHoldTime = 0;
       this.fullMapScrollDir = 0;
       this.fullMapWheelVel = 0;
-      this.fullMapWheelStreak = 1.0;
+      this.fullMapWheelStreak = 0;
+      this.fullMapWheelHold = 0;
       this.fullMapWheelLastAt = 0;
       this.fullMapWheelLastDir = 0;
       if (prev === 2 || next === 2) {
@@ -693,24 +695,39 @@
       if (deltaMode === 1) normY *= 28;
       else if (deltaMode === 2) normY *= 240;
       const dir = Math.sign(normY);
+      const absY = Math.min(240, Math.abs(normY));
       const now = performance.now();
-      const dtMs = now - this.fullMapWheelLastAt;
-      if (dir !== this.fullMapWheelLastDir || dtMs > 260) {
-        this.fullMapWheelStreak = 1.0;
-        this.fullMapWheelVel = dir !== this.fullMapWheelLastDir ? 0 : this.fullMapWheelVel * 0.3;
+      const rawDtMs = now - this.fullMapWheelLastAt;
+      const dtSec = Math.max(0.014, Math.min(0.5, rawDtMs / 1000));
+
+      if (dir !== this.fullMapWheelLastDir || rawDtMs > 280) {
+        this.fullMapWheelStreak = absY / dtSec;
+        this.fullMapWheelHold = 0;
+        if (dir !== this.fullMapWheelLastDir) this.fullMapWheelVel = 0;
+        else this.fullMapWheelVel *= 0.25;
       } else {
-        this.fullMapWheelStreak = Math.min(12.0, this.fullMapWheelStreak * 1.28 + 0.35);
+        const instRate = absY / dtSec;
+        this.fullMapWheelStreak = this.fullMapWheelStreak * 0.65 + instRate * 0.35;
+        this.fullMapWheelHold = Math.min(2.0, this.fullMapWheelHold + dtSec);
       }
       this.fullMapWheelLastDir = dir;
       this.fullMapWheelLastAt = now;
 
-      const mag = Math.min(240, Math.abs(normY));
+      const rateNorm = Math.max(0, Math.min(1, (this.fullMapWheelStreak - 260) / 2200));
+      const holdBoost = 1 + Math.min(1.5, this.fullMapWheelHold * 1.1);
+      const mult = Math.min(22, 1 + 15 * (rateNorm * rateNorm) * holdBoost);
+
       const b = this.getMapBounds();
       const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
-      const immediateRows = dir * Math.max(0.8, (mag / 48) * 1.8 * Math.min(4.0, this.fullMapWheelStreak));
-      this.scrollFullMap(immediateRows, b, dim);
-      const impulse = dir * (mag / 48) * 32 * this.fullMapWheelStreak;
-      this.fullMapWheelVel = Math.max(-750, Math.min(750, this.fullMapWheelVel + impulse));
+      const deltaRows = dir * (absY / 38) * mult;
+      this.scrollFullMap(deltaRows, b, dim);
+
+      if (rateNorm > 0.15) {
+        const impulse = dir * (absY / 38) * 18 * rateNorm * holdBoost;
+        this.fullMapWheelVel = Math.max(-680, Math.min(680, this.fullMapWheelVel + impulse));
+      } else {
+        this.fullMapWheelVel *= 0.4;
+      }
     }
 
     panFullMapCols(deltaCols) {
@@ -1605,10 +1622,9 @@
           } else {
             this.fullMapScrollHoldTime += dt;
           }
-          // Start slow & accurate (14 rows/s = 70 m/s), ramp gradually up to ~354 rows/s (~1,770 m/s) over ~2.2s
-          const t = Math.min(1, this.fullMapScrollHoldTime / 2.2);
-          const ramp = t * t * (0.35 + 0.65 * t);
-          const speed = 14 + 340 * ramp;
+          // Start very gentle & slow (3.5 rows/s = 17.5 m/s) for local inspection, ramp gradually up to ~383 rows/s (~1,918 m/s) over ~2.6s
+          const t = Math.min(1, this.fullMapScrollHoldTime / 2.6);
+          const speed = 3.5 + 380 * (t * t * t);
           this.scrollFullMap(vDir * speed * dt, b, dim);
         } else {
           this.fullMapScrollDir = 0;

@@ -157,8 +157,9 @@ html, body {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 3px;
-  background: #ef4444;
+  width: 2px;
+  background: #fef08a;
+  box-shadow: 0 0 0 1px #090a0f;
 }
 
 .gauge-val {
