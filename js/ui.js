@@ -418,7 +418,7 @@
     }
     currentBuildingId = id;
     if (id === "teleport") {
-      tpSelectedIdx = 0;
+      tpSelectedIdx = -1;
       tpLastMouseX = null;
       tpLastMouseY = null;
     }
@@ -981,13 +981,21 @@
       const curNode = nodes.find((n) => n.id === curId) || nodes[0];
       const others = nodes
         .filter((n) => n.id !== curId)
-        .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
+        .sort((a, b) => (b.depthM - a.depthM) || (b.index - a.index));
       const pr = Math.max(0, game.player.row);
       const pc = game.player.col;
 
       bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
 
-      if (tpSelectedIdx < 0 || tpSelectedIdx >= others.length) tpSelectedIdx = 0;
+      let defaultIdx = 0;
+      for (let i = 1; i < others.length; i++) {
+        const cur = others[i];
+        const best = others[defaultIdx];
+        if ((cur.coreDepthM || 0) > (best.coreDepthM || 0) || ((cur.coreDepthM || 0) === (best.coreDepthM || 0) && cur.index < best.index)) {
+          defaultIdx = i;
+        }
+      }
+      if (tpSelectedIdx < 0 || tpSelectedIdx >= others.length) tpSelectedIdx = defaultIdx;
 
       const destHtml =
         others.length === 0
@@ -1004,12 +1012,12 @@
                   : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
                 const isSel = idx === tpSelectedIdx;
                 const keyBadge = isSel ? " [ENTER]" : idx < 4 ? ` [${idx + 1}]` : "";
-                const deepestTag = idx === 0 && others.length >= 2 ? ` <span style="color:#e879f9;font-size:11px;">★ DEEPEST</span>` : "";
+                const deepestTag = idx === defaultIdx && others.length >= 2 ? ` <span style="color:#e879f9;font-size:11px;">★ DEEPEST</span>` : "";
                 return `
                   <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                     <div class="row-card-info">
                       <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${deepestTag}</h4>
-                      <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - d.coreDepthM).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
+                      <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - (d.coreDepthM || 0)).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
                     </div>
                     <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
                   </div>
@@ -1042,6 +1050,11 @@
         <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
         ${statusHtml}
       `;
+
+      const initialCards = bldBody.querySelectorAll(".tp-dest-card");
+      if (initialCards[tpSelectedIdx]) {
+        initialCards[tpSelectedIdx].scrollIntoView({ block: "nearest" });
+      }
 
       bldBody.querySelectorAll(".tp-dest-card").forEach((card) => {
         card.addEventListener("mousemove", (e) => {
