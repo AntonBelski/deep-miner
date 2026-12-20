@@ -708,7 +708,7 @@
         { name: "Titanium Cartographer (+26 sq)", cost: 5800, extraTiles: 26, family: "titanium", summary: "+26 squares (+130m) beyond screen" },
         { name: "Diamond Deep Radar (+44 sq)", cost: 20000, extraTiles: 44, family: "diamond", summary: "+44 squares (+220m) beyond screen" },
         { name: "Quantum Satellite (+75 sq)", cost: 70000, extraTiles: 75, family: "quantum", summary: "+75 squares (+375m) beyond screen" },
-        { name: "Singularity Full Scan", cost: 220000, extraTiles: 2200, family: "singularity", summary: "Reveals the entire planet!" },
+        { name: "Singularity Full Scan", cost: 220000, extraTiles: 2200, family: "singularity", summary: "Unlocks full-map scrolling across all explored depths" },
       ],
     },
     tpScanner: {

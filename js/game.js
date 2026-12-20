@@ -77,6 +77,12 @@
       this.fullMapColOffset = 0;
       this.fullMapCellPx = 0;
       this._fullMapTopPx = 64;
+      this.fullMapScrollHoldTime = 0;
+      this.fullMapScrollDir = 0;
+      this.fullMapWheelVel = 0;
+      this.fullMapWheelStreak = 1.0;
+      this.fullMapWheelLastAt = 0;
+      this.fullMapWheelLastDir = 0;
       this.time = 0;
       this.shakeTimer = 0;
       this.shakeMag = 0;
@@ -284,6 +290,7 @@
       };
       this.camX = this.player.x - this.canvas.width * 0.5;
       this.camY = startRow >= 0 ? this.player.y - this.canvas.height * 0.52 : -this.canvas.height * 0.45;
+      this.revealCurrentVision();
     }
 
     registerDirectionPress(dir) {
@@ -434,6 +441,7 @@
       const targetCamY = destRow === -1 ? -this.canvas.height * 0.45 : this.player.y - this.canvas.height * 0.52;
       this.camX = Math.max(0, Math.min(maxCamX, targetCamX));
       this.camY = Math.max(-320, Math.min(maxCamY, targetCamY));
+      this.revealCurrentVision();
 
       let near = null;
       if (destRow === -1) {
@@ -500,6 +508,17 @@
       };
     }
 
+    revealCurrentVision(cx = this.camX, cy = this.camY, W = this.canvas.width, H = this.canvas.height) {
+      if (cy + H <= 0) return;
+      const screenC0 = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(cx / TILE_SIZE)));
+      const screenC1 = Math.max(screenC0, Math.min(GRID_COLS - 1, Math.floor((cx + W - 1) / TILE_SIZE)));
+      const screenR0 = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(cy / TILE_SIZE)));
+      const screenR1 = Math.max(screenR0, Math.min(GRID_ROWS - 1, Math.floor((cy + H - 1) / TILE_SIZE)));
+      if (this.world.markExploredRect(screenC0, screenC1, screenR0, screenR1)) {
+        this.markSaveDirty();
+      }
+    }
+
     getMapBounds(cx = this.camX, cy = this.camY, W = this.canvas.width, H = this.canvas.height, stats = this.getStats()) {
       const screenC0 = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(cx / TILE_SIZE)));
       const screenC1 = Math.max(screenC0, Math.min(GRID_COLS - 1, Math.floor((cx + W - 1) / TILE_SIZE)));
@@ -514,8 +533,9 @@
       const visC1 = isFull ? GRID_COLS - 1 : Math.min(GRID_COLS - 1, screenC1 + extra);
       const visR0 = isFull ? 0 : Math.max(0, screenR0 - extra);
       const visR1 = isFull ? GRID_ROWS - 1 : Math.min(GRID_ROWS - 1, screenR1 + extra);
+      const maxVisibleRow = Math.min(visR1, Math.max(screenR1, this.world.maxExploredRow || 0));
       const accR0 = visR0 === 0 ? SKY_TOP_ROW : visR0;
-      const accR1 = visR1 === GRID_ROWS - 1 ? ANTIPODE_BOT_ROW : visR1;
+      const accR1 = maxVisibleRow >= GRID_ROWS - 1 ? ANTIPODE_BOT_ROW : maxVisibleRow;
 
       return {
         screenC0,
@@ -528,6 +548,7 @@
         visC1,
         visR0,
         visR1,
+        maxVisibleRow,
         accR0,
         accR1,
         extra,
@@ -546,8 +567,8 @@
       const autoCellPx = Math.max(3, Math.min(18, Math.floor(availW / accCols)));
       const cellPx = Math.max(3, Math.min(24, this.fullMapCellPx > 0 ? this.fullMapCellPx : autoCellPx));
       const accTotalRows = Math.max(1, b.accR1 - b.accR0 + 1);
-      const rowsOnScreen = Math.max(8, Math.min(accTotalRows, Math.floor(availH / cellPx)));
-      const colsOnScreen = Math.max(6, Math.min(accCols, Math.floor(availW / cellPx)));
+      const rowsOnScreen = Math.min(accTotalRows, Math.max(8, Math.floor(availH / cellPx)));
+      const colsOnScreen = Math.min(accCols, Math.max(6, Math.floor(availW / cellPx)));
       const maxScrollRow = Math.max(b.accR0, b.accR1 - rowsOnScreen + 1);
       const maxColOffset = Math.max(0, accCols - colsOnScreen);
       return {
@@ -570,6 +591,12 @@
       const next = ((mode % 3) + 3) % 3;
       const prev = this.mapMode;
       this.mapMode = next;
+      this.fullMapScrollHoldTime = 0;
+      this.fullMapScrollDir = 0;
+      this.fullMapWheelVel = 0;
+      this.fullMapWheelStreak = 1.0;
+      this.fullMapWheelLastAt = 0;
+      this.fullMapWheelLastDir = 0;
       if (prev === 2 || next === 2) {
         this.keys = {};
         this.clearPathState();
@@ -601,10 +628,34 @@
       this.setMapMode(this.mapMode + 1);
     }
 
-    scrollFullMap(deltaRows) {
+    scrollFullMap(deltaRows, b = this.getMapBounds(), dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b)) {
+      this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, this.fullMapScrollRow + deltaRows));
+    }
+
+    applyFullMapWheel(deltaY, deltaMode = 0) {
+      if (!deltaY) return;
+      let normY = deltaY;
+      if (deltaMode === 1) normY *= 28;
+      else if (deltaMode === 2) normY *= 240;
+      const dir = Math.sign(normY);
+      const now = performance.now();
+      const dtMs = now - this.fullMapWheelLastAt;
+      if (dir !== this.fullMapWheelLastDir || dtMs > 260) {
+        this.fullMapWheelStreak = 1.0;
+        this.fullMapWheelVel = dir !== this.fullMapWheelLastDir ? 0 : this.fullMapWheelVel * 0.3;
+      } else {
+        this.fullMapWheelStreak = Math.min(12.0, this.fullMapWheelStreak * 1.28 + 0.35);
+      }
+      this.fullMapWheelLastDir = dir;
+      this.fullMapWheelLastAt = now;
+
+      const mag = Math.min(240, Math.abs(normY));
       const b = this.getMapBounds();
       const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
-      this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, this.fullMapScrollRow + deltaRows));
+      const immediateRows = dir * Math.max(0.8, (mag / 48) * 1.8 * Math.min(4.0, this.fullMapWheelStreak));
+      this.scrollFullMap(immediateRows, b, dim);
+      const impulse = dir * (mag / 48) * 32 * this.fullMapWheelStreak;
+      this.fullMapWheelVel = Math.max(-750, Math.min(750, this.fullMapWheelVel + impulse));
     }
 
     panFullMapCols(deltaCols) {
@@ -677,7 +728,13 @@
           return { ok: false, error: "This save code belongs to a different game." };
         }
         const discIds = Array.isArray(parsed.state.discoveredTeleports) ? parsed.state.discoveredTeleports.slice() : [];
-        if (!this.world.deserialize(parsed.world, discIds, !!parsed.state.planetCoreBroken)) {
+        let pCol = 20;
+        let pRow = -1;
+        if (parsed.player && typeof parsed.player.col === "number") {
+          pCol = Math.max(1, Math.min(GRID_COLS - 2, Math.floor(parsed.player.col)));
+          pRow = Math.max(-1, Math.min(GRID_ROWS - 1, Math.floor(parsed.player.row ?? -1)));
+        }
+        if (!this.world.deserialize(parsed.world, discIds, !!parsed.state.planetCoreBroken, pCol, pRow)) {
           return { ok: false, error: "Incompatible mine grid dimensions." };
         }
 
@@ -706,13 +763,8 @@
           discoveredTeleports: discIds,
           planetCoreBroken: !!parsed.state.planetCoreBroken,
         };
-        if (parsed.player && typeof parsed.player.col === "number") {
-          this.player.col = Math.max(1, Math.min(GRID_COLS - 2, Math.floor(parsed.player.col)));
-          this.player.row = Math.max(-1, Math.min(GRID_ROWS - 1, Math.floor(parsed.player.row ?? -1)));
-        } else {
-          this.player.col = 20;
-          this.player.row = -1;
-        }
+        this.player.col = pCol;
+        this.player.row = pRow;
         this.player.x = (this.player.col + 0.5) * TILE_SIZE;
         this.player.y = (this.player.row + 1) * TILE_SIZE;
         const maxCamX = Math.max(0, GRID_COLS * TILE_SIZE - this.canvas.width);
@@ -722,6 +774,7 @@
           -320,
           Math.min(maxCamY, this.player.row < 0 ? -this.canvas.height * 0.45 : this.player.y - this.canvas.height * 0.52)
         );
+        this.revealCurrentVision();
         this.player.step = null;
         this.clearPathState();
         this.clearDigHold();
@@ -729,6 +782,7 @@
         this.achBits = Ach.decodeBits(this.state.achievementsHex);
         this.lastAchCheckDepth = this.state.maxDepthM || 0;
         this.checkAchievements(true);
+        if (this.mapMode === 2 && this.onMapModeChange) this.onMapModeChange(this.mapMode);
         if (persist) this.saveNow(true);
         return { ok: true };
       } catch {
@@ -1477,13 +1531,42 @@
         sound.setLoops(false, false);
         const b = this.getMapBounds();
         const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
-        const up = this.keys["KeyW"] || this.keys["ArrowUp"];
-        const down = this.keys["KeyS"] || this.keys["ArrowDown"];
-        const left = this.keys["KeyA"] || this.keys["ArrowLeft"];
-        const right = this.keys["KeyD"] || this.keys["ArrowRight"];
-        const rowSpeed = Math.max(18, dim.rowsOnScreen * 1.35);
-        if (up && !down) this.scrollFullMap(-rowSpeed * dt);
-        else if (down && !up) this.scrollFullMap(rowSpeed * dt);
+        const up = !!(this.keys["KeyW"] || this.keys["ArrowUp"]);
+        const down = !!(this.keys["KeyS"] || this.keys["ArrowDown"]);
+        const left = !!(this.keys["KeyA"] || this.keys["ArrowLeft"]);
+        const right = !!(this.keys["KeyD"] || this.keys["ArrowRight"]);
+
+        let vDir = 0;
+        if (up && !down) vDir = -1;
+        else if (down && !up) vDir = 1;
+
+        if (vDir !== 0) {
+          if (this.fullMapScrollDir !== vDir) {
+            this.fullMapScrollDir = vDir;
+            this.fullMapScrollHoldTime = 0;
+          } else {
+            this.fullMapScrollHoldTime += dt;
+          }
+          // Start slow & accurate (14 rows/s = 70 m/s), ramp gradually up to ~354 rows/s (~1,770 m/s) over ~2.2s
+          const t = Math.min(1, this.fullMapScrollHoldTime / 2.2);
+          const ramp = t * t * (0.35 + 0.65 * t);
+          const speed = 14 + 340 * ramp;
+          this.scrollFullMap(vDir * speed * dt, b, dim);
+        } else {
+          this.fullMapScrollDir = 0;
+          this.fullMapScrollHoldTime = 0;
+        }
+
+        if (Math.abs(this.fullMapWheelVel) > 0.25) {
+          this.scrollFullMap(this.fullMapWheelVel * dt, b, dim);
+          this.fullMapWheelVel *= Math.exp(-9.5 * dt);
+          if (this.fullMapScrollRow <= b.accR0 + 0.001 || this.fullMapScrollRow >= dim.maxScrollRow - 0.001) {
+            this.fullMapWheelVel = 0;
+          }
+        } else {
+          this.fullMapWheelVel = 0;
+        }
+
         if (dim.maxColOffset > 0) {
           const colSpeed = Math.max(14, dim.colsOnScreen * 1.2);
           if (left && !right) this.panFullMapCols(-colSpeed * dt);
@@ -1660,6 +1743,7 @@
 
       this.camX += (Math.max(0, Math.min(maxCamX, targetCamX)) - this.camX) * Math.min(1, dt * 10);
       this.camY += (Math.max(-320, Math.min(maxCamY, targetCamY)) - this.camY) * Math.min(1, dt * 10);
+      this.revealCurrentVision();
 
       // Every-1-second automatic localStorage save (only when state dirty; backup every 10s)
       if (this.saveDirty && this.time - this.lastSaveAt >= 1.0) {
@@ -1810,15 +1894,13 @@
           } else if (t === TILE.MINERAL || t === TILE.RELIC) {
             const sub = this.world.getSub(c, r);
             const min = t === TILE.MINERAL ? getMineralByIndex(sub) : null;
-            if (sub >= 4 || t === TILE.RELIC) {
-              const phase = (c * 17 + r * 29) * 0.6 + this.time * 5.0;
-              if (Math.sin(phase) > 0.78) {
-                ctx.fillStyle = min && sub >= 13 ? min.shineColor : "#ffffff";
-                const gx = px + P * (3 + ((c * 3) % 8));
-                const gy = py + P * (3 + ((r * 5) % 8));
-                ctx.fillRect(gx - P, gy, P * 3, P);
-                ctx.fillRect(gx, gy - P, P, P * 3);
-              }
+            const phase = (c * 17 + r * 29) * 0.6 + this.time * 6.0;
+            if (Math.sin(phase) > 0.25) {
+              ctx.fillStyle = min ? (sub >= 13 ? min.shineColor : "#ffffff") : "#fef08a";
+              const gx = px + P * (3 + ((c * 3) % 9));
+              const gy = py + P * (3 + ((r * 5) % 9));
+              ctx.fillRect(gx - P, gy, P * 3, P);
+              ctx.fillRect(gx, gy - P, P, P * 3);
             }
             if (min) {
               if (sub >= 19 && Math.floor(this.time * 4 + c + r) % 2 === 0) {
@@ -2195,11 +2277,13 @@
         const sRgb = STRATUM_MAP_RGB[getStratumIndexForRow(r)] || [75, 56, 42];
         for (let cx = 0; cx < visCols; cx++) {
           const c = startC + cx;
-          const idx = rowOff + c;
-          const t = tileType[idx];
-          let cr = 8, cg = 12, cb = 22;
-          if (t !== TILE.EMPTY) {
-            if (t === TILE.CORE) {
+          let cr = 4, cg = 6, cb = 13;
+          if (this.world.isExplored(c, r)) {
+            const idx = rowOff + c;
+            const t = tileType[idx];
+            if (t === TILE.EMPTY) {
+              cr = 8; cg = 12; cb = 22;
+            } else if (t === TILE.CORE) {
               const sub = tileSub[idx];
               if (sub === 3) { cr = 255; cg = 0; cb = 30; }
               else if (sub === 2) { cr = 255; cg = 94; cb = 0; }
@@ -2212,9 +2296,9 @@
             } else if (t === TILE.RELIC) {
               cr = 253; cg = 224; cb = 71;
             } else if (t === TILE.LAVA) {
-              cr = 239; cg = 68; cb = 68;
+              cr = 115; cg = 22; cb = 22;
             } else if (t === TILE.GAS) {
-              cr = 132; cg = 204; cb = 22;
+              cr = 48; cg = 72; cb = 16;
             } else if (t === TILE.BOULDER) {
               cr = 100; cg = 116; cb = 139;
             } else if (t === TILE.CONCRETE) {
@@ -2236,6 +2320,74 @@
       this[keyProp] = mKey;
       if (prefix === "minimap") this._minimapRebuilds++;
       return cvs;
+    }
+
+    drawMapOresAndHazardsOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx) {
+      const r0 = Math.max(0, startR);
+      const r1 = Math.min(GRID_ROWS - 1, endR);
+      if (r0 > r1) return;
+      const tileType = this.world.tileType;
+      const tileSub = this.world.tileSub;
+      const tNow = this.time * 6.5;
+
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * GRID_COLS;
+        const ty = gridY + (r - startR) * cellPx;
+        for (let c = startC; c <= endC; c++) {
+          if (!this.world.isExplored(c, r)) continue;
+          const idx = rowOff + c;
+          const t = tileType[idx];
+          if (t === TILE.MINERAL || t === TILE.RELIC) {
+            const phase = Math.sin(tNow + c * 2.13 + r * 3.47);
+            if (phase > 0.12) {
+              const tx = gridX + (c - startC) * cellPx;
+              const min = t === TILE.MINERAL ? getMineralByIndex(tileSub[idx]) : null;
+              const col = phase > 0.65 ? "#ffffff" : (min ? min.shineColor : "#fef08a");
+              if (cellPx >= 7) {
+                const arm = Math.max(2, Math.floor(cellPx * 0.28));
+                const mx = Math.floor(tx + cellPx * 0.5);
+                const my = Math.floor(ty + cellPx * 0.5);
+                ctx.fillStyle = col;
+                ctx.fillRect(mx - arm, my, arm * 2 + 1, 1);
+                ctx.fillRect(mx, my - arm, 1, arm * 2 + 1);
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(mx, my, 1, 1);
+              } else if (cellPx >= 4) {
+                const g = cellPx >= 5 ? 2 : 1;
+                const ox = Math.floor(tx + (cellPx - g) * 0.5);
+                const oy = Math.floor(ty + (cellPx - g) * 0.5);
+                ctx.fillStyle = col;
+                ctx.fillRect(ox, oy, g, g);
+              } else {
+                ctx.fillStyle = col;
+                ctx.fillRect(tx + 1, ty + 1, 1, 1);
+              }
+            }
+          } else if (t === TILE.LAVA || t === TILE.GAS) {
+            const tx = gridX + (c - startC) * cellPx;
+            if (cellPx >= 7) {
+              const pad = Math.max(1, Math.floor(cellPx * 0.15));
+              const inner = Math.max(3, cellPx - pad * 2);
+              const px = Math.round(tx + pad);
+              const py = Math.round(ty + pad);
+              ctx.strokeStyle = t === TILE.LAVA ? "#f97316" : "#a3e635";
+              ctx.lineWidth = 1;
+              ctx.strokeRect(px + 0.5, py + 0.5, inner - 1, inner - 1);
+              ctx.fillStyle = "#090a0f";
+              const xSteps = Math.max(3, inner - 2);
+              for (let s = 0; s < xSteps; s++) {
+                ctx.fillRect(px + 1 + s, py + 1 + s, 1, 1);
+                ctx.fillRect(px + inner - 2 - s, py + 1 + s, 1, 1);
+              }
+            } else if (cellPx >= 4) {
+              const cx = Math.floor(tx + cellPx * 0.5);
+              const cy = Math.floor(ty + cellPx * 0.5);
+              ctx.fillStyle = "#090a0f";
+              ctx.fillRect(cx - (cellPx >= 5 ? 1 : 0), cy - (cellPx >= 5 ? 1 : 0), cellPx >= 5 ? 2 : 1, cellPx >= 5 ? 2 : 1);
+            }
+          }
+        }
+      }
     }
 
     drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, showLabels) {
@@ -2464,7 +2616,7 @@
 
       const maxBoxH = isMedium ? Math.min(276, Math.max(140, H - 200)) : Math.min(156, Math.max(96, H - 230));
       const accRowSpan = Math.max(1, b.accR1 - b.accR0 + 1);
-      const visRows = Math.max(12, Math.min(accRowSpan, Math.floor(maxBoxH / cellPx)));
+      const visRows = Math.min(accRowSpan, Math.max(8, Math.floor(maxBoxH / cellPx)));
       const idealTop = this.player.row - Math.floor(visRows * 0.36);
       const startR = Math.max(b.accR0, Math.min(b.accR1 - visRows + 1, idealTop));
       const endR = startR + visRows - 1;
@@ -2495,14 +2647,18 @@
       // True Sky Clouds, Mesas, Surface Buildings & Antipode Grass
       this.drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, false);
 
-      // Highlight Planet Core & Teleports at crisp 1:1 scale
+      // Animated Flickering Ores vs Dark Danger Hazards (fog-aware)
+      this.drawMapOresAndHazardsOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx);
+
+      // Highlight Planet Core & Teleports ONLY where visible / discovered
+      const discSet = new Set(Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : []);
       if (CORE_CENTER.row + 2 >= startR && CORE_CENTER.row - 2 <= endR && CORE_CENTER.col + 2 >= startC && CORE_CENTER.col - 2 <= endC) {
         for (let dr = -2; dr <= 2; dr++) {
           for (let dc = -2; dc <= 2; dc++) {
             const rr = CORE_CENTER.row + dr;
             const cc = CORE_CENTER.col + dc;
             if (rr < startR || rr > endR || cc < startC || cc > endC) continue;
-            if (this.world.getType(cc, rr) !== TILE.CORE) continue;
+            if (!this.world.isExplored(cc, rr) || this.world.getType(cc, rr) !== TILE.CORE) continue;
             const layer = Math.max(Math.abs(dc), Math.abs(dr));
             ctx.fillStyle = layer === 0 ? "#ff001e" : layer === 1 ? "#ff5e00" : "#ffff00";
             ctx.fillRect(gridX + (cc - startC) * cellPx, gridY + (rr - startR) * cellPx, cellPx, cellPx);
@@ -2511,6 +2667,7 @@
       }
       for (let i = 0; i < this.world.teleports.length; i++) {
         const tp = this.world.teleports[i];
+        if (!discSet.has(tp.id) && !this.world.isExplored(tp.col, tp.row)) continue;
         if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
           const tx = gridX + (tp.col - startC) * cellPx;
           const ty = gridY + (tp.row - startR) * cellPx;
@@ -2644,8 +2801,11 @@
       // True Sky Clouds, Mesas, Surface Buildings & Antipode Grass
       this.drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, true);
 
+      // Animated Flickering Ores vs Static Dark Danger Hazards (fog-aware)
+      this.drawMapOresAndHazardsOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx);
+
       // Depth ticks along Left Ruler + faint dashed depth guidelines across map
-      const stepRows = dim.rowsOnScreen > 180 ? 200 : dim.rowsOnScreen > 90 ? 100 : 50;
+      const stepRows = dim.rowsOnScreen > 180 ? 200 : dim.rowsOnScreen > 90 ? 100 : dim.rowsOnScreen > 35 ? 50 : 10;
       ctx.font = 'bold 10px "Courier New", monospace';
       ctx.textAlign = "right";
       const firstTick = Math.max(0, Math.ceil(startR / stepRows) * stepRows);
@@ -2655,8 +2815,8 @@
         if (tr === 0 || tr === 999 || tr === 1000 || tr === 1999) continue;
         ticks.push({ r: tr, label: `${tr * METERS_PER_ROW}m`, color: "#94a3b8" });
       }
-      if (startR <= 999 && endR >= 999) ticks.push({ r: 999, label: "CORE 5k", color: "#fde047" });
-      if (startR <= GRID_ROWS - 1 && endR >= GRID_ROWS - 1) ticks.push({ r: GRID_ROWS - 1, label: "10,000m", color: "#38bdf8" });
+      if (startR <= 999 && endR >= 999 && b.maxVisibleRow >= 997) ticks.push({ r: 999, label: "CORE 5k", color: "#fde047" });
+      if (startR <= GRID_ROWS - 1 && endR >= GRID_ROWS - 1 && b.maxVisibleRow >= GRID_ROWS - 1) ticks.push({ r: GRID_ROWS - 1, label: "10,000m", color: "#38bdf8" });
 
       for (let i = 0; i < ticks.length; i++) {
         const tk = ticks[i];
@@ -2668,14 +2828,14 @@
         ctx.fillRect(gridX, ty, gridW, 1);
       }
 
-      // Glowing 5x5 Planet Core highlight
+      // Glowing 5x5 Planet Core highlight (only revealed tiles!)
       if (CORE_CENTER.row + 2 >= startR && CORE_CENTER.row - 2 <= endR && CORE_CENTER.col + 2 >= startC && CORE_CENTER.col - 2 <= endC) {
         for (let dr = -2; dr <= 2; dr++) {
           for (let dc = -2; dc <= 2; dc++) {
             const rr = CORE_CENTER.row + dr;
             const cc = CORE_CENTER.col + dc;
             if (rr < startR || rr > endR || cc < startC || cc > endC) continue;
-            if (this.world.getType(cc, rr) !== TILE.CORE) continue;
+            if (!this.world.isExplored(cc, rr) || this.world.getType(cc, rr) !== TILE.CORE) continue;
             const layer = Math.max(Math.abs(dc), Math.abs(dr));
             ctx.fillStyle = layer === 0 ? "#ff001e" : layer === 1 ? "#ff5e00" : "#ffff00";
             ctx.fillRect(gridX + (cc - startC) * cellPx, gridY + (rr - startR) * cellPx, cellPx, cellPx);
@@ -2683,13 +2843,11 @@
         }
       }
 
-      // Discovered or Scanned Teleport Gate Markers
+      // Discovered or Visually Explored Teleport Gate Markers
       const discSet = new Set(Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : []);
-      const maxScan = stats.tpScanLevel || 0;
       for (let i = 0; i < this.world.teleports.length; i++) {
         const tp = this.world.teleports[i];
-        const gateTier = tp.tier || tp.index;
-        if (!discSet.has(tp.id) && gateTier > maxScan) continue;
+        if (!discSet.has(tp.id) && !this.world.isExplored(tp.col, tp.row)) continue;
         if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
           const tx = gridX + (tp.col - startC + 0.5) * cellPx;
           const ty = gridY + (tp.row - startR + 0.5) * cellPx;
@@ -2753,14 +2911,13 @@
       ctx.strokeRect(sbX, sbY, sbW, sbH);
 
       const rowToSbY = (r) => sbY + ((Math.max(b.accR0, Math.min(b.accR1, r)) - b.accR0) / totalAccRows) * sbH;
-      if (b.visR0 <= 999 && b.visR1 >= 999) {
+      if (b.visR0 <= 999 && b.maxVisibleRow >= 997) {
         ctx.fillStyle = "#ef4444";
         ctx.fillRect(sbX + 1, Math.round(rowToSbY(999)) - 1, sbW - 2, 3);
       }
       for (let i = 0; i < this.world.teleports.length; i++) {
         const tp = this.world.teleports[i];
-        const gateTier = tp.tier || tp.index;
-        if (tp.row >= b.visR0 && tp.row <= b.visR1 && (discSet.has(tp.id) || gateTier <= maxScan)) {
+        if (tp.row >= b.visR0 && tp.row <= b.maxVisibleRow && (discSet.has(tp.id) || this.world.isExplored(tp.col, tp.row))) {
           ctx.fillStyle = "#e879f9";
           ctx.fillRect(sbX + 2, Math.round(rowToSbY(tp.row)), sbW - 4, 2);
         }
@@ -2782,19 +2939,19 @@
       const footY = frameY + frameH - 7;
       const topDepthM = Math.max(0, startR * METERS_PER_ROW);
       const botDepthM = Math.min(GRID_ROWS * METERS_PER_ROW, (endR + 1) * METERS_PER_ROW);
-      const accMaxM = (b.visR1 + 1) * METERS_PER_ROW;
+      const visMaxM = (b.maxVisibleRow + 1) * METERS_PER_ROW;
       ctx.font = 'bold 11px "Courier New", monospace';
       ctx.textAlign = "left";
       ctx.fillStyle = "#cbd5e1";
       ctx.fillText(
-        `Viewing: ${startR < 0 ? "Sky + 0m" : `${topDepthM.toLocaleString()}m`} – ${botDepthM.toLocaleString()}m   |   Accessible: ${b.visR0 * METERS_PER_ROW}m – ${accMaxM.toLocaleString()}m (${b.isFull ? "FULL PLANET" : `Screen +${b.extra} sq`})`,
+        `Viewing: ${startR < 0 ? "Sky + 0m" : `${topDepthM.toLocaleString()}m`} – ${botDepthM.toLocaleString()}m   |   Visible: ${b.visR0 * METERS_PER_ROW}m – ${visMaxM.toLocaleString()}m`,
         frameX + 12,
         footY
       );
       ctx.textAlign = "right";
       ctx.fillStyle = "#7dd3fc";
       ctx.fillText(
-        `1:1 Square Scale (${cellPx}×${cellPx}px) · ${visCols}×${visRows} tiles`,
+        `✦ Flicker = Ores · ✕ Dark = Hazards · ${cellPx}×${cellPx}px (${visCols}×${visRows})`,
         frameX + frameW - 12,
         footY
       );

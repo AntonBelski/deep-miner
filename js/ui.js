@@ -37,6 +37,7 @@
   const hudEl = document.getElementById("hud");
   const fullmapBar = document.getElementById("fullmap-bar");
   const fullmapTitle = document.getElementById("fullmap-title");
+  const fmJumpCoreBtn = document.getElementById("fm-jump-core");
   const btnMap = document.getElementById("btn-map");
   const welcomeModal = document.getElementById("welcome-modal");
   const buildingModal = document.getElementById("building-modal");
@@ -117,9 +118,12 @@
     btnMap.classList.toggle("active", game.mapMode > 0);
     if (isFullScreenMap) {
       const b = game.getMapBounds();
-      const accMaxM = (b.visR1 + 1) * METERS_PER_ROW;
-      const scope = b.isFull ? "FULL PLANET (0 – 10,000m)" : `RANGE ${b.visR0 * METERS_PER_ROW}m – ${accMaxM.toLocaleString()}m`;
-      fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / SCROLL] Pan`;
+      const visMaxM = (b.maxVisibleRow + 1) * METERS_PER_ROW;
+      const scope = `VISIBLE ${b.visR0 * METERS_PER_ROW}m – ${visMaxM.toLocaleString()}m`;
+      fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / WHEEL] Pan`;
+      const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
+      fmJumpCoreBtn.textContent = coreVisible ? "🔥 Core" : "⬇️ Deepest";
+      fmJumpCoreBtn.title = coreVisible ? "Jump to Planet Core (End)" : "Jump to Deepest Visible Point (End)";
       const rect = fullmapBar.getBoundingClientRect();
       if (rect.bottom > 0) game._fullMapTopPx = Math.ceil(rect.bottom + 8);
     }
@@ -1446,9 +1450,10 @@
     game.jumpFullMapToRow(game.player.row);
     wakeLoop();
   };
-  document.getElementById("fm-jump-core").onclick = () => {
+  fmJumpCoreBtn.onclick = () => {
     const b = game.getMapBounds();
-    const target = b.visR0 <= C.CORE_CENTER.row && b.visR1 >= C.CORE_CENTER.row ? C.CORE_CENTER.row : b.accR1;
+    const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
+    const target = coreVisible ? C.CORE_CENTER.row : b.accR1;
     game.jumpFullMapToRow(target);
     wakeLoop();
   };
@@ -1460,10 +1465,7 @@
   canvas.addEventListener("wheel", (e) => {
     if (game.mapMode !== 2 || game.paused) return;
     e.preventDefault();
-    const b = game.getMapBounds();
-    const dim = game.getFullMapVisibleRows(canvas.width, canvas.height, b);
-    const step = Math.max(3, Math.round(dim.rowsOnScreen * 0.14));
-    game.scrollFullMap(Math.sign(e.deltaY) * step);
+    game.applyFullMapWheel(e.deltaY, e.deltaMode);
     wakeLoop();
   }, { passive: false });
 
@@ -1623,6 +1625,7 @@
     closeBuildingModal,
     getMapMode: () => game.mapMode,
     setMapMode: (m) => { game.setMapMode(m); wakeLoop(); },
+    getMaxExploredRow: () => game.world.maxExploredRow,
     saveNow: () => game.saveNow(true),
   };
 })();

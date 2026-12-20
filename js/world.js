@@ -40,6 +40,8 @@
       this.seed = 20261219;
       this.tileType = new Uint8Array(this.total);
       this.tileSub = new Uint8Array(this.total);
+      this.explored = new Uint8Array(Math.ceil(this.total / 8));
+      this.maxExploredRow = 0;
       this.atlas = null;
       this.teleports = [];
       this.mineralBalanceVersion = MINERAL_BALANCE_VERSION;
@@ -86,8 +88,153 @@
       return t !== TILE.EMPTY;
     }
 
+    clearExplored() {
+      this.explored.fill(0);
+      this.maxExploredRow = 0;
+    }
+
+    isExplored(c, r) {
+      if (r < 0) return true;
+      if (c < 0 || c >= this.cols || r >= this.rows) return false;
+      const i = r * this.cols + c;
+      return (this.explored[i >> 3] & (1 << (i & 7))) !== 0;
+    }
+
+    markExploredRect(c0, c1, r0, r1) {
+      const sc = Math.max(0, Math.floor(c0));
+      const ec = Math.min(this.cols - 1, Math.floor(c1));
+      const sr = Math.max(0, Math.floor(r0));
+      const er = Math.min(this.rows - 1, Math.floor(r1));
+      if (sc > ec || sr > er) return false;
+      let changed = false;
+      for (let r = sr; r <= er; r++) {
+        const rowBase = r * this.cols;
+        for (let c = sc; c <= ec; c++) {
+          const i = rowBase + c;
+          const bIdx = i >> 3;
+          const mask = 1 << (i & 7);
+          if ((this.explored[bIdx] & mask) === 0) {
+            this.explored[bIdx] |= mask;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        if (er > this.maxExploredRow) this.maxExploredRow = er;
+        this.dirty = true;
+        this.version++;
+        this._cachedWorldJson = null;
+      }
+      return changed;
+    }
+
+    recomputeMaxExploredRow() {
+      for (let r = this.rows - 1; r >= 0; r--) {
+        const rowBase = r * this.cols;
+        for (let c = 0; c < this.cols; c++) {
+          const i = rowBase + c;
+          if ((this.explored[i >> 3] & (1 << (i & 7))) !== 0) {
+            this.maxExploredRow = r;
+            return r;
+          }
+        }
+      }
+      this.maxExploredRow = 0;
+      return 0;
+    }
+
+    encodeExploredB64() {
+      let lastNonZero = -1;
+      for (let i = this.explored.length - 1; i >= 0; i--) {
+        if (this.explored[i] !== 0) {
+          lastNonZero = i;
+          break;
+        }
+      }
+      if (lastNonZero < 0) return "";
+      let bin = "";
+      const len = lastNonZero + 1;
+      for (let i = 0; i < len; i += 4096) {
+        const slice = this.explored.subarray(i, Math.min(len, i + 4096));
+        bin += String.fromCharCode.apply(null, slice);
+      }
+      return btoa(bin);
+    }
+
+    decodeExploredB64(b64) {
+      this.clearExplored();
+      if (typeof b64 !== "string" || !b64) return;
+      try {
+        const bin = atob(b64);
+        const len = Math.min(this.explored.length, bin.length);
+        for (let i = 0; i < len; i++) {
+          this.explored[i] = bin.charCodeAt(i) & 255;
+        }
+      } catch {
+        this.clearExplored();
+      }
+      this.recomputeMaxExploredRow();
+    }
+
+    seedExploredFromTunnels(discoveredIds = [], playerCol = 20, playerRow = -1, halfCols = 12, halfRows = 8) {
+      this.clearExplored();
+      const seen = new Uint8Array(this.total);
+      const queue = new Int32Array(this.total);
+      let head = 0;
+      let tail = 0;
+
+      const push = (c, r) => {
+        if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return;
+        const idx = r * this.cols + c;
+        if (seen[idx]) return;
+        seen[idx] = 1;
+        queue[tail++] = idx;
+      };
+
+      for (let c = 1; c < this.cols - 1; c++) {
+        if (this.getType(c, 0) === TILE.EMPTY) push(c, 0);
+      }
+      if (Array.isArray(discoveredIds)) {
+        for (let i = 0; i < discoveredIds.length; i++) {
+          const gate = this.getTeleportById(discoveredIds[i]);
+          if (gate) push(gate.col, gate.row);
+        }
+      }
+      if (playerRow >= 0 && playerRow < this.rows) {
+        push(Math.max(1, Math.min(this.cols - 2, Math.floor(playerCol))), Math.floor(playerRow));
+      }
+
+      const visitedAny = tail > 0;
+      while (head < tail) {
+        const idx = queue[head++];
+        const r = Math.floor(idx / this.cols);
+        const c = idx - r * this.cols;
+        this.markExploredRect(c - halfCols, c + halfCols, r - halfRows, r + halfRows);
+
+        const tryNeighbor = (nc, nr) => {
+          if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) return;
+          if (nr === this.rows - 1 && r !== this.rows - 2) return;
+          const t = this.tileType[nr * this.cols + nc];
+          if (t === TILE.EMPTY || t === TILE.TELEPORT) {
+            push(nc, nr);
+          }
+        };
+        tryNeighbor(c - 1, r);
+        tryNeighbor(c + 1, r);
+        tryNeighbor(c, r - 1);
+        tryNeighbor(c, r + 1);
+      }
+
+      if (visitedAny || playerRow <= 0) {
+        const cStart = visitedAny ? 0 : Math.max(0, Math.floor(playerCol) - halfCols);
+        const cEnd = visitedAny ? this.cols - 1 : Math.min(this.cols - 1, Math.floor(playerCol) + halfCols);
+        this.markExploredRect(cStart, cEnd, 0, halfRows);
+      }
+    }
+
     generate(seed = Date.now()) {
       this.seed = (seed >>> 0) || 48271;
+      this.clearExplored();
       this.dirty = true;
       this.version++;
       this._cachedWorldJson = null;
@@ -700,28 +847,44 @@
     }
 
     drawGasPixels(ctx) {
-      this.drawDirtPixels(ctx, STRATA[3], 88);
-      ctx.fillStyle = "#3f6212";
+      ctx.fillStyle = "#142907";
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = "#263814";
+      ctx.fillRect(1, 1, 14, 14);
+      ctx.fillStyle = "#65a30d";
+      ctx.fillRect(3, 3, 10, 10);
+      ctx.fillStyle = "#a3e635";
       ctx.fillRect(4, 4, 8, 8);
-      ctx.fillStyle = "#84cc16";
-      ctx.fillRect(5, 5, 6, 6);
+      // Dark danger "X" emblem so Gas is clearly distinguishable from green gems
+      ctx.fillStyle = "#090a0f";
+      ctx.fillRect(4, 4, 2, 2);
+      ctx.fillRect(10, 4, 2, 2);
+      ctx.fillRect(6, 6, 4, 4);
+      ctx.fillRect(4, 10, 2, 2);
+      ctx.fillRect(10, 10, 2, 2);
       ctx.fillStyle = "#d9f99d";
-      ctx.fillRect(6, 6, 2, 2);
-      ctx.fillRect(9, 8, 2, 2);
+      ctx.fillRect(7, 3, 2, 1);
+      ctx.fillRect(3, 7, 1, 2);
     }
 
     drawLavaPixels(ctx) {
-      ctx.fillStyle = "#b91c1c";
+      ctx.fillStyle = "#2b0505";
       ctx.fillRect(0, 0, 16, 16);
-      ctx.fillStyle = "#ea580c";
-      ctx.fillRect(1, 2, 14, 12);
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(3, 4, 4, 2);
-      ctx.fillRect(10, 8, 3, 3);
-      ctx.fillRect(5, 11, 3, 2);
-      ctx.fillStyle = "#fef08a";
-      ctx.fillRect(4, 4, 2, 1);
-      ctx.fillRect(11, 9, 1, 1);
+      ctx.fillStyle = "#7f1d1d";
+      ctx.fillRect(1, 1, 14, 14);
+      ctx.fillStyle = "#b91c1c";
+      ctx.fillRect(2, 2, 12, 12);
+      // Jagged magma fissures
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(2, 4, 5, 2);
+      ctx.fillRect(9, 10, 5, 2);
+      ctx.fillRect(6, 6, 4, 4);
+      ctx.fillStyle = "#fde047";
+      ctx.fillRect(3, 4, 2, 1);
+      ctx.fillRect(11, 10, 2, 1);
+      // Dark hazard cross center to distinguish from red ores
+      ctx.fillStyle = "#1c0404";
+      ctx.fillRect(7, 7, 2, 2);
     }
 
     drawRelicPixels(ctx, tier) {
@@ -906,6 +1069,7 @@
         mineralBalanceVersion: this.mineralBalanceVersion,
         teleportSpreadVersion: this.teleportSpreadVersion,
         band4500Version: this.band4500Version,
+        exploredB64: this.encodeExploredB64(),
         runs,
       };
     }
@@ -919,7 +1083,7 @@
       return this._cachedWorldJson;
     }
 
-    deserialize(data, discoveredIds = [], coreAlreadyBroken = false) {
+    deserialize(data, discoveredIds = [], coreAlreadyBroken = false, playerCol = 20, playerRow = -1) {
       if (!data || !Array.isArray(data.runs) || data.cols !== this.cols || data.rows <= 0 || data.rows > this.rows) {
         return false;
       }
@@ -976,6 +1140,13 @@
       } else {
         this.band4500Version = savedBandVer;
       }
+
+      if (typeof data.exploredB64 === "string" && data.exploredB64.length > 0) {
+        this.decodeExploredB64(data.exploredB64);
+      } else {
+        this.seedExploredFromTunnels(discoveredIds, playerCol, playerRow, 12, 8);
+      }
+
       this.dirty = true;
       this.version++;
       this._cachedWorldJson = null;
