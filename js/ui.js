@@ -1,0 +1,1246 @@
+(function () {
+  "use strict";
+
+  const C = window.MinerApp.Config;
+  const sound = window.MinerApp.soundEngine;
+  const MinerGame = window.MinerApp.MinerGame;
+
+  const {
+    TILE_SIZE,
+    METERS_PER_ROW,
+    API_BASE,
+    IS_TEST_MODE,
+    MINERALS,
+    UPGRADE_TRACKS,
+    CONSUMABLES,
+    MISSIONS,
+    TELEPORT_GATES,
+    getStratumForRow,
+  } = C;
+
+  const FUEL_PRICE_PER_LITER = 3.0;
+  const REPAIR_PRICE_PER_HP = 8;
+
+  const canvas = document.getElementById("miner-canvas");
+  const game = new MinerGame(canvas);
+
+  let activeShopTab = "upgrades";
+  let currentBuildingId = null;
+
+  const welcomeModal = document.getElementById("welcome-modal");
+  const buildingModal = document.getElementById("building-modal");
+  const deathModal = document.getElementById("death-modal");
+  const victoryModal = document.getElementById("victory-modal");
+  const bldTitle = document.getElementById("bld-title");
+  const bldBody = document.getElementById("bld-body");
+
+  const HUD = {
+    money: document.getElementById("hud-money"),
+    depth: document.getElementById("hud-depth"),
+    cargo: document.getElementById("hud-cargo"),
+    mission: document.getElementById("hud-mission"),
+    fuelFill: document.getElementById("fuel-fill"),
+    fuel: document.getElementById("hud-fuel"),
+    fuelTick: document.getElementById("fuel-return-tick"),
+    lowFuel: document.getElementById("low-fuel-banner"),
+    hullFill: document.getElementById("hull-fill"),
+    hull: document.getElementById("hud-hull"),
+    heatRow: document.getElementById("heat-row"),
+    heatFill: document.getElementById("heat-fill"),
+    heat: document.getElementById("hud-heat"),
+    btnMute: document.getElementById("btn-mute"),
+    btnMusic: document.getElementById("btn-music"),
+    saveBadge: document.getElementById("hud-save-badge"),
+    qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
+  };
+  const hudCache = {};
+
+  let rafId = null;
+  let needsPausedRender = true;
+  let lastTs = performance.now();
+
+  function frame(ts) {
+    rafId = null;
+    if (document.hidden) return;
+    const dt = (ts - lastTs) / 1000;
+    lastTs = ts;
+    game.update(dt);
+    const hasVisualFx =
+      game.particles.length > 0 ||
+      game.floatingTexts.length > 0 ||
+      game.shakeTimer > 0 ||
+      game.player.teleportFlash > 0;
+    if (!game.paused || hasVisualFx || needsPausedRender) {
+      game.render();
+      needsPausedRender = false;
+    }
+    if (!game.paused || hasVisualFx) {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function wakeLoop() {
+    needsPausedRender = true;
+    if (!document.hidden && rafId === null) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    wakeLoop();
+  }
+  resizeCanvas();
+  window.addEventListener("resize", resizeCanvas);
+
+  function showToast(title, msg, kind = "info") {
+    const box = document.getElementById("toast-box");
+    const el = document.createElement("div");
+    el.className = `toast ${kind}`;
+    el.innerHTML = `<strong>${title}</strong><span>${msg}</span>`;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 3400);
+  }
+
+  function refreshHUD() {
+    const st = game.state;
+    const stats = game.getStats();
+    const depthM = game.getDepthMeters();
+    const row = Math.max(0, game.player.row);
+    const isAntipode = game.player.row >= C.GRID_ROWS - 1;
+    const stratum = getStratumForRow(row);
+
+    const moneyTxt = `$${st.money.toLocaleString()}`;
+    if (hudCache.money !== moneyTxt) {
+      hudCache.money = moneyTxt;
+      HUD.money.textContent = moneyTxt;
+    }
+
+    const depthTxt = isAntipode ? `${depthM} m · Antipode Surface` : `${depthM} m · ${stratum.name}`;
+    if (hudCache.depth !== depthTxt) {
+      hudCache.depth = depthTxt;
+      HUD.depth.textContent = depthTxt;
+    }
+
+    const cargoTxt = `${st.cargo.length} / ${stats.maxCargo}`;
+    if (hudCache.cargo !== cargoTxt) {
+      hudCache.cargo = cargoTxt;
+      HUD.cargo.textContent = cargoTxt;
+    }
+
+    let nextMission = null;
+    for (let i = 0; i < MISSIONS.length; i++) {
+      if (!st.completedMissions.includes(MISSIONS[i].id)) {
+        nextMission = MISSIONS[i];
+        break;
+      }
+    }
+    const missionTxt = nextMission
+      ? `Mission: ${nextMission.name} (+$${nextMission.reward.toLocaleString()})`
+      : "All Missions Complete!";
+    if (hudCache.mission !== missionTxt) {
+      hudCache.mission = missionTxt;
+      HUD.mission.textContent = missionTxt;
+    }
+
+    const fuelPct = `${Math.max(0, Math.min(100, (st.fuel / stats.maxFuel) * 100)).toFixed(1)}%`;
+    const estReturn = game.getEstimatedReturnFuel();
+    const lowFuel = game.player.row >= 0 && !isAntipode && st.fuel <= Math.max(estReturn, stats.maxFuel * 0.22);
+    const fuelTxt = `${st.fuel.toFixed(1)} / ${stats.maxFuel} L`;
+
+    if (hudCache.fuelPct !== fuelPct) {
+      hudCache.fuelPct = fuelPct;
+      HUD.fuelFill.style.width = fuelPct;
+    }
+    if (hudCache.lowFuel !== lowFuel) {
+      hudCache.lowFuel = lowFuel;
+      HUD.fuelFill.classList.toggle("danger", lowFuel);
+      HUD.lowFuel.classList.toggle("hidden", !lowFuel);
+    }
+    if (hudCache.fuel !== fuelTxt) {
+      hudCache.fuel = fuelTxt;
+      HUD.fuel.textContent = fuelTxt;
+    }
+
+    const showTick = estReturn > 0 && estReturn < stats.maxFuel;
+    if (hudCache.showTick !== showTick) {
+      hudCache.showTick = showTick;
+      HUD.fuelTick.classList.toggle("hidden", !showTick);
+    }
+    if (showTick) {
+      const tickLeft = `${Math.min(98, (estReturn / stats.maxFuel) * 100).toFixed(1)}%`;
+      if (hudCache.tickLeft !== tickLeft) {
+        hudCache.tickLeft = tickLeft;
+        HUD.fuelTick.style.left = tickLeft;
+      }
+    }
+
+    const hullRawPct = Math.max(0, Math.min(100, (st.hull / stats.maxHull) * 100));
+    const hullPct = `${hullRawPct.toFixed(1)}%`;
+    const hullDanger = hullRawPct < 30;
+    const hullTxt = `${Math.ceil(st.hull)} / ${stats.maxHull}`;
+    if (hudCache.hullPct !== hullPct) {
+      hudCache.hullPct = hullPct;
+      HUD.hullFill.style.width = hullPct;
+    }
+    if (hudCache.hullDanger !== hullDanger) {
+      hudCache.hullDanger = hullDanger;
+      HUD.hullFill.classList.toggle("danger", hullDanger);
+    }
+    if (hudCache.hull !== hullTxt) {
+      hudCache.hull = hullTxt;
+      HUD.hull.textContent = hullTxt;
+    }
+
+    const showHeat = st.heat > 1;
+    if (hudCache.showHeat !== showHeat) {
+      hudCache.showHeat = showHeat;
+      HUD.heatRow.classList.toggle("hidden", !showHeat);
+    }
+    if (showHeat) {
+      const heatPct = `${Math.min(100, st.heat).toFixed(1)}%`;
+      const heatTxt = `${Math.round(st.heat)}% HEAT`;
+      if (hudCache.heatPct !== heatPct) {
+        hudCache.heatPct = heatPct;
+        HUD.heatFill.style.width = heatPct;
+      }
+      if (hudCache.heat !== heatTxt) {
+        hudCache.heat = heatTxt;
+        HUD.heat.textContent = heatTxt;
+      }
+    }
+
+    for (let i = 0; i < CONSUMABLES.length; i++) {
+      const qEl = HUD.qtys[i];
+      if (!qEl) continue;
+      const val = String(st.consumables[CONSUMABLES[i].id] || 0);
+      const qKey = `q_${i}`;
+      if (hudCache[qKey] !== val) {
+        hudCache[qKey] = val;
+        qEl.textContent = val;
+      }
+    }
+
+    if (hudCache.muted !== sound.muted) {
+      hudCache.muted = sound.muted;
+      HUD.btnMute.textContent = sound.muted ? "🔇" : "🔊";
+      HUD.btnMute.classList.toggle("dim", sound.muted);
+    }
+
+    if (HUD.btnMusic && hudCache.musicEnabled !== sound.musicEnabled) {
+      hudCache.musicEnabled = sound.musicEnabled;
+      HUD.btnMusic.textContent = sound.musicEnabled ? "🎵" : "🎵✕";
+      HUD.btnMusic.classList.toggle("dim", !sound.musicEnabled);
+    }
+
+    if (HUD.saveBadge) {
+      let badgeTxt;
+      let isTest = false;
+      if (IS_TEST_MODE) {
+        badgeTxt = "🧪 TEST MODE (SAVE ISOLATED)";
+        isTest = true;
+      } else {
+        const agoSec = game.lastSavedTime ? Math.max(0, Math.floor((Date.now() - game.lastSavedTime) / 1000)) : 0;
+        badgeTxt = agoSec <= 2 ? "💾 AUTO-SAVED" : "💾 AUTO 1s";
+      }
+      if (hudCache.saveBadge !== badgeTxt) {
+        hudCache.saveBadge = badgeTxt;
+        HUD.saveBadge.textContent = badgeTxt;
+      }
+      if (hudCache.saveBadgeTest !== isTest) {
+        hudCache.saveBadgeTest = isTest;
+        HUD.saveBadge.classList.toggle("test-mode", isTest);
+      }
+    }
+  }
+
+  function updateBuildingPrompt(b) {
+    const el = document.getElementById("building-prompt");
+    if (!b) {
+      el.classList.add("hidden");
+      return;
+    }
+    if (b.id === "teleport") {
+      if (game.player.row >= 0) {
+        el.textContent = `🌀 [E / ENTER] ${b.label} — Warp to Upper Top Base (0m)`;
+        el.classList.remove("hidden");
+        return;
+      }
+      const underground = game
+        .getAvailableTeleportNodes()
+        .filter((n) => !n.isSurface)
+        .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
+      let hint = "Fast Travel Network (0 Underground Gates Found)";
+      if (underground.length === 1) {
+        hint = `Instant Warp → ${underground[0].name}`;
+      } else if (underground.length >= 2) {
+        hint = `Warp Hub (ENTER → Deepest: ${underground[0].name})`;
+      }
+      el.textContent = `🌀 [E / ENTER] ${b.label} — ${hint}`;
+      el.classList.remove("hidden");
+      return;
+    }
+    el.textContent = `🏢 [E / ENTER] ${b.label} — ${b.subtitle || b.short}`;
+    el.classList.remove("hidden");
+  }
+
+  function performRefuelAction() {
+    const st = game.state;
+    const stats = game.getStats();
+    const missing = Math.max(0, stats.maxFuel - st.fuel);
+    if (missing < 0.2) return false;
+    const fullCost = Math.ceil(missing * FUEL_PRICE_PER_LITER);
+    if (st.money >= fullCost) {
+      st.money -= fullCost;
+      st.fuel = stats.maxFuel;
+    } else if (st.money >= 1) {
+      const liters = Math.min(missing, st.money / FUEL_PRICE_PER_LITER);
+      st.fuel = Math.min(stats.maxFuel, st.fuel + liters);
+      st.money = 0;
+    } else {
+      sound.playDenied();
+      showToast("Not Enough Cash", "Sell minerals at the Ore Smelter to buy fuel!", "warn");
+      return false;
+    }
+    sound.playRefuel();
+    game.markSaveDirty();
+    game.saveNow();
+    refreshHUD();
+    renderBuildingModal();
+    return true;
+  }
+
+  function performSellAll() {
+    const st = game.state;
+    if (st.cargo.length === 0) return false;
+    let totalVal = 0;
+    for (let i = 0; i < st.cargo.length; i++) {
+      const it = st.cargo[i];
+      totalVal += it.value;
+      st.mineralsSold[it.id] = (st.mineralsSold[it.id] || 0) + 1;
+    }
+    st.money += totalVal;
+    st.totalEarned += totalVal;
+    st.cargo = [];
+    sound.playCash();
+    game.checkMissions();
+    game.markSaveDirty();
+    game.saveNow();
+    refreshHUD();
+    renderBuildingModal();
+    showToast("Minerals Sold!", `Cashed in +$${totalVal.toLocaleString()}!`, "good");
+    return true;
+  }
+
+  function performRepairAction() {
+    const st = game.state;
+    const stats = game.getStats();
+    const missing = Math.max(0, stats.maxHull - st.hull);
+    if (missing < 0.5) return false;
+    const fullCost = Math.ceil(missing * REPAIR_PRICE_PER_HP);
+    if (st.money >= fullCost) {
+      st.money -= fullCost;
+      st.hull = stats.maxHull;
+    } else if (st.money >= REPAIR_PRICE_PER_HP) {
+      const hp = Math.floor(st.money / REPAIR_PRICE_PER_HP);
+      st.money -= hp * REPAIR_PRICE_PER_HP;
+      st.hull = Math.min(stats.maxHull, st.hull + hp);
+    } else {
+      sound.playDenied();
+      showToast("Not Enough Cash", `Need at least $${REPAIR_PRICE_PER_HP} per HP to repair!`, "warn");
+      return false;
+    }
+    sound.playRepair();
+    game.markSaveDirty();
+    game.saveNow();
+    refreshHUD();
+    renderBuildingModal();
+    return true;
+  }
+
+  function openBuilding(id) {
+    if (id === "teleport") {
+      if (game.player.row >= 0) {
+        game.warpToTeleportNode("surface");
+        refreshHUD();
+        wakeLoop();
+        return;
+      }
+      const underground = game
+        .getAvailableTeleportNodes()
+        .filter((n) => !n.isSurface)
+        .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
+      if (underground.length === 1) {
+        game.warpToTeleportNode(underground[0].id);
+        refreshHUD();
+        wakeLoop();
+        return;
+      }
+    }
+    currentBuildingId = id;
+    game.paused = true;
+    game.modalOpen = true;
+    game.keys = {};
+    buildingModal.classList.remove("hidden");
+    renderBuildingModal();
+    wakeLoop();
+  }
+
+  function closeBuildingModal() {
+    currentBuildingId = null;
+    buildingModal.classList.add("hidden");
+    bldBody.innerHTML = "";
+    game.modalOpen = false;
+    game.paused =
+      !welcomeModal.classList.contains("hidden") ||
+      !deathModal.classList.contains("hidden") ||
+      !victoryModal.classList.contains("hidden");
+    wakeLoop();
+  }
+
+  function renderBuildingModal() {
+    if (!currentBuildingId) return;
+    const st = game.state;
+    const stats = game.getStats();
+
+    if (currentBuildingId === "fuel") {
+      bldTitle.textContent = "⛽ FUEL STATION";
+      const missing = Math.max(0, stats.maxFuel - st.fuel);
+      const fullCost = Math.ceil(missing * FUEL_PRICE_PER_LITER);
+      const can10 = Math.min(missing, 10);
+      const cost10 = Math.ceil(can10 * FUEL_PRICE_PER_LITER);
+
+      bldBody.innerHTML = `
+        <div class="row-card">
+          <div class="row-card-info">
+            <h4>Tank Level: ${st.fuel.toFixed(1)} / ${stats.maxFuel} L</h4>
+            <p>Price: $${FUEL_PRICE_PER_LITER.toFixed(2)} per Liter · Press <strong>ENTER</strong> to refuel</p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="cta-btn" id="act-fuel-10" ${missing < 0.2 || st.money < cost10 ? "disabled" : ""}>+10 L ($${cost10})</button>
+            <button class="cta-btn primary" id="act-fuel-full" ${missing < 0.2 || st.money < 1 ? "disabled" : ""}>${st.money >= fullCost ? `FILL FULL ($${fullCost})` : `TOP UP ($${st.money})`} [ENTER]</button>
+          </div>
+        </div>
+      `;
+
+      const b10 = document.getElementById("act-fuel-10");
+      if (b10) b10.onclick = () => {
+        st.money -= cost10;
+        st.fuel = Math.min(stats.maxFuel, st.fuel + can10);
+        sound.playRefuel();
+        game.markSaveDirty();
+        refreshHUD();
+        renderBuildingModal();
+        game.saveNow();
+      };
+      const bFull = document.getElementById("act-fuel-full");
+      if (bFull) bFull.onclick = () => performRefuelAction();
+    } else if (currentBuildingId === "sell") {
+      bldTitle.textContent = "🔥 ORE SMELTER & PROCESSING";
+      const grouped = {};
+      let totalVal = 0;
+      for (let i = 0; i < st.cargo.length; i++) {
+        const item = st.cargo[i];
+        totalVal += item.value;
+        if (!grouped[item.id]) {
+          grouped[item.id] = { ...item, count: 0, total: 0 };
+        }
+        grouped[item.id].count++;
+        grouped[item.id].total += item.value;
+      }
+      const list = Object.values(grouped).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+
+      bldBody.innerHTML = `
+        <div class="row-card">
+          <div class="row-card-info">
+            <h4>Cargo Bay: ${st.cargo.length} / ${stats.maxCargo} ores</h4>
+            <p>Total Shipment Value: <strong style="color:#facc15">$${totalVal.toLocaleString()}</strong> · Press <strong>ENTER</strong> to sell</p>
+          </div>
+          <button class="cta-btn primary" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}>💰 SELL ALL ($${totalVal.toLocaleString()}) [ENTER]</button>
+        </div>
+        ${
+          list.length === 0
+            ? `<p style="color:#94a3b8;text-align:center;margin:10px 0;">Your cargo hold is empty — dig underground to extract minerals!</p>`
+            : list
+                .map(
+                  (g) => `
+                <div class="row-card">
+                  <div class="row-card-info">
+                    <h4><span class="ore-swatch" style="background:${g.color}"></span>${g.name} × ${g.count}</h4>
+                    <p>$${g.value.toLocaleString()} each</p>
+                  </div>
+                  <strong style="color:#facc15">$${g.total.toLocaleString()}</strong>
+                </div>`
+                )
+                .join("")
+        }
+      `;
+
+      const sellBtn = document.getElementById("act-sell-all");
+      if (sellBtn) sellBtn.onclick = () => performSellAll();
+    } else if (currentBuildingId === "shop") {
+      bldTitle.textContent = "🛠️ UPGRADE GARAGE & GEAR";
+      bldBody.innerHTML = `
+        <div class="tab-strip">
+          <button class="tab-btn ${activeShopTab === "upgrades" ? "active" : ""}" id="tab-upg">⚙️ RIG UPGRADES</button>
+          <button class="tab-btn ${activeShopTab === "items" ? "active" : ""}" id="tab-items">🧨 CONSUMABLE GEAR</button>
+        </div>
+        <div id="shop-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      `;
+      document.getElementById("tab-upg").onclick = () => {
+        activeShopTab = "upgrades";
+        renderBuildingModal();
+      };
+      document.getElementById("tab-items").onclick = () => {
+        activeShopTab = "items";
+        renderBuildingModal();
+      };
+
+      const listEl = document.getElementById("shop-list");
+      if (activeShopTab === "upgrades") {
+        const tracks = Object.values(UPGRADE_TRACKS);
+        listEl.innerHTML = tracks
+          .map((tr) => {
+            const lv = st.upgrades[tr.id] || 0;
+            const cur = tr.tiers[lv];
+            const next = tr.tiers[lv + 1];
+            const maxLv = tr.tiers.length - 1;
+            const pips = tr.tiers
+              .slice(1)
+              .map((_, idx) => `<span class="pip ${idx < lv ? "filled" : ""}"></span>`)
+              .join("");
+
+            const unlockHint =
+              tr.id === "drill"
+                ? `<br/><span style="color:#fde047">Drill Speed: ${cur.speed.toFixed(2)}×${next ? ` → ${next.speed.toFixed(2)}× · Unlocks: ${next.unlocks}` : " (MAX)"}</span>`
+                : "";
+            const fuelHint =
+              tr.id === "fuel"
+                ? `<br/><span style="color:#fb923c">Tank Capacity: ${cur.maxFuel} L${next ? ` → ${next.maxFuel} L` : " (MAX)"}</span>`
+                : "";
+            const cargoHint =
+              tr.id === "cargo"
+                ? `<br/><span style="color:#fbbf24">Cargo Capacity: ${cur.capacity} slots${next ? ` → ${next.capacity} slots` : " (MAX 30)"}</span>`
+                : "";
+            const engineHint =
+              tr.id === "engine"
+                ? `<br/><span style="color:#4ade80">Underground Speed: ${cur.moveSpeed.toFixed(2)}×${next ? ` → ${next.moveSpeed.toFixed(2)}×` : " (MAX)"} · Fuel Eff: ${cur.fuelEff.toFixed(2)}×</span>`
+                : "";
+            const mapHint =
+              tr.id === "mapRange"
+                ? `<br/><span style="color:#7dd3fc">Current: ${cur.summary}${next ? ` · Next: ${next.summary}` : ""}</span>`
+                : "";
+            const tpHint =
+              tr.id === "tpScanner"
+                ? `<br/><span style="color:#e879f9">Current: ${cur.summary}${next ? ` · Next: ${next.summary}` : ""}</span>`
+                : "";
+
+            return `
+              <div class="row-card">
+                <div class="row-card-info">
+                  <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})</h4>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${mapHint}${tpHint}</p>
+                  <div class="pip-bar">${pips}</div>
+                </div>
+                ${
+                  next
+                    ? `<button class="cta-btn primary" data-upg="${tr.id}" ${st.money < next.cost ? "disabled" : ""}>${next.name}<br/>$${next.cost.toLocaleString()}</button>`
+                    : `<strong style="color:#4ade80">MAXED</strong>`
+                }
+              </div>
+            `;
+          })
+          .join("");
+
+        listEl.querySelectorAll("[data-upg]").forEach((btn) => {
+          btn.onclick = () => {
+            const tid = btn.dataset.upg;
+            const tr = UPGRADE_TRACKS[tid];
+            const lv = st.upgrades[tid] || 0;
+            const next = tr.tiers[lv + 1];
+            if (!next || st.money < next.cost) {
+              sound.playDenied();
+              return;
+            }
+            st.money -= next.cost;
+            st.upgrades[tid] = lv + 1;
+            if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
+            if (tid === "hull") st.hull = next.maxHull;
+            game.invalidateStats();
+            sound.playUpgrade();
+            game.saveNow();
+            refreshHUD();
+            renderBuildingModal();
+            showToast("Upgraded!", `${tr.name}: ${next.name}`, "good");
+            wakeLoop();
+          };
+        });
+      } else {
+        listEl.innerHTML = CONSUMABLES.map((c) => {
+          const owned = st.consumables[c.id] || 0;
+          return `
+            <div class="row-card">
+              <div class="row-card-info">
+                <h4>${c.icon} ${c.name} <span style="color:#facc15">(Owned: ${owned})</span></h4>
+                <p>[Key ${c.key}] ${c.desc}</p>
+              </div>
+              <button class="cta-btn primary" data-buy-item="${c.id}" ${st.money < c.cost ? "disabled" : ""}>BUY $${c.cost.toLocaleString()}</button>
+            </div>
+          `;
+        }).join("");
+
+        listEl.querySelectorAll("[data-buy-item]").forEach((btn) => {
+          btn.onclick = () => {
+            const cid = btn.dataset.buyItem;
+            const c = CONSUMABLES.find((x) => x.id === cid);
+            if (!c || st.money < c.cost) {
+              sound.playDenied();
+              return;
+            }
+            st.money -= c.cost;
+            st.consumables[cid] = (st.consumables[cid] || 0) + 1;
+            game.markSaveDirty();
+            sound.playCash();
+            game.saveNow();
+            refreshHUD();
+            renderBuildingModal();
+          };
+        });
+      }
+    } else if (currentBuildingId === "repair") {
+      bldTitle.textContent = "🔧 HULL REPAIR BAY";
+      const missing = Math.max(0, stats.maxHull - st.hull);
+      const cost = Math.ceil(missing * REPAIR_PRICE_PER_HP);
+      bldBody.innerHTML = `
+        <div class="row-card">
+          <div class="row-card-info">
+            <h4>Hull Integrity: ${Math.ceil(st.hull)} / ${stats.maxHull} HP</h4>
+            <p>Armor Repair: $${REPAIR_PRICE_PER_HP} per HP · Press <strong>ENTER</strong> to repair</p>
+          </div>
+          <button class="cta-btn primary" id="act-repair-full" ${missing < 0.5 || st.money < REPAIR_PRICE_PER_HP ? "disabled" : ""}>${st.money >= cost ? `REPAIR FULL ($${cost})` : `PARTIAL REPAIR`} [ENTER]</button>
+        </div>
+      `;
+      const rBtn = document.getElementById("act-repair-full");
+      if (rBtn) rBtn.onclick = () => performRepairAction();
+    } else if (currentBuildingId === "hq") {
+      bldTitle.textContent = "🏛️ MINING HQ, SAVES & MISSIONS";
+      const drillLv = st.upgrades.drill || 0;
+      const lastTimeStr = game.lastSavedTime
+        ? new Date(game.lastSavedTime).toLocaleTimeString()
+        : "Not saved yet";
+      if (!game.lastSaveBytes) {
+        game.lastSaveBytes = game.exportSaveJson().length;
+      }
+      const saveKb = Math.max(1, Math.round(game.lastSaveBytes / 1024));
+
+      bldBody.innerHTML = `
+        <div class="row-card"${st.planetCoreBroken ? ' style="border-color:#eab308;"' : ""}>
+          <div class="row-card-info">
+            <h4>Expedition Stats${st.planetCoreBroken ? ' · <span style="color:#fde047">🏆 CORE CONQUERED</span>' : ""}</h4>
+            <p>Max Depth: ${st.maxDepthM}m · Blocks Dug: ${st.blocksDug.toLocaleString()} · Lifetime Earned: $${st.totalEarned.toLocaleString()} · Rescues: ${st.deaths}</p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="cta-btn" id="act-save-now">💾 SAVE NOW</button>
+            <button class="cta-btn" id="act-reset-mine" style="border-color:#ef4444;color:#fca5a5;">🔄 NEW MINE</button>
+          </div>
+        </div>
+
+        <div class="save-box">
+          <div class="row-card-info">
+            <h4>💾 Backup, Export &amp; Import (${IS_TEST_MODE ? `TEST MODE — Isolated · Save: ~${saveKb} KB` : `Auto-saving every 1s · Save: ${saveKb} KB · Last: ${lastTimeStr}`})</h4>
+            <p>Back up your mine locally as JSON or paste a backup anytime so progress is never lost.</p>
+          </div>
+          <div class="save-actions-row">
+            <button class="cta-btn" id="act-copy-save">📋 COPY SAVE</button>
+            <button class="cta-btn" id="act-export-save">⬇️ EXPORT .JSON</button>
+            <button class="cta-btn" id="act-import-file-btn">📂 LOAD .JSON FILE</button>
+            <input type="file" id="import-save-file" accept=".json,application/json" class="hidden" />
+          </div>
+          <textarea id="import-save-text" class="save-textarea" placeholder="Paste exported Deep Miner JSON save here to restore..."></textarea>
+          <div class="save-actions-row">
+            <button class="cta-btn primary" id="act-import-paste">⬆️ IMPORT PASTED SAVE</button>
+          </div>
+        </div>
+
+        <div class="save-box">
+          <div class="row-card-info">
+            <h4>☁️ Cloud Save &amp; Load (${st.cloudSaveCode ? `Code: <strong style="color:#facc15">${st.cloudSaveCode}</strong>` : "No code yet"})</h4>
+            <p>Sync your Deep Miner progress to Cloudflare KV using a shareable recovery code.</p>
+          </div>
+          <div class="save-actions-row">
+            <button class="cta-btn primary" id="act-cloud-save">☁️ SAVE TO CLOUD</button>
+            ${st.cloudSaveCode ? `<button class="cta-btn" id="act-cloud-copy">📋 COPY CODE</button>` : ""}
+            <input type="text" id="cloud-code-input" class="save-input" placeholder="XXXX-XXXX" maxlength="9" value="${st.cloudSaveCode || ""}" />
+            <button class="cta-btn" id="act-cloud-load">☁️ LOAD CODE</button>
+          </div>
+        </div>
+
+        <strong style="font-size:13px;color:#cbd5e1;">MINERAL VALUE &amp; DRILL GUIDE</strong>
+        <div class="mineral-guide">
+          ${MINERALS.map((m) => {
+            const mined = (st.mineralsMined && st.mineralsMined[m.id]) || 0;
+            return `<div class="mineral-chip">
+              <div class="mineral-chip-top">
+                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> ($${m.value.toLocaleString()})</span>
+                <span style="color:${drillLv >= m.minDrillLv ? "#4ade80" : "#f87171"}">Lv.${m.minDrillLv}</span>
+              </div>
+              <div class="mineral-chip-mined">Mined: <strong style="color:${mined > 0 ? "#facc15" : "#64748b"}">${mined.toLocaleString()}</strong></div>
+            </div>`;
+          }).join("")}
+        </div>
+        <strong style="font-size:13px;color:#cbd5e1;">MISSIONS</strong>
+        ${MISSIONS.map((m) => {
+          const done = st.completedMissions.includes(m.id);
+          return `
+            <div class="row-card" style="opacity:${done ? "0.7" : "1"}">
+              <div class="row-card-info">
+                <h4>${done ? "✅" : "🎯"} ${m.name}</h4>
+                <p>${m.desc}</p>
+              </div>
+              <strong style="color:${done ? "#4ade80" : "#facc15"}">${done ? "DONE" : `+$${m.reward.toLocaleString()}`}</strong>
+            </div>
+          `;
+        }).join("")}
+      `;
+
+      document.getElementById("act-save-now").onclick = () => {
+        if (IS_TEST_MODE) {
+          showToast("Test Mode Active", "Saves are disabled under ?test=1 to protect live data.", "warn");
+          return;
+        }
+        game.saveNow(true);
+        refreshHUD();
+        renderBuildingModal();
+        showToast("Progress Saved", "Primary & backup save updated locally!", "good");
+      };
+
+      // Two-step wipe confirmation in HQ
+      const resetBtn = document.getElementById("act-reset-mine");
+      let hqResetArmed = false;
+      let hqResetTimer = null;
+      resetBtn.onclick = () => {
+        if (!IS_TEST_MODE && !hqResetArmed) {
+          hqResetArmed = true;
+          resetBtn.textContent = "⚠️ CONFIRM WIPE?";
+          resetBtn.classList.add("confirm-wipe");
+          clearTimeout(hqResetTimer);
+          hqResetTimer = setTimeout(() => {
+            hqResetArmed = false;
+            resetBtn.textContent = "🔄 NEW MINE";
+            resetBtn.classList.remove("confirm-wipe");
+          }, 4000);
+          return;
+        }
+        clearTimeout(hqResetTimer);
+        if (!IS_TEST_MODE) {
+          localStorage.removeItem(C.SAVE_KEY);
+          localStorage.removeItem(C.BACKUP_SAVE_KEY);
+        }
+        game.resetState(true);
+        game.saveNow(true);
+        refreshHUD();
+        closeBuildingModal();
+        showToast("Fresh Mine Generated", "Started a clean new mine!", "info");
+      };
+
+      document.getElementById("act-copy-save").onclick = async () => {
+        const json = game.exportSaveJson();
+        try {
+          await navigator.clipboard.writeText(json);
+          showToast("Copied Save JSON", "Paste it somewhere safe as an instant backup!", "good");
+        } catch {
+          document.getElementById("import-save-text").value = json;
+          showToast("Ready Below", "Clipboard unavailable — save JSON placed in the box below.", "info");
+        }
+      };
+
+      document.getElementById("act-export-save").onclick = () => {
+        const json = game.exportSaveJson();
+        const blob = new Blob([json], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `deep-miner-save-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast("Exported Backup", "Downloaded .json save file!", "good");
+      };
+
+      const fileInput = document.getElementById("import-save-file");
+      document.getElementById("act-import-file-btn").onclick = () => fileInput.click();
+      fileInput.onchange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            const res = game.importSaveObject(parsed, true);
+            if (!res.ok) {
+              sound.playDenied();
+              showToast("Import Failed", res.error, "warn");
+              return;
+            }
+            sound.playUpgrade();
+            refreshHUD();
+            renderBuildingModal();
+            showToast("Backup Restored!", "Loaded your saved mine, cash & upgrades!", "good");
+          } catch {
+            sound.playDenied();
+            showToast("Invalid File", "Selected file is not valid JSON save data.", "warn");
+          }
+        };
+        reader.readAsText(file);
+      };
+
+      document.getElementById("act-import-paste").onclick = () => {
+        const raw = document.getElementById("import-save-text").value.trim();
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          const res = game.importSaveObject(parsed, true);
+          if (!res.ok) {
+            sound.playDenied();
+            showToast("Import Failed", res.error, "warn");
+            return;
+          }
+          sound.playUpgrade();
+          refreshHUD();
+          renderBuildingModal();
+          showToast("Backup Restored!", "Imported your save successfully!", "good");
+        } catch {
+          sound.playDenied();
+          showToast("Invalid JSON", "Could not parse the pasted save text.", "warn");
+        }
+      };
+
+      const copyCloudBtn = document.getElementById("act-cloud-copy");
+      if (copyCloudBtn) {
+        copyCloudBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(st.cloudSaveCode);
+            showToast("Code Copied", `Recovery code ${st.cloudSaveCode} copied!`, "good");
+          } catch {
+            // ignore
+          }
+        };
+      }
+
+      document.getElementById("act-cloud-save").onclick = async () => {
+        const payload = game.buildSavePayload();
+        try {
+          let resp;
+          if (st.cloudSaveCode && st.cloudWriteToken) {
+            resp = await fetch(`${API_BASE}/api/saves/${encodeURIComponent(st.cloudSaveCode)}`, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Write-Token": st.cloudWriteToken,
+              },
+              body: JSON.stringify({ payload }),
+            });
+          } else {
+            resp = await fetch(`${API_BASE}/api/saves`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ payload }),
+            });
+          }
+          const data = await resp.json();
+          if (!resp.ok || !data.saveCode) {
+            throw new Error(data.error || "Cloud save failed");
+          }
+          st.cloudSaveCode = data.saveCode;
+          if (data.writeToken) st.cloudWriteToken = data.writeToken;
+          game.saveNow(true);
+          sound.playUpgrade();
+          renderBuildingModal();
+          showToast("Cloud Saved!", `Recovery code: ${st.cloudSaveCode}`, "good");
+        } catch (err) {
+          sound.playDenied();
+          showToast("Cloud Error", String(err.message || err), "warn");
+        }
+      };
+
+      document.getElementById("act-cloud-load").onclick = async () => {
+        const code = document.getElementById("cloud-code-input").value.trim().toUpperCase();
+        if (!code) return;
+        try {
+          const resp = await fetch(`${API_BASE}/api/saves/${encodeURIComponent(code)}`);
+          const data = await resp.json();
+          if (!resp.ok || !data.payload) {
+            throw new Error(data.error || "Save code not found");
+          }
+          const res = game.importSaveObject(data.payload, true);
+          if (!res.ok) throw new Error(res.error);
+          game.state.cloudSaveCode = code;
+          game.saveNow(true);
+          sound.playUpgrade();
+          refreshHUD();
+          renderBuildingModal();
+          showToast("Cloud Loaded!", `Restored mine from code ${code}!`, "good");
+        } catch (err) {
+          sound.playDenied();
+          showToast("Load Failed", String(err.message || err), "warn");
+        }
+      };
+    } else if (currentBuildingId === "teleport") {
+      const curId = game.player.row === -1 ? "surface" : (game.player.nearBuilding?.gateId || "surface");
+      const nodes = game.getAvailableTeleportNodes();
+      const curNode = nodes.find((n) => n.id === curId) || nodes[0];
+      const others = nodes
+        .filter((n) => n.id !== curId)
+        .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
+      const pr = Math.max(0, game.player.row);
+      const pc = game.player.col;
+
+      bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
+
+      const destHtml =
+        others.length === 0
+          ? `<div class="row-card">
+               <div class="row-card-info">
+                 <h4>No Underground Gates Discovered Yet</h4>
+                 <p>Symmetric Teleport Gates are hidden every <strong>~1,000m</strong> across both halves of the planet (~1,000m–~4,000m, Core at <strong>~5,000m</strong>, and mirrored South ~6,000m–~9,000m). Buy <strong>🌀 Teleport Locator</strong> in Upgrade Garage to point toward the closest gate on your map edge.</p>
+               </div>
+             </div>`
+          : others
+              .map((d, idx) => {
+                const distM = d.isSurface
+                  ? game.getDepthMeters()
+                  : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
+                const keyBadge = idx === 0 ? " [ENTER / 1]" : idx < 4 ? ` [${idx + 1}]` : "";
+                const deepestTag = idx === 0 && others.length >= 2 ? ` <span style="color:#e879f9;font-size:11px;">★ DEEPEST</span>` : "";
+                return `
+                  <div class="row-card"${idx === 0 && others.length >= 2 ? ' style="border-color:#e879f9;"' : ""}>
+                    <div class="row-card-info">
+                      <h4>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${deepestTag}</h4>
+                      <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - d.coreDepthM).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
+                    </div>
+                    <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
+                  </div>
+                `;
+              })
+              .join("");
+
+      const discoveredSet = new Set(Array.isArray(st.discoveredTeleports) ? st.discoveredTeleports : []);
+      const statusHtml = TELEPORT_GATES.map((g) => {
+        const linked = discoveredSet.has(g.id);
+        return `
+          <div class="row-card">
+            <div class="row-card-info">
+              <h4>${linked ? "✅" : "🔒"} ${g.name}</h4>
+              <p>${linked ? "Linked to Fast Travel Network" : `Hidden around ${g.targetDepthM.toLocaleString()}m (±200m) — step onto gate underground to activate`}</p>
+            </div>
+            <strong style="color:${linked ? "#4ade80" : "#64748b"}">${linked ? "ACTIVE" : "LOCKED"}</strong>
+          </div>
+        `;
+      }).join("");
+
+      bldBody.innerHTML = `
+        <div class="row-card" style="border-color:#9333ea;">
+          <div class="row-card-info">
+            <h4>Current Station: ${curNode ? curNode.name : "Surface Hub"} (${game.getDepthMeters().toLocaleString()}m)</h4>
+            <p>${others.length > 0 ? "Select any linked destination below (or press number keys <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
+          </div>
+        </div>
+        ${destHtml}
+        <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
+        ${statusHtml}
+      `;
+
+      bldBody.querySelectorAll("[data-tp-dest]").forEach((btn) => {
+        btn.onclick = () => {
+          const destId = btn.dataset.tpDest;
+          closeBuildingModal();
+          game.warpToTeleportNode(destId);
+          refreshHUD();
+        };
+      });
+    }
+  }
+
+  game.onUIUpdate = () => refreshHUD();
+  game.onToast = showToast;
+  game.onBuildingPrompt = updateBuildingPrompt;
+  game.onOpenBuilding = openBuilding;
+  game.onDeath = (info) => {
+    document.getElementById("death-cause").textContent = info.cause;
+    const listHtml =
+      info.cargoLost.length > 0
+        ? info.cargoLost.map((c) => c.name).slice(0, 12).join(", ") + (info.cargoLost.length > 12 ? "..." : "")
+        : "None";
+    document.getElementById("death-details").innerHTML = `
+      <div><strong>Unsold Cargo Lost:</strong> ${info.cargoLost.length} ores (${listHtml}) — worth <strong>$${info.cargoLostValue.toLocaleString()}</strong></div>
+      <div><strong>35% Rescue Tow Fee Deducted:</strong> <span style="color:#f87171">-$${info.fee.toLocaleString()}</span></div>
+      <div><strong>Remaining Cash:</strong> <span style="color:#facc15">$${info.remainingMoney.toLocaleString()}</span></div>
+      <div style="color:#94a3b8;margin-top:6px;">Watch your red return tick on the Fuel Gauge before digging too deep!</div>
+    `;
+    deathModal.classList.remove("hidden");
+    wakeLoop();
+  };
+  game.onVictory = (info) => {
+    document.getElementById("victory-details").innerHTML = `
+      <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">🏆 Core Breaker (+$10,000,000)</span></div>
+      <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
+      <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
+      <div style="color:#94a3b8;margin-top:6px;">Every layer past 5,000m now mirrors back upward until you break out onto the reversed 10,000m Antipode Surface!</div>
+    `;
+    victoryModal.classList.remove("hidden");
+    wakeLoop();
+  };
+
+  // Controls
+  window.addEventListener("keydown", (e) => {
+    sound.unlock();
+    if (e.code === "Escape") {
+      if (!buildingModal.classList.contains("hidden")) {
+        closeBuildingModal();
+      } else if (welcomeModal.classList.contains("hidden") && deathModal.classList.contains("hidden") && victoryModal.classList.contains("hidden")) {
+        openBuilding("hq");
+      }
+      return;
+    }
+
+    // Enter triggers Sell / Refuel / Repair / Teleport inside open building modal
+    if (!buildingModal.classList.contains("hidden") && currentBuildingId === "teleport" && !e.repeat) {
+      const idxMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+      if (e.code in idxMap) {
+        const btns = bldBody.querySelectorAll("[data-tp-dest]");
+        const btn = btns[idxMap[e.code]];
+        if (btn) {
+          e.preventDefault();
+          btn.click();
+          return;
+        }
+      }
+    }
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) {
+      if (!buildingModal.classList.contains("hidden")) {
+        e.preventDefault();
+        if (currentBuildingId === "sell") {
+          if (game.state.cargo.length > 0) performSellAll();
+          closeBuildingModal();
+        } else if (currentBuildingId === "fuel") {
+          const stats = game.getStats();
+          if (stats.maxFuel - game.state.fuel >= 0.2) performRefuelAction();
+          closeBuildingModal();
+        } else if (currentBuildingId === "repair") {
+          const stats = game.getStats();
+          if (stats.maxHull - game.state.hull >= 0.5) performRepairAction();
+          closeBuildingModal();
+        } else if (currentBuildingId === "teleport") {
+          const firstBtn = bldBody.querySelector("[data-tp-dest]");
+          if (firstBtn) firstBtn.click();
+          else closeBuildingModal();
+        }
+        return;
+      }
+    }
+
+    if (game.paused) return;
+
+    if (e.code === "KeyM") {
+      game.minimapOpen = !game.minimapOpen;
+      wakeLoop();
+      return;
+    }
+    if ((e.code === "KeyE" || e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) {
+      if (game.player.nearBuilding) {
+        e.preventDefault();
+        openBuilding(game.player.nearBuilding.id);
+      }
+      return;
+    }
+    if (e.code === "Digit1") return game.useConsumable("reserve_fuel");
+    if (e.code === "Digit2") return game.useConsumable("repair_kit");
+    if (e.code === "Digit3") return game.useConsumable("dynamite");
+    if (e.code === "Digit4") return game.useConsumable("teleporter");
+
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+      e.preventDefault();
+    }
+    if (!e.repeat) {
+      if (e.code === "KeyW" || e.code === "ArrowUp") game.registerDirectionPress("up");
+      else if (e.code === "KeyS" || e.code === "ArrowDown") game.registerDirectionPress("down");
+      else if (e.code === "KeyA" || e.code === "ArrowLeft") game.registerDirectionPress("left");
+      else if (e.code === "KeyD" || e.code === "ArrowRight") game.registerDirectionPress("right");
+    }
+    game.keys[e.code] = true;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    game.keys[e.code] = false;
+    const hd = game.player.digHoldDir;
+    if (
+      (hd === "up" && (e.code === "KeyW" || e.code === "ArrowUp")) ||
+      (hd === "down" && (e.code === "KeyS" || e.code === "ArrowDown")) ||
+      (hd === "left" && (e.code === "KeyA" || e.code === "ArrowLeft")) ||
+      (hd === "right" && (e.code === "KeyD" || e.code === "ArrowRight"))
+    ) {
+      game.clearDigHold();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    game.keys = {};
+    game.lastDir = null;
+    game.player.justDugHere = false;
+    game.clearDigHold();
+  });
+
+  // Global first-gesture audio & music unlock + unload/background CPU pause guarantee
+  document.addEventListener("pointerdown", () => sound.unlock(), { passive: true });
+  window.addEventListener("beforeunload", () => game.saveNow(true));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      sound.setBackgroundPaused(true);
+      game.saveNow(true);
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    } else {
+      sound.setBackgroundPaused(false);
+      wakeLoop();
+    }
+  });
+
+  // UI Buttons
+  document.getElementById("building-prompt").onclick = () => {
+    sound.unlock();
+    if (game.player.nearBuilding) openBuilding(game.player.nearBuilding.id);
+  };
+  document.getElementById("btn-close-building").onclick = closeBuildingModal;
+  document.getElementById("btn-map").onclick = () => {
+    sound.unlock();
+    game.minimapOpen = !game.minimapOpen;
+    wakeLoop();
+  };
+  document.getElementById("btn-music").onclick = () => {
+    sound.unlock();
+    sound.setMusicEnabled(!sound.musicEnabled);
+    refreshHUD();
+  };
+  document.getElementById("btn-mute").onclick = () => {
+    sound.unlock();
+    sound.setMuted(!sound.muted);
+    refreshHUD();
+  };
+  const volSlider = document.getElementById("vol-slider");
+  volSlider.value = String(Math.round(sound.volume * 100));
+  volSlider.oninput = (e) => {
+    sound.unlock();
+    sound.setVolume(Number(e.target.value) / 100);
+  };
+  document.getElementById("btn-menu").onclick = () => {
+    sound.unlock();
+    if (!buildingModal.classList.contains("hidden")) closeBuildingModal();
+    else openBuilding("hq");
+  };
+
+  document.querySelectorAll(".hot-slot").forEach((btn) => {
+    btn.onclick = () => {
+      sound.unlock();
+      game.useConsumable(btn.dataset.item);
+    };
+  });
+
+  document.getElementById("btn-death-ok").onclick = () => {
+    deathModal.classList.add("hidden");
+    game.modalOpen = false;
+    game.paused = false;
+    refreshHUD();
+    wakeLoop();
+  };
+  document.getElementById("btn-victory-continue").onclick = () => {
+    victoryModal.classList.add("hidden");
+    game.modalOpen = false;
+    game.paused = false;
+    refreshHUD();
+    wakeLoop();
+  };
+
+  // Init World & Save check
+  const hasSave = game.loadSave();
+  if (!hasSave) {
+    game.world.generate(Date.now());
+    game.resetPlayerToSurface();
+  }
+  game.world.ensureAtlas();
+  refreshHUD();
+
+  const btnContinue = document.getElementById("btn-continue");
+  if (hasSave) {
+    btnContinue.classList.remove("hidden");
+  }
+
+  btnContinue.onclick = () => {
+    sound.unlock();
+    welcomeModal.classList.add("hidden");
+    game.paused = false;
+    refreshHUD();
+    wakeLoop();
+  };
+
+  let newMineArmed = false;
+  let newMineTimer = null;
+  const btnNewGame = document.getElementById("btn-new-game");
+  btnNewGame.onclick = () => {
+    sound.unlock();
+    const saveExists = !IS_TEST_MODE && !!(localStorage.getItem(C.SAVE_KEY) || localStorage.getItem(C.BACKUP_SAVE_KEY));
+    if (saveExists && !newMineArmed) {
+      newMineArmed = true;
+      btnNewGame.textContent = "⚠️ CLICK AGAIN TO WIPE SAVE";
+      btnNewGame.classList.add("confirm-wipe");
+      clearTimeout(newMineTimer);
+      newMineTimer = setTimeout(() => {
+        newMineArmed = false;
+        btnNewGame.textContent = "⛏️ START NEW MINE";
+        btnNewGame.classList.remove("confirm-wipe");
+      }, 4200);
+      return;
+    }
+    clearTimeout(newMineTimer);
+    if (!IS_TEST_MODE) {
+      localStorage.removeItem(C.SAVE_KEY);
+      localStorage.removeItem(C.BACKUP_SAVE_KEY);
+    }
+    game.resetState(true);
+    welcomeModal.classList.add("hidden");
+    game.paused = false;
+    refreshHUD();
+    game.saveNow(true);
+    wakeLoop();
+  };
+
+  // Render initial frame & start event-driven animation loop
+  game.render();
+  wakeLoop();
+
+  window.__MINER = {
+    game,
+    getState: () => game.state,
+    getStats: () => game.getStats(),
+    getMapBounds: () => game.getMapBounds(),
+    getTeleports: () => game.world.teleports,
+    getClosestTrackedTeleport: () => game.getClosestTrackedTeleport(),
+    getAvailableTeleportNodes: () => game.getAvailableTeleportNodes(),
+    getDepth: () => game.getDepthMeters(),
+    getPlayer: () => game.player,
+    getAudioState: () => sound.getAudioState(),
+    getPerfStats: () => ({
+      saveBytes: game.lastSaveBytes || game.exportSaveJson().length,
+      minimapRebuilds: game._minimapRebuilds,
+      particles: game.particles.length,
+      floatingTexts: game.floatingTexts.length,
+      statsHits: game._statsHits,
+    }),
+    openBuilding,
+    closeBuildingModal,
+    saveNow: () => game.saveNow(true),
+  };
+})();

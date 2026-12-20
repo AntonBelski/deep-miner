@@ -1,0 +1,5 @@
+.DS_Store
+steam/node_modules/
+steam/dist/
+steam/*.log
+steam/steam_appid.txt

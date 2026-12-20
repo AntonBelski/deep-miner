@@ -1,0 +1,69 @@
+{
+  "name": "deep-miner-steam",
+  "version": "1.0.0",
+  "description": "Deep Miner — Classic 2D Pixel Underground Mining Game (Steam Desktop Build)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis portable --x64",
+    "build:mac": "electron-builder --mac dir dmg --universal",
+    "build:linux": "electron-builder --linux dir AppImage --x64",
+    "build:steam": "electron-builder --win dir --mac dir --linux dir"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "steamworks.js": "^0.3.1"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.antonbelski.deepminer",
+    "productName": "Deep Miner",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      {
+        "from": "..",
+        "to": "game",
+        "filter": [
+          "index.html",
+          "styles.css",
+          "js/*.js"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.games",
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["universal"]
+        }
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  }
+}

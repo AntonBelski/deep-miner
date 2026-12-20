@@ -1,0 +1,15 @@
+"appbuild"
+{
+	"appid"	"YOUR_STEAM_APP_ID"
+	"desc"	"Deep Miner v1.0.0 SteamPipe Build"
+	"buildoutput"	"./output/"
+	"contentroot"	"../dist/"
+	"setlive"	"default"
+	"preview"	"0"
+	"local"	""
+	"depots"
+	{
+		"YOUR_WIN_DEPOT_ID"	"./depot_build_win.vdf"
+		"YOUR_MAC_DEPOT_ID"	"./depot_build_mac.vdf"
+	}
+}
