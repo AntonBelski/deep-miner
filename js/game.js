@@ -27,11 +27,13 @@
     RELICS,
     SURFACE_BUILDINGS,
     TELEPORT_GATES,
+    STRATA,
     UPGRADE_TRACKS,
     CONSUMABLES,
     MISSIONS,
     getEffectiveRow,
     getCoreDepthMeters,
+    getStratumIndexForRow,
     getStratumForRow,
     getMineralByIndex,
     getRelicByIndex,
@@ -39,6 +41,14 @@
   } = C;
 
   const P = 3; // 1 pixel-art unit = 3x3 canvas pixels (16 * 3 = 48 = TILE_SIZE)
+  const SKY_TOP_ROW = -7;
+  const ANTIPODE_BOT_ROW = GRID_ROWS + 5;
+  const STRATUM_MAP_RGB = STRATA.map((st) => {
+    const hex = String(st.fill || "#4b382a").replace("#", "");
+    const n = parseInt(hex, 16);
+    if (st.id === "black_obsidian") return [24, 27, 42];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  });
   const SKY_BANDS = [
     { yTop: -360, yBot: -220, col: "#1e3a8a" },
     { yTop: -220, yBot: -130, col: "#2563eb" },
@@ -62,7 +72,11 @@
       this.lastDir = null;
       this.paused = true;
       this.modalOpen = false;
-      this.minimapOpen = false;
+      this.mapMode = 0; // 0 = small 1:1 corner map (when scanner owned), 1 = medium 1:1 corner map, 2 = full-screen scrollable map
+      this.fullMapScrollRow = SKY_TOP_ROW;
+      this.fullMapColOffset = 0;
+      this.fullMapCellPx = 0;
+      this._fullMapTopPx = 64;
       this.time = 0;
       this.shakeTimer = 0;
       this.shakeMag = 0;
@@ -87,6 +101,11 @@
       this._minimapImg = null;
       this._minimapKey = "";
       this._minimapRebuilds = 0;
+      this._fullMapCanvas = null;
+      this._fullMapCtx = null;
+      this._fullMapImg = null;
+      this._fullMapKey = "";
+      this._fullMapLayout = null;
 
       this.camX = 0;
       this.camY = 0;
@@ -106,6 +125,7 @@
       this.onOpenBuilding = null;
       this.onDeath = null;
       this.onVictory = null;
+      this.onMapModeChange = null;
 
       this.resetState(false);
     }
@@ -186,6 +206,7 @@
     }
 
     resetState(regenerateWorld = true) {
+      this.setMapMode(0);
       this.state = this.createInitialState();
       this.achBits = new Uint8Array(Ach.BITFIELD_BYTES);
       this.achUnlockedCount = 0;
@@ -352,6 +373,7 @@
           id: "surface",
           name: "Surface Teleport Hub",
           depthM: 0,
+          coreDepthM: 0,
           col: 2,
           row: -1,
           index: 0,
@@ -481,8 +503,10 @@
     getMapBounds(cx = this.camX, cy = this.camY, W = this.canvas.width, H = this.canvas.height, stats = this.getStats()) {
       const screenC0 = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(cx / TILE_SIZE)));
       const screenC1 = Math.max(screenC0, Math.min(GRID_COLS - 1, Math.floor((cx + W - 1) / TILE_SIZE)));
-      const screenR0 = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(cy / TILE_SIZE)));
-      const screenR1 = Math.max(screenR0, Math.min(GRID_ROWS - 1, Math.floor((cy + H - 1) / TILE_SIZE)));
+      const rawScreenR0 = Math.floor(cy / TILE_SIZE);
+      const rawScreenR1 = Math.floor((cy + H - 1) / TILE_SIZE);
+      const screenR0 = Math.max(0, Math.min(GRID_ROWS - 1, rawScreenR0));
+      const screenR1 = Math.max(screenR0, Math.min(GRID_ROWS - 1, rawScreenR1));
 
       const extra = stats.mapExtraTiles || 0;
       const isFull = extra >= GRID_ROWS;
@@ -490,8 +514,121 @@
       const visC1 = isFull ? GRID_COLS - 1 : Math.min(GRID_COLS - 1, screenC1 + extra);
       const visR0 = isFull ? 0 : Math.max(0, screenR0 - extra);
       const visR1 = isFull ? GRID_ROWS - 1 : Math.min(GRID_ROWS - 1, screenR1 + extra);
+      const accR0 = visR0 === 0 ? SKY_TOP_ROW : visR0;
+      const accR1 = visR1 === GRID_ROWS - 1 ? ANTIPODE_BOT_ROW : visR1;
 
-      return { screenC0, screenC1, screenR0, screenR1, visC0, visC1, visR0, visR1, extra, isFull };
+      return {
+        screenC0,
+        screenC1,
+        screenR0,
+        screenR1,
+        rawScreenR0,
+        rawScreenR1,
+        visC0,
+        visC1,
+        visR0,
+        visR1,
+        accR0,
+        accR1,
+        extra,
+        isFull,
+      };
+    }
+
+    getFullMapVisibleRows(W = this.canvas.width, H = this.canvas.height, b = this.getMapBounds()) {
+      const outerPad = 14;
+      const topClear = Math.max(60, this._fullMapTopPx || 64);
+      const rulerW = 72;
+      const sbW = 18;
+      const availW = Math.max(120, W - outerPad * 2 - rulerW - sbW - 22);
+      const availH = Math.max(120, H - topClear - outerPad - 26);
+      const accCols = Math.max(1, b.visC1 - b.visC0 + 1);
+      const autoCellPx = Math.max(3, Math.min(18, Math.floor(availW / accCols)));
+      const cellPx = Math.max(3, Math.min(24, this.fullMapCellPx > 0 ? this.fullMapCellPx : autoCellPx));
+      const accTotalRows = Math.max(1, b.accR1 - b.accR0 + 1);
+      const rowsOnScreen = Math.max(8, Math.min(accTotalRows, Math.floor(availH / cellPx)));
+      const colsOnScreen = Math.max(6, Math.min(accCols, Math.floor(availW / cellPx)));
+      const maxScrollRow = Math.max(b.accR0, b.accR1 - rowsOnScreen + 1);
+      const maxColOffset = Math.max(0, accCols - colsOnScreen);
+      return {
+        cellPx,
+        accCols,
+        colsOnScreen,
+        rowsOnScreen,
+        maxScrollRow,
+        maxColOffset,
+        availW,
+        availH,
+        rulerW,
+        sbW,
+        outerPad,
+        topClear,
+      };
+    }
+
+    setMapMode(mode) {
+      const next = ((mode % 3) + 3) % 3;
+      const prev = this.mapMode;
+      this.mapMode = next;
+      if (prev === 2 || next === 2) {
+        this.keys = {};
+        this.clearPathState();
+        this.clearDigHold();
+      }
+      if (next === 2) {
+        this.fullMapCellPx = 0;
+        const b = this.getMapBounds();
+        const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+        if (this.player.row <= 4 && b.accR0 < 0) {
+          this.fullMapScrollRow = b.accR0;
+        } else {
+          const target = this.player.row - Math.floor(dim.rowsOnScreen * 0.45);
+          this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, target));
+        }
+        const colTarget = (this.player.col - b.visC0) - Math.floor(dim.colsOnScreen * 0.5);
+        this.fullMapColOffset = Math.max(0, Math.min(dim.maxColOffset, colTarget));
+      } else {
+        this._fullMapCanvas = null;
+        this._fullMapCtx = null;
+        this._fullMapImg = null;
+        this._fullMapKey = "";
+        this._fullMapLayout = null;
+      }
+      if (this.onMapModeChange) this.onMapModeChange(this.mapMode);
+    }
+
+    cycleMapMode() {
+      this.setMapMode(this.mapMode + 1);
+    }
+
+    scrollFullMap(deltaRows) {
+      const b = this.getMapBounds();
+      const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+      this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, this.fullMapScrollRow + deltaRows));
+    }
+
+    panFullMapCols(deltaCols) {
+      const b = this.getMapBounds();
+      const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+      this.fullMapColOffset = Math.max(0, Math.min(dim.maxColOffset, this.fullMapColOffset + deltaCols));
+    }
+
+    adjustFullMapZoom(delta) {
+      const b = this.getMapBounds();
+      const oldDim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+      const midR = this.fullMapScrollRow + oldDim.rowsOnScreen * 0.5;
+      const midC = this.fullMapColOffset + oldDim.colsOnScreen * 0.5;
+      this.fullMapCellPx = Math.max(3, Math.min(24, oldDim.cellPx + delta));
+      const newDim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+      this.fullMapScrollRow = Math.max(b.accR0, Math.min(newDim.maxScrollRow, midR - newDim.rowsOnScreen * 0.5));
+      this.fullMapColOffset = Math.max(0, Math.min(newDim.maxColOffset, midC - newDim.colsOnScreen * 0.5));
+    }
+
+    jumpFullMapToRow(targetRow) {
+      const b = this.getMapBounds();
+      const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+      const desired = targetRow <= b.accR0 ? b.accR0 : targetRow - Math.floor(dim.rowsOnScreen * 0.5);
+      this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, desired));
     }
 
     getDepthMeters() {
@@ -714,6 +851,7 @@
       this.state.heat = 0;
 
       this.resetPlayerToSurface();
+      if (this.onBuildingPrompt) this.onBuildingPrompt(null);
       this.paused = true;
       this.modalOpen = true;
       this.markSaveDirty();
@@ -1328,6 +1466,25 @@
         return;
       }
 
+      if (this.mapMode === 2) {
+        sound.setLoops(false, false);
+        const b = this.getMapBounds();
+        const dim = this.getFullMapVisibleRows(this.canvas.width, this.canvas.height, b);
+        const up = this.keys["KeyW"] || this.keys["ArrowUp"];
+        const down = this.keys["KeyS"] || this.keys["ArrowDown"];
+        const left = this.keys["KeyA"] || this.keys["ArrowLeft"];
+        const right = this.keys["KeyD"] || this.keys["ArrowRight"];
+        const rowSpeed = Math.max(18, dim.rowsOnScreen * 1.35);
+        if (up && !down) this.scrollFullMap(-rowSpeed * dt);
+        else if (down && !up) this.scrollFullMap(rowSpeed * dt);
+        if (dim.maxColOffset > 0) {
+          const colSpeed = Math.max(14, dim.colsOnScreen * 1.2);
+          if (left && !right) this.panFullMapCols(-colSpeed * dt);
+          else if (right && !left) this.panFullMapCols(colSpeed * dt);
+        }
+        return;
+      }
+
       const stats = this.getStats();
       const depthM = this.getDepthMeters();
       if (depthM > this.state.maxDepthM) {
@@ -1753,14 +1910,18 @@
         ctx.fillRect(0, 0, W, H);
       }
 
-      // 8. Pixel Corner Minimap (free cached canvas if minimap disabled)
-      if (this.minimapOpen || stats.tpScanLevel > 0) {
+      // 8. 3-Mode Map Renderer (Small 1:1 Corner Map -> Medium 1:1 Corner Map -> Full-Screen Scrollable Map)
+      if (this.mapMode === 2) {
+        this.drawFullScreenMap(ctx, W, H, cx, cy, stats);
+      } else if (this.mapMode === 1 || stats.tpScanLevel > 0) {
         this.drawCornerMinimap(ctx, W, H, cx, cy, stats);
-      } else if (this._minimapCanvas) {
-        this._minimapCanvas = null;
-        this._minimapCtx = null;
-        this._minimapImg = null;
-        this._minimapKey = "";
+      } else {
+        if (this._minimapCanvas) {
+          this._minimapCanvas = null;
+          this._minimapCtx = null;
+          this._minimapImg = null;
+          this._minimapKey = "";
+        }
       }
     }
 
@@ -1964,37 +2125,352 @@
       ctx.restore();
     }
 
-    drawCornerMinimap(ctx, W, H, cx = this.camX, cy = this.camY, stats = this.getStats()) {
-      const b = this.getMapBounds(cx, cy, W, H, stats);
-      const pr = Math.max(0, this.player.row);
-      const startC = b.visC0;
-      const endC = b.visC1;
-      let startR = b.visR0;
-      let endR = b.visR1;
-
-      if (!this.minimapOpen && endR - startR + 1 > 110) {
-        const span = 110;
-        startR = Math.max(b.visR0, Math.min(b.visR1 - span + 1, pr - Math.floor(span * 0.45)));
-        endR = Math.min(b.visR1, startR + span - 1);
-      }
-
+    renderMapTerrainCanvas(prefix, startC, endC, startR, endR) {
       const visCols = Math.max(1, endC - startC + 1);
       const visRows = Math.max(1, endR - startR + 1);
+      const keyProp = `_${prefix}Key`;
+      const cvsProp = `_${prefix}Canvas`;
+      const ctxProp = `_${prefix}Ctx`;
+      const imgProp = `_${prefix}Img`;
+      const mKey = `${startC}|${endC}|${startR}|${endR}|${this.world.version}`;
+      if (this[keyProp] === mKey && this[cvsProp]) {
+        return this[cvsProp];
+      }
 
-      const mw = this.minimapOpen ? 186 : 120;
+      if (!this[cvsProp]) {
+        this[cvsProp] = document.createElement("canvas");
+        this[ctxProp] = this[cvsProp].getContext("2d");
+      }
+      const cvs = this[cvsProp];
+      const mCtx = this[ctxProp];
+      if (cvs.width !== visCols || cvs.height !== visRows) {
+        cvs.width = visCols;
+        cvs.height = visRows;
+        this[imgProp] = mCtx.createImageData(visCols, visRows);
+      }
+
+      const data = this[imgProp].data;
+      const tileType = this.world.tileType;
+      const tileSub = this.world.tileSub;
+      for (let ry = 0; ry < visRows; ry++) {
+        const r = startR + ry;
+        if (r < 0) {
+          let sr = 30, sg = 58, sb = 138;
+          if (r === -1) { sr = 147; sg = 197; sb = 253; }
+          else if (r >= -3) { sr = 59; sg = 130; sb = 246; }
+          else if (r === -4) { sr = 37; sg = 99; sb = 235; }
+          for (let cx = 0; cx < visCols; cx++) {
+            const out = (ry * visCols + cx) * 4;
+            data[out] = sr;
+            data[out + 1] = sg;
+            data[out + 2] = sb;
+            data[out + 3] = 255;
+          }
+          continue;
+        }
+        if (r >= GRID_ROWS) {
+          const off = r - GRID_ROWS;
+          let sr = 30, sg = 58, sb = 138;
+          if (off === 0) { sr = 147; sg = 197; sb = 253; }
+          else if (off === 1) { sr = 59; sg = 130; sb = 246; }
+          else if (off === 2) { sr = 37; sg = 99; sb = 235; }
+          for (let cx = 0; cx < visCols; cx++) {
+            const out = (ry * visCols + cx) * 4;
+            data[out] = sr;
+            data[out + 1] = sg;
+            data[out + 2] = sb;
+            data[out + 3] = 255;
+          }
+          continue;
+        }
+
+        const rowOff = r * GRID_COLS;
+        const sRgb = STRATUM_MAP_RGB[getStratumIndexForRow(r)] || [75, 56, 42];
+        for (let cx = 0; cx < visCols; cx++) {
+          const c = startC + cx;
+          const idx = rowOff + c;
+          const t = tileType[idx];
+          let cr = 8, cg = 12, cb = 22;
+          if (t !== TILE.EMPTY) {
+            if (t === TILE.CORE) {
+              const sub = tileSub[idx];
+              if (sub === 3) { cr = 255; cg = 0; cb = 30; }
+              else if (sub === 2) { cr = 255; cg = 94; cb = 0; }
+              else { cr = 255; cg = 255; cb = 0; }
+            } else if (t === TILE.MINERAL) {
+              const rgb = MINERAL_RGB[tileSub[idx]] || MINERAL_RGB[0];
+              cr = rgb[0]; cg = rgb[1]; cb = rgb[2];
+            } else if (t === TILE.TELEPORT) {
+              cr = 232; cg = 121; cb = 249;
+            } else if (t === TILE.RELIC) {
+              cr = 253; cg = 224; cb = 71;
+            } else if (t === TILE.LAVA) {
+              cr = 239; cg = 68; cb = 68;
+            } else if (t === TILE.GAS) {
+              cr = 132; cg = 204; cb = 22;
+            } else if (t === TILE.BOULDER) {
+              cr = 100; cg = 116; cb = 139;
+            } else if (t === TILE.CONCRETE) {
+              cr = 110; cg = 120; cb = 135;
+            } else if (t === TILE.BEDROCK) {
+              cr = 30; cg = 35; cb = 48;
+            } else {
+              cr = sRgb[0]; cg = sRgb[1]; cb = sRgb[2];
+            }
+          }
+          const out = (ry * visCols + cx) * 4;
+          data[out] = cr;
+          data[out + 1] = cg;
+          data[out + 2] = cb;
+          data[out + 3] = 255;
+        }
+      }
+      mCtx.putImageData(this[imgProp], 0, 0);
+      this[keyProp] = mKey;
+      if (prefix === "minimap") this._minimapRebuilds++;
+      return cvs;
+    }
+
+    drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, showLabels) {
+      const gridW = (endC - startC + 1) * cellPx;
+      const gridH = (endR - startR + 1) * cellPx;
+      const toX = (c) => gridX + (c - startC) * cellPx;
+      const toY = (r) => gridY + (r - startR) * cellPx;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(gridX, gridY, gridW, gridH);
+      ctx.clip();
+
+      // Top Surface Horizon, Sky Clouds, Buildings, Signpost & Grass Rim (above Row 0)
+      if (startR < 0 && endR >= SKY_TOP_ROW) {
+        const y0 = toY(0);
+
+        // Stepped orange pixel mesas matching real sky backdrop
+        ctx.fillStyle = "#b45309";
+        for (let c = startC; c <= endC; c++) {
+          const steps = 1 + (Math.abs(Math.floor(Math.sin(c * 0.45) * 2 + Math.cos(c * 1.1) * 1.5)) % 3);
+          const mh = Math.max(1, Math.round(cellPx * 0.32 * steps));
+          ctx.fillRect(Math.round(toX(c)), Math.round(y0 - mh), Math.ceil(cellPx), mh);
+        }
+
+        // Drifting pixel clouds in top sky rows
+        for (let i = 0; i < this.clouds.length; i++) {
+          const cl = this.clouds[i];
+          const cxTile = (cl.x / TILE_SIZE) % GRID_COLS;
+          const cyTile = cl.y / TILE_SIZE;
+          const cwTiles = cl.w / TILE_SIZE;
+          if (cxTile + cwTiles >= startC && cxTile <= endC + 1 && cyTile >= startR - 1 && cyTile <= 0) {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(
+              Math.round(toX(cxTile)),
+              Math.round(toY(cyTile)),
+              Math.max(3, Math.round(cwTiles * cellPx)),
+              Math.max(2, Math.round(cellPx * 0.48))
+            );
+          }
+        }
+
+        // 6 True-Scale Surface Buildings anchored right on Row 0 (matching real positions!)
+        for (let i = 0; i < SURFACE_BUILDINGS.length; i++) {
+          const b = SURFACE_BUILDINGS[i];
+          if (b.colEnd < startC || b.colStart > endC) continue;
+          const bx = toX(b.colStart);
+          const bw = (b.colEnd - b.colStart + 1) * cellPx;
+          const bh = (b.id === "hq" ? 2.6 : 2.15) * cellPx;
+          const by = y0 - bh;
+
+          // Building chassis
+          ctx.fillStyle = "#09090b";
+          ctx.fillRect(Math.round(bx), Math.round(by), Math.round(bw), Math.round(bh));
+          ctx.fillStyle = "#334155";
+          const ins = cellPx >= 5 ? 1 : 0;
+          ctx.fillRect(Math.round(bx + ins), Math.round(by + cellPx * 0.42), Math.max(1, Math.round(bw - ins * 2)), Math.max(1, Math.round(bh - cellPx * 0.42)));
+
+          // Colored Roof
+          ctx.fillStyle = b.roof;
+          ctx.fillRect(Math.round(bx), Math.round(by + cellPx * 0.14), Math.round(bw), Math.max(1, Math.round(cellPx * 0.34)));
+
+          // Bright Nameplate Banner
+          ctx.fillStyle = b.color;
+          ctx.fillRect(Math.round(bx + ins), Math.round(by + cellPx * 0.65), Math.max(1, Math.round(bw - ins * 2)), Math.max(1, Math.round(cellPx * 0.42)));
+
+          // Dark Garage Door / Glowing Portal Core
+          const dw = Math.max(2, Math.round(bw * 0.36));
+          const dh = Math.max(2, Math.round(cellPx * 0.92));
+          const dx = Math.round(bx + (bw - dw) * 0.5);
+          ctx.fillStyle = b.id === "teleport" ? "#22d3ee" : "#0f172a";
+          ctx.fillRect(dx, Math.round(y0 - dh), dw, dh);
+
+          // Unique Silhouettes (Fuel tank / Smelter stack / HQ Antenna)
+          if (b.id === "fuel") {
+            ctx.fillStyle = "#f97316";
+            ctx.fillRect(Math.round(bx + cellPx * 0.3), Math.round(y0 - cellPx * 0.8), Math.max(2, Math.round(cellPx * 0.4)), Math.max(2, Math.round(cellPx * 0.8)));
+          } else if (b.id === "sell") {
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(Math.round(bx + bw - cellPx * 0.7), Math.round(by - cellPx * 0.5), Math.max(1, Math.round(cellPx * 0.35)), Math.max(2, Math.round(cellPx * 0.6)));
+          } else if (b.id === "hq") {
+            ctx.fillStyle = "#ef4444";
+            ctx.fillRect(Math.round(bx + bw * 0.5) - 1, Math.round(by - cellPx * 0.55), 2, Math.max(2, Math.round(cellPx * 0.55)));
+          }
+
+          if (showLabels && cellPx >= 9) {
+            ctx.font = `bold ${Math.min(11, Math.max(7, Math.floor(cellPx * 0.65)))}px "Courier New", monospace`;
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#09090b";
+            ctx.fillText(b.short, bx + bw * 0.5, by + cellPx * 0.98);
+          }
+        }
+
+        // Main Shaft Yellow Signpost (col 20)
+        if (20 >= startC && 20 <= endC) {
+          const sx = toX(20.5);
+          const sw = Math.max(3, Math.round(cellPx * 1.4));
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(Math.round(sx) - 1, Math.round(y0 - cellPx * 0.9), 2, Math.max(2, Math.round(cellPx * 0.9)));
+          ctx.fillStyle = "#facc15";
+          ctx.fillRect(Math.round(sx - sw * 0.5), Math.round(y0 - cellPx * 1.3), sw, Math.max(2, Math.round(cellPx * 0.45)));
+        }
+
+        // Row 0 surface turf / concrete pads / bridge track
+        if (endR >= 0) {
+          const rimH = Math.max(1, Math.round(cellPx * 0.28));
+          for (let c = startC; c <= endC; c++) {
+            const t = this.world.getType(c, 0);
+            if (t === TILE.EMPTY) ctx.fillStyle = "#94a3b8";
+            else if (t === TILE.CONCRETE) ctx.fillStyle = "#cbd5e1";
+            else ctx.fillStyle = "#22c55e";
+            ctx.fillRect(Math.round(toX(c)), Math.round(y0), Math.ceil(cellPx), rimH);
+          }
+        }
+      }
+
+      // Antipode Reversed Surface Grass & Sky (below row 1999 / 10,000m)
+      if (endR >= GRID_ROWS && startR <= ANTIPODE_BOT_ROW) {
+        const yBot = toY(GRID_ROWS);
+        if (startR <= GRID_ROWS - 1) {
+          const rimH = Math.max(1, Math.round(cellPx * 0.28));
+          for (let c = startC; c <= endC; c++) {
+            const t = this.world.getType(c, GRID_ROWS - 1);
+            ctx.fillStyle = t === TILE.EMPTY ? "#94a3b8" : "#22c55e";
+            ctx.fillRect(Math.round(toX(c)), Math.round(yBot - rimH), Math.ceil(cellPx), rimH);
+          }
+        }
+        ctx.fillStyle = "#ffffff";
+        for (let i = 0; i < this.clouds.length; i++) {
+          const cl = this.clouds[i];
+          const cxTile = (cl.x / TILE_SIZE) % GRID_COLS;
+          const cyTile = GRID_ROWS + 1 + (i % 3) * 1.1;
+          const cwTiles = cl.w / TILE_SIZE;
+          if (cxTile + cwTiles >= startC && cxTile <= endC + 1 && cyTile >= startR && cyTile <= endR) {
+            ctx.fillRect(
+              Math.round(toX(cxTile)),
+              Math.round(toY(cyTile)),
+              Math.max(3, Math.round(cwTiles * cellPx)),
+              Math.max(2, Math.round(cellPx * 0.45))
+            );
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    drawMapClosestTeleportRay(ctx, gridX, gridY, gridW, gridH, startC, startR, cw, rh, px, py) {
+      const closestTp = this.getClosestTrackedTeleport();
+      if (!closestTp) return;
+      const tx = gridX + (closestTp.col - startC + 0.5) * cw;
+      const ty = gridY + (closestTp.row - startR + 0.5) * rh;
+      const left = gridX + 2;
+      const right = gridX + gridW - 2;
+      const top = gridY + 2;
+      const bottom = gridY + gridH - 2;
+
+      let dotX = tx;
+      let dotY = ty;
+      if (tx < left || tx > right || ty < top || ty > bottom) {
+        const ox = Math.max(left + 1, Math.min(right - 1, px));
+        const oy = Math.max(top + 1, Math.min(bottom - 1, py));
+        const rdx = tx - ox;
+        const rdy = ty - oy;
+        let u = 1;
+        if (rdx > 0.001) u = Math.min(u, (right - ox) / rdx);
+        else if (rdx < -0.001) u = Math.min(u, (left - ox) / rdx);
+        if (rdy > 0.001) u = Math.min(u, (bottom - oy) / rdy);
+        else if (rdy < -0.001) u = Math.min(u, (top - oy) / rdy);
+        dotX = ox + rdx * u;
+        dotY = oy + rdy * u;
+      }
+
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(232, 121, 249, 0.48)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(dotX, dotY);
+      ctx.stroke();
+      ctx.restore();
+
+      const pulse = Math.floor(this.time * 4) % 2 === 0;
+      const rdx = Math.round(dotX);
+      const rdy = Math.round(dotY);
+      ctx.fillStyle = "#090d18";
+      ctx.fillRect(rdx - 4, rdy - 4, 9, 9);
+      ctx.fillStyle = "#e879f9";
+      ctx.fillRect(rdx - 3, rdy - 3, 7, 7);
+      ctx.fillStyle = pulse ? "#ffffff" : "#22d3ee";
+      ctx.fillRect(rdx - 1, rdy - 1, 3, 3);
+
+      const distText = closestTp.distMeters <= 0 ? "HERE" : `${closestTp.distMeters}m`;
+      ctx.font = 'bold 9px "Courier New", monospace';
+      const tw = Math.ceil(ctx.measureText(distText).width) + 6;
+      const th = 12;
+      let lx = rdx > gridX + gridW * 0.62 ? rdx - tw - 6 : rdx + 6;
+      let ly = rdy > gridY + gridH - 18 ? rdy - th - 4 : rdy - 6;
+      lx = Math.max(gridX + 2, Math.min(gridX + gridW - tw - 2, lx));
+      ly = Math.max(gridY + 2, Math.min(gridY + gridH - th - 2, ly));
+
+      ctx.fillStyle = "rgba(9, 13, 24, 0.92)";
+      ctx.fillRect(Math.round(lx), Math.round(ly), tw, th);
+      ctx.strokeStyle = "#e879f9";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(lx), Math.round(ly), tw, th);
+      ctx.fillStyle = "#f5d0fe";
+      ctx.textAlign = "left";
+      ctx.fillText(distText, Math.round(lx) + 3, Math.round(ly) + 9);
+    }
+
+    drawCornerMinimap(ctx, W, H, cx = this.camX, cy = this.camY, stats = this.getStats()) {
+      const b = this.getMapBounds(cx, cy, W, H, stats);
+      const isMedium = this.mapMode === 1;
+      const accCols = Math.max(1, b.visC1 - b.visC0 + 1);
+      const maxBoxW = isMedium ? Math.min(228, Math.round(W * 0.3)) : Math.min(138, Math.round(W * 0.22));
+      const cellPx = isMedium
+        ? Math.max(3, Math.min(7, Math.floor(maxBoxW / Math.min(accCols, 42))))
+        : Math.max(2, Math.min(5, Math.floor(maxBoxW / Math.min(accCols, 42))));
+
+      const maxColsFit = Math.max(12, Math.floor(maxBoxW / cellPx));
+      const visCols = Math.min(accCols, maxColsFit);
+      const startC = Math.max(b.visC0, Math.min(b.visC1 - visCols + 1, this.player.col - Math.floor(visCols * 0.5)));
+      const endC = startC + visCols - 1;
+
+      const maxBoxH = isMedium ? Math.min(276, Math.max(140, H - 200)) : Math.min(156, Math.max(96, H - 230));
+      const accRowSpan = Math.max(1, b.accR1 - b.accR0 + 1);
+      const visRows = Math.max(12, Math.min(accRowSpan, Math.floor(maxBoxH / cellPx)));
+      const idealTop = this.player.row - Math.floor(visRows * 0.36);
+      const startR = Math.max(b.accR0, Math.min(b.accR1 - visRows + 1, idealTop));
+      const endR = startR + visRows - 1;
+
+      const gridW = visCols * cellPx;
+      const gridH = visRows * cellPx;
       const headerH = 18;
-      const footerH = this.minimapOpen ? 16 : 0;
+      const footerH = isMedium ? 16 : 0;
       const padX = 6;
-      const gridW = mw - padX * 2;
-      const maxGridH = this.minimapOpen
-        ? (b.isFull ? Math.min(320, Math.max(200, H - 150)) : Math.min(276, Math.max(180, H - 150)))
-        : 152;
-      const cw = gridW / visCols;
-      const rh = Math.min(cw, maxGridH / visRows);
-      const gridH = Math.max(28, Math.round(visRows * rh));
+      const mw = gridW + padX * 2;
       const mh = headerH + gridH + footerH + 4;
-      const mx = Math.round((W - mw - 14) / P) * P;
-      const my = 72;
+      const mx = Math.round((W - mw - 12) / P) * P;
+      const my = W <= 780 ? 116 : 56;
       const gridX = mx + padX;
       const gridY = my + headerH;
 
@@ -2005,206 +2481,317 @@
       ctx.lineWidth = P;
       ctx.strokeRect(mx, my, mw, mh);
 
-      // Cached offscreen ImageData terrain layer — rebuilt ONLY when bounds, size, or world.version change
-      const imgW = Math.max(1, Math.round(gridW));
-      const imgH = Math.max(1, gridH);
-      const mKey = `${startC}|${endC}|${startR}|${endR}|${imgW}|${imgH}|${this.world.version}`;
-      if (this._minimapKey !== mKey) {
-        if (!this._minimapCanvas) {
-          this._minimapCanvas = document.createElement("canvas");
-          this._minimapCtx = this._minimapCanvas.getContext("2d");
-        }
-        if (this._minimapCanvas.width !== imgW || this._minimapCanvas.height !== imgH) {
-          this._minimapCanvas.width = imgW;
-          this._minimapCanvas.height = imgH;
-          this._minimapImg = this._minimapCtx.createImageData(imgW, imgH);
-        }
-        const data = this._minimapImg.data;
-        const tileType = this.world.tileType;
-        const tileSub = this.world.tileSub;
-        for (let mpy = 0; mpy < imgH; mpy++) {
-          const r = startR + Math.floor((mpy * visRows) / imgH);
-          const effR = getEffectiveRow(r);
-          const rowOff = r * GRID_COLS;
-          const isObs = effR >= 950;
-          for (let mpx = 0; mpx < imgW; mpx++) {
-            const c = startC + Math.floor((mpx * visCols) / imgW);
-            const idx = rowOff + c;
-            const t = tileType[idx];
-            let cr = 12, cg = 18, cb = 34;
-            if (t !== TILE.EMPTY) {
-              if (t === TILE.CORE) {
-                const sub = tileSub[idx];
-                if (sub === 3) { cr = 255; cg = 0; cb = 30; }
-                else if (sub === 2) { cr = 255; cg = 94; cb = 0; }
-                else { cr = 255; cg = 255; cb = 0; }
-              } else if (t === TILE.MINERAL) {
-                const rgb = MINERAL_RGB[tileSub[idx]] || MINERAL_RGB[0];
-                cr = rgb[0]; cg = rgb[1]; cb = rgb[2];
-              } else if (t === TILE.TELEPORT) {
-                cr = 232; cg = 121; cb = 249;
-              } else if (t === TILE.RELIC) {
-                cr = 253; cg = 224; cb = 71;
-              } else if (t === TILE.LAVA) {
-                cr = 239; cg = 68; cb = 68;
-              } else if (t === TILE.GAS) {
-                cr = 132; cg = 204; cb = 22;
-              } else if (t === TILE.BOULDER) {
-                cr = 100; cg = 116; cb = 139;
-              } else if (isObs) {
-                cr = 17; cg = 19; cb = 29;
-              } else {
-                cr = 75; cg = 56; cb = 42;
-              }
-            }
-            const out = (mpy * imgW + mpx) * 4;
-            data[out] = cr;
-            data[out + 1] = cg;
-            data[out + 2] = cb;
-            data[out + 3] = 255;
-          }
-        }
-        this._minimapCtx.putImageData(this._minimapImg, 0, 0);
+      const terrainCanvas = this.renderMapTerrainCanvas("minimap", startC, endC, startR, endR);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(terrainCanvas, gridX, gridY, gridW, gridH);
 
-        // Stamp 5x5 Planet Core & Teleports sharply onto cached minimap even at 10,000m zoom
-        if (CORE_CENTER.row + 2 >= startR && CORE_CENTER.row - 2 <= endR) {
-          const coreX = Math.round(((CORE_CENTER.col - startC + 0.5) / visCols) * imgW);
-          const coreY = Math.round(((CORE_CENTER.row - startR + 0.5) / visRows) * imgH);
-          this._minimapCtx.fillStyle = "#ffff00";
-          this._minimapCtx.fillRect(coreX - 4, coreY - 4, 9, 9);
-          this._minimapCtx.fillStyle = "#ff5e00";
-          this._minimapCtx.fillRect(coreX - 3, coreY - 3, 7, 7);
-          this._minimapCtx.fillStyle = "#ff001e";
-          this._minimapCtx.fillRect(coreX - 1, coreY - 1, 3, 3);
-        }
-        for (let i = 0; i < this.world.teleports.length; i++) {
-          const tp = this.world.teleports[i];
-          if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
-            const txp = Math.round(((tp.col - startC + 0.5) / visCols) * imgW);
-            const typ = Math.round(((tp.row - startR + 0.5) / visRows) * imgH);
-            this._minimapCtx.fillStyle = "#e879f9";
-            this._minimapCtx.fillRect(txp - 1, typ - 1, 3, 3);
+      // True Sky Clouds, Mesas, Surface Buildings & Antipode Grass
+      this.drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, false);
+
+      // Highlight Planet Core & Teleports at crisp 1:1 scale
+      if (CORE_CENTER.row + 2 >= startR && CORE_CENTER.row - 2 <= endR && CORE_CENTER.col + 2 >= startC && CORE_CENTER.col - 2 <= endC) {
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const rr = CORE_CENTER.row + dr;
+            const cc = CORE_CENTER.col + dc;
+            if (rr < startR || rr > endR || cc < startC || cc > endC) continue;
+            if (this.world.getType(cc, rr) !== TILE.CORE) continue;
+            const layer = Math.max(Math.abs(dc), Math.abs(dr));
+            ctx.fillStyle = layer === 0 ? "#ff001e" : layer === 1 ? "#ff5e00" : "#ffff00";
+            ctx.fillRect(gridX + (cc - startC) * cellPx, gridY + (rr - startR) * cellPx, cellPx, cellPx);
           }
         }
-        this._minimapKey = mKey;
-        this._minimapRebuilds++;
+      }
+      for (let i = 0; i < this.world.teleports.length; i++) {
+        const tp = this.world.teleports[i];
+        if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
+          const tx = gridX + (tp.col - startC) * cellPx;
+          const ty = gridY + (tp.row - startR) * cellPx;
+          ctx.fillStyle = "#e879f9";
+          ctx.fillRect(tx - 1, ty - 1, cellPx + 2, cellPx + 2);
+        }
       }
 
-      ctx.drawImage(this._minimapCanvas, gridX, gridY);
-
+      // Live screen viewport frame
       if (b.extra > 0) {
         const sc0 = Math.max(startC, b.screenC0);
         const sc1 = Math.min(endC, b.screenC1);
-        const sr0 = Math.max(startR, b.screenR0);
-        const sr1 = Math.min(endR, b.screenR1);
+        const sr0 = Math.max(startR, b.rawScreenR0);
+        const sr1 = Math.min(endR, b.rawScreenR1);
         if (sc0 <= sc1 && sr0 <= sr1) {
-          const sx = gridX + (sc0 - startC) * cw;
-          const sy = gridY + (sr0 - startR) * rh;
-          const sw = (sc1 - sc0 + 1) * cw;
-          const sh = (sr1 - sr0 + 1) * rh;
+          const sx = gridX + (sc0 - startC) * cellPx;
+          const sy = gridY + (sr0 - startR) * cellPx;
+          const sw = (sc1 - sc0 + 1) * cellPx;
+          const sh = (sr1 - sr0 + 1) * cellPx;
           ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
           ctx.lineWidth = 1.5;
           ctx.strokeRect(sx, sy, sw, sh);
         }
       }
 
-      const px = Math.max(gridX + 2, Math.min(gridX + gridW - 2, gridX + (this.player.col - startC + 0.5) * cw));
-      const py = Math.max(gridY + 2, Math.min(gridY + gridH - 2, gridY + (pr - startR + 0.5) * rh));
+      // Player square at true col & row (including -1 on surface!)
+      const pXCenter = gridX + (this.player.col - startC + 0.5) * cellPx;
+      const pYCenter = gridY + (this.player.row - startR + 0.5) * cellPx;
+      const px = Math.max(gridX + 2, Math.min(gridX + gridW - 2, pXCenter));
+      const py = Math.max(gridY + 2, Math.min(gridY + gridH - 2, pYCenter));
+      const pSize = Math.max(4, Math.min(7, cellPx + 2));
+      const pHalf = Math.floor(pSize * 0.5);
+      ctx.fillStyle = "#090a0f";
+      ctx.fillRect(Math.round(px) - pHalf - 1, Math.round(py) - pHalf - 1, pSize + 2, pSize + 2);
       ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.round(px) - 2, Math.round(py) - 2, 5, 5);
+      ctx.fillRect(Math.round(px) - pHalf, Math.round(py) - pHalf, pSize, pSize);
 
-      // Ray-edge navigation beacon to the closest tracked underground teleport
-      const closestTp = this.getClosestTrackedTeleport();
-      if (closestTp) {
-        const tx = gridX + (closestTp.col - startC + 0.5) * cw;
-        const ty = gridY + (closestTp.row - startR + 0.5) * rh;
-        const left = gridX + 2;
-        const right = gridX + gridW - 2;
-        const top = gridY + 2;
-        const bottom = gridY + gridH - 2;
-
-        let dotX = tx;
-        let dotY = ty;
-        if (tx < left || tx > right || ty < top || ty > bottom) {
-          const ox = Math.max(left + 1, Math.min(right - 1, px));
-          const oy = Math.max(top + 1, Math.min(bottom - 1, py));
-          const rdx = tx - ox;
-          const rdy = ty - oy;
-          let u = 1;
-          if (rdx > 0.001) u = Math.min(u, (right - ox) / rdx);
-          else if (rdx < -0.001) u = Math.min(u, (left - ox) / rdx);
-          if (rdy > 0.001) u = Math.min(u, (bottom - oy) / rdy);
-          else if (rdy < -0.001) u = Math.min(u, (top - oy) / rdy);
-          dotX = ox + rdx * u;
-          dotY = oy + rdy * u;
-        }
-
-        // Faint dashed line from rig to map-edge dot along ray toward closest teleport
-        ctx.save();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = "rgba(232, 121, 249, 0.42)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(dotX, dotY);
-        ctx.stroke();
-        ctx.restore();
-
-        // Glowing pulsing edge beacon dot
-        const pulse = Math.floor(this.time * 4) % 2 === 0;
-        const rdx = Math.round(dotX);
-        const rdy = Math.round(dotY);
-        ctx.fillStyle = "#090d18";
-        ctx.fillRect(rdx - 4, rdy - 4, 9, 9);
-        ctx.fillStyle = "#e879f9";
-        ctx.fillRect(rdx - 3, rdy - 3, 7, 7);
-        ctx.fillStyle = pulse ? "#ffffff" : "#22d3ee";
-        ctx.fillRect(rdx - 1, rdy - 1, 3, 3);
-
-        // Compact distance pill nudged cleanly inside map bounds
-        const distText = closestTp.distMeters <= 0 ? "HERE" : `${closestTp.distMeters}m`;
-        ctx.font = 'bold 9px "Courier New", monospace';
-        const tw = Math.ceil(ctx.measureText(distText).width) + 6;
-        const th = 12;
-        let lx = rdx > gridX + gridW * 0.62 ? rdx - tw - 6 : rdx + 6;
-        let ly = rdy > gridY + gridH - 18 ? rdy - th - 4 : rdy - 6;
-        lx = Math.max(gridX + 2, Math.min(gridX + gridW - tw - 2, lx));
-        ly = Math.max(gridY + 2, Math.min(gridY + gridH - th - 2, ly));
-
-        ctx.fillStyle = "rgba(9, 13, 24, 0.92)";
-        ctx.fillRect(Math.round(lx), Math.round(ly), tw, th);
-        ctx.strokeStyle = "#e879f9";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(Math.round(lx), Math.round(ly), tw, th);
-        ctx.fillStyle = "#f5d0fe";
-        ctx.textAlign = "left";
-        ctx.fillText(distText, Math.round(lx) + 3, Math.round(ly) + 9);
-      }
+      this.drawMapClosestTeleportRay(ctx, gridX, gridY, gridW, gridH, startC, startR, cellPx, cellPx, px, py);
 
       ctx.font = 'bold 10px "Courier New", monospace';
       ctx.fillStyle = "#7dd3fc";
       ctx.textAlign = "left";
-      const mapLabel = b.isFull ? "MAP · FULL" : b.extra === 0 ? "MAP · SCREEN" : `MAP +${b.extra} SQ`;
+      const mapLabel = b.isFull ? "MAP 1:1 · FULL" : b.extra === 0 ? "MAP 1:1 · SCR" : `MAP 1:1 +${b.extra}`;
       ctx.fillText(mapLabel, mx + 6, my + 13);
 
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "right";
       ctx.fillText(`${this.getDepthMeters()}m`, mx + mw - 6, my + 13);
 
-      if (this.minimapOpen) {
+      if (isMedium) {
         ctx.font = 'bold 9px "Courier New", monospace';
         ctx.textAlign = "center";
-        if (b.isFull) {
-          ctx.fillStyle = "#4ade80";
-          ctx.fillText(`FULL PLANET (${GRID_ROWS * METERS_PER_ROW}m)`, mx + mw * 0.5, my + mh - 5);
-        } else if (b.extra === 0) {
-          ctx.fillStyle = "#94a3b8";
-          ctx.fillText("SCREEN ZOOM · UPGRADE MAP", mx + mw * 0.5, my + mh - 5);
-        } else {
-          ctx.fillStyle = "#7dd3fc";
-          ctx.fillText(`VIEW ${visCols}×${visRows} (+${b.extra * METERS_PER_ROW}m)`, mx + mw * 0.5, my + mh - 5);
+        ctx.fillStyle = "#fde047";
+        ctx.fillText("[M] AGAIN: FULL SCREEN MAP", mx + mw * 0.5, my + mh - 5);
+      }
+      ctx.restore();
+    }
+
+    drawFullScreenMap(ctx, W, H, cx = this.camX, cy = this.camY, stats = this.getStats()) {
+      const b = this.getMapBounds(cx, cy, W, H, stats);
+      const dim = this.getFullMapVisibleRows(W, H, b);
+      const cellPx = dim.cellPx;
+
+      this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, this.fullMapScrollRow));
+      this.fullMapColOffset = Math.max(0, Math.min(dim.maxColOffset, this.fullMapColOffset));
+
+      const startC = b.visC0 + Math.floor(this.fullMapColOffset);
+      const endC = Math.min(b.visC1, startC + dim.colsOnScreen - 1);
+      const visCols = Math.max(1, endC - startC + 1);
+
+      const startR = Math.max(b.accR0, Math.min(dim.maxScrollRow, Math.round(this.fullMapScrollRow)));
+      const endR = Math.min(b.accR1, startR + dim.rowsOnScreen - 1);
+      const visRows = Math.max(1, endR - startR + 1);
+
+      const frameX = dim.outerPad;
+      const frameY = dim.topClear;
+      const frameW = Math.max(200, W - dim.outerPad * 2);
+      const frameH = Math.max(140, H - frameY - dim.outerPad);
+
+      const gridW = visCols * cellPx;
+      const gridH = visRows * cellPx;
+      const contentAvailW = Math.max(gridW, frameW - dim.rulerW - dim.sbW - 18);
+      const gridX = Math.round(frameX + dim.rulerW + (contentAvailW - gridW) * 0.5);
+      const gridY = Math.round(frameY + 8 + Math.max(0, (frameH - 30 - gridH) * 0.5));
+      const sbX = frameX + frameW - dim.sbW - 8;
+      const sbY = frameY + 8;
+      const sbW = dim.sbW;
+      const sbH = Math.max(40, frameH - 30);
+
+      this._fullMapLayout = {
+        gridX,
+        gridY,
+        gridW,
+        gridH,
+        cellPx,
+        accR0: b.accR0,
+        accR1: b.accR1,
+        rowsOnScreen: visRows,
+        maxScrollRow: dim.maxScrollRow,
+        sbX,
+        sbY,
+        sbW,
+        sbH,
+      };
+
+      ctx.save();
+      ctx.fillStyle = "rgba(4, 7, 15, 0.96)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#090d18";
+      ctx.fillRect(frameX, frameY, frameW, frameH);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = P;
+      ctx.strokeRect(frameX, frameY, frameW, frameH);
+
+      // Left Depth Ruler & Guide Lines
+      const rulerRight = frameX + dim.rulerW - 4;
+      ctx.fillStyle = "#0b1120";
+      ctx.fillRect(frameX + 2, frameY + 2, dim.rulerW - 4, frameH - 22);
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(rulerRight, frameY + 4);
+      ctx.lineTo(rulerRight, frameY + frameH - 22);
+      ctx.stroke();
+
+      const terrainCanvas = this.renderMapTerrainCanvas("fullMap", startC, endC, startR, endR);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(terrainCanvas, gridX, gridY, gridW, gridH);
+
+      // True Sky Clouds, Mesas, Surface Buildings & Antipode Grass
+      this.drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, true);
+
+      // Depth ticks along Left Ruler + faint dashed depth guidelines across map
+      const stepRows = dim.rowsOnScreen > 180 ? 200 : dim.rowsOnScreen > 90 ? 100 : 50;
+      ctx.font = 'bold 10px "Courier New", monospace';
+      ctx.textAlign = "right";
+      const firstTick = Math.max(0, Math.ceil(startR / stepRows) * stepRows);
+      const ticks = [];
+      if (startR <= 0 && endR >= 0) ticks.push({ r: 0, label: "0m TOP", color: "#4ade80" });
+      for (let tr = firstTick; tr <= Math.min(GRID_ROWS - 1, endR); tr += stepRows) {
+        if (tr === 0 || tr === 999 || tr === 1000 || tr === 1999) continue;
+        ticks.push({ r: tr, label: `${tr * METERS_PER_ROW}m`, color: "#94a3b8" });
+      }
+      if (startR <= 999 && endR >= 999) ticks.push({ r: 999, label: "CORE 5k", color: "#fde047" });
+      if (startR <= GRID_ROWS - 1 && endR >= GRID_ROWS - 1) ticks.push({ r: GRID_ROWS - 1, label: "10,000m", color: "#38bdf8" });
+
+      for (let i = 0; i < ticks.length; i++) {
+        const tk = ticks[i];
+        const ty = Math.round(gridY + (tk.r - startR) * cellPx);
+        ctx.fillStyle = tk.color;
+        ctx.fillRect(rulerRight - 5, ty, 5, 2);
+        ctx.fillText(tk.label, rulerRight - 8, Math.max(frameY + 12, Math.min(frameY + frameH - 24, ty + 4)));
+        ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+        ctx.fillRect(gridX, ty, gridW, 1);
+      }
+
+      // Glowing 5x5 Planet Core highlight
+      if (CORE_CENTER.row + 2 >= startR && CORE_CENTER.row - 2 <= endR && CORE_CENTER.col + 2 >= startC && CORE_CENTER.col - 2 <= endC) {
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const rr = CORE_CENTER.row + dr;
+            const cc = CORE_CENTER.col + dc;
+            if (rr < startR || rr > endR || cc < startC || cc > endC) continue;
+            if (this.world.getType(cc, rr) !== TILE.CORE) continue;
+            const layer = Math.max(Math.abs(dc), Math.abs(dr));
+            ctx.fillStyle = layer === 0 ? "#ff001e" : layer === 1 ? "#ff5e00" : "#ffff00";
+            ctx.fillRect(gridX + (cc - startC) * cellPx, gridY + (rr - startR) * cellPx, cellPx, cellPx);
+          }
         }
       }
+
+      // Discovered or Scanned Teleport Gate Markers
+      const discSet = new Set(Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : []);
+      const maxScan = stats.tpScanLevel || 0;
+      for (let i = 0; i < this.world.teleports.length; i++) {
+        const tp = this.world.teleports[i];
+        const gateTier = tp.tier || tp.index;
+        if (!discSet.has(tp.id) && gateTier > maxScan) continue;
+        if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
+          const tx = gridX + (tp.col - startC + 0.5) * cellPx;
+          const ty = gridY + (tp.row - startR + 0.5) * cellPx;
+          ctx.fillStyle = "#090d18";
+          ctx.fillRect(Math.round(tx - 4), Math.round(ty - 4), 9, 9);
+          ctx.fillStyle = discSet.has(tp.id) ? "#22d3ee" : "#e879f9";
+          ctx.fillRect(Math.round(tx - 3), Math.round(ty - 3), 7, 7);
+          if (cellPx >= 6) {
+            ctx.font = 'bold 10px "Courier New", monospace';
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#f5d0fe";
+            ctx.fillText(`TP#${tp.index}`, Math.round(tx + 6), Math.round(ty + 3));
+          }
+        }
+      }
+
+      // Live screen camera box
+      const sc0 = Math.max(startC, b.screenC0);
+      const sc1 = Math.min(endC, b.screenC1);
+      const sr0 = Math.max(startR, b.rawScreenR0);
+      const sr1 = Math.min(endR, b.rawScreenR1);
+      if (sc0 <= sc1 && sr0 <= sr1) {
+        const sx = gridX + (sc0 - startC) * cellPx;
+        const sy = gridY + (sr0 - startR) * cellPx;
+        const sw = (sc1 - sc0 + 1) * cellPx;
+        const sh = (sr1 - sr0 + 1) * cellPx;
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.72)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx, sy, sw, sh);
+      }
+
+      // Player marker if inside visible scroll window
+      if (this.player.row >= startR && this.player.row <= endR && this.player.col >= startC && this.player.col <= endC) {
+        const px = gridX + (this.player.col - startC + 0.5) * cellPx;
+        const py = gridY + (this.player.row - startR + 0.5) * cellPx;
+        const pSize = Math.max(6, Math.min(12, cellPx));
+        const pHalf = Math.floor(pSize * 0.5);
+        ctx.fillStyle = "#090a0f";
+        ctx.fillRect(Math.round(px) - pHalf - 2, Math.round(py) - pHalf - 2, pSize + 4, pSize + 4);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(Math.round(px) - pHalf, Math.round(py) - pHalf, pSize, pSize);
+        if (cellPx >= 6) {
+          ctx.font = 'bold 10px "Courier New", monospace';
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#fde047";
+          ctx.fillText("YOU", Math.round(px + pHalf + 4), Math.round(py + 3));
+        }
+        this.drawMapClosestTeleportRay(ctx, gridX, gridY, gridW, gridH, startC, startR, cellPx, cellPx, px, py);
+      } else {
+        const clampedPy = this.player.row < startR ? gridY + 4 : gridY + gridH - 4;
+        const px = Math.max(gridX + 4, Math.min(gridX + gridW - 4, gridX + (this.player.col - startC + 0.5) * cellPx));
+        this.drawMapClosestTeleportRay(ctx, gridX, gridY, gridW, gridH, startC, startR, cellPx, cellPx, px, clampedPy);
+      }
+
+      // Vertical Scrollbar Track + Landmarks + Draggable Thumb
+      const totalAccRows = Math.max(1, b.accR1 - b.accR0 + 1);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(sbX, sbY, sbW, sbH);
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sbX, sbY, sbW, sbH);
+
+      const rowToSbY = (r) => sbY + ((Math.max(b.accR0, Math.min(b.accR1, r)) - b.accR0) / totalAccRows) * sbH;
+      if (b.visR0 <= 999 && b.visR1 >= 999) {
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(sbX + 1, Math.round(rowToSbY(999)) - 1, sbW - 2, 3);
+      }
+      for (let i = 0; i < this.world.teleports.length; i++) {
+        const tp = this.world.teleports[i];
+        const gateTier = tp.tier || tp.index;
+        if (tp.row >= b.visR0 && tp.row <= b.visR1 && (discSet.has(tp.id) || gateTier <= maxScan)) {
+          ctx.fillStyle = "#e879f9";
+          ctx.fillRect(sbX + 2, Math.round(rowToSbY(tp.row)), sbW - 4, 2);
+        }
+      }
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(sbX + 1, Math.round(rowToSbY(this.player.row)) - 1, sbW - 2, 3);
+
+      const thumbH = Math.max(18, Math.round((visRows / totalAccRows) * sbH));
+      const scrollRange = Math.max(1, dim.maxScrollRow - b.accR0);
+      const scrollFrac = dim.maxScrollRow <= b.accR0 ? 0 : (startR - b.accR0) / scrollRange;
+      const thumbY = Math.round(sbY + scrollFrac * Math.max(0, sbH - thumbH));
+      ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.fillRect(sbX + 1, thumbY, sbW - 2, thumbH);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sbX + 1, thumbY, sbW - 2, thumbH);
+
+      // Footer Status Bar inside Map Frame
+      const footY = frameY + frameH - 7;
+      const topDepthM = Math.max(0, startR * METERS_PER_ROW);
+      const botDepthM = Math.min(GRID_ROWS * METERS_PER_ROW, (endR + 1) * METERS_PER_ROW);
+      const accMaxM = (b.visR1 + 1) * METERS_PER_ROW;
+      ctx.font = 'bold 11px "Courier New", monospace';
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillText(
+        `Viewing: ${startR < 0 ? "Sky + 0m" : `${topDepthM.toLocaleString()}m`} – ${botDepthM.toLocaleString()}m   |   Accessible: ${b.visR0 * METERS_PER_ROW}m – ${accMaxM.toLocaleString()}m (${b.isFull ? "FULL PLANET" : `Screen +${b.extra} sq`})`,
+        frameX + 12,
+        footY
+      );
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fillText(
+        `1:1 Square Scale (${cellPx}×${cellPx}px) · ${visCols}×${visRows} tiles`,
+        frameX + frameW - 12,
+        footY
+      );
+
       ctx.restore();
     }
   }

@@ -32,7 +32,12 @@
   let achFilterCat = "all";
   let achFilterTier = "all";
   let achSelectedIdx = 0;
+  let tpSelectedIdx = 0;
 
+  const hudEl = document.getElementById("hud");
+  const fullmapBar = document.getElementById("fullmap-bar");
+  const fullmapTitle = document.getElementById("fullmap-title");
+  const btnMap = document.getElementById("btn-map");
   const welcomeModal = document.getElementById("welcome-modal");
   const buildingModal = document.getElementById("building-modal");
   const bldCard = document.getElementById("bld-card");
@@ -56,8 +61,6 @@
     heatFill: document.getElementById("heat-fill"),
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
-    btnMute: document.getElementById("btn-mute"),
-    btnMusic: document.getElementById("btn-music"),
     saveBadge: document.getElementById("hud-save-badge"),
     qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
   };
@@ -98,10 +101,29 @@
   function resizeCanvas() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
+    if (game.mapMode === 2 && !fullmapBar.classList.contains("hidden")) {
+      const rect = fullmapBar.getBoundingClientRect();
+      if (rect.bottom > 0) game._fullMapTopPx = Math.ceil(rect.bottom + 8);
+    }
     wakeLoop();
   }
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
+
+  function syncFullMapBar() {
+    const isFullScreenMap = game.mapMode === 2;
+    hudEl.classList.toggle("fullmap-active", isFullScreenMap);
+    fullmapBar.classList.toggle("hidden", !isFullScreenMap);
+    btnMap.classList.toggle("active", game.mapMode > 0);
+    if (isFullScreenMap) {
+      const b = game.getMapBounds();
+      const accMaxM = (b.visR1 + 1) * METERS_PER_ROW;
+      const scope = b.isFull ? "FULL PLANET (0 – 10,000m)" : `RANGE ${b.visR0 * METERS_PER_ROW}m – ${accMaxM.toLocaleString()}m`;
+      fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / SCROLL] Pan`;
+      const rect = fullmapBar.getBoundingClientRect();
+      if (rect.bottom > 0) game._fullMapTopPx = Math.ceil(rect.bottom + 8);
+    }
+  }
 
   function showToast(title, msg, kind = "info") {
     const box = document.getElementById("toast-box");
@@ -231,18 +253,6 @@
         hudCache[qKey] = val;
         qEl.textContent = val;
       }
-    }
-
-    if (hudCache.muted !== sound.muted) {
-      hudCache.muted = sound.muted;
-      HUD.btnMute.textContent = sound.muted ? "🔇" : "🔊";
-      HUD.btnMute.classList.toggle("dim", sound.muted);
-    }
-
-    if (HUD.btnMusic && hudCache.musicEnabled !== sound.musicEnabled) {
-      hudCache.musicEnabled = sound.musicEnabled;
-      HUD.btnMusic.textContent = sound.musicEnabled ? "🎵" : "🎵✕";
-      HUD.btnMusic.classList.toggle("dim", !sound.musicEnabled);
     }
 
     if (HUD.achCount) {
@@ -400,6 +410,7 @@
       }
     }
     currentBuildingId = id;
+    if (id === "teleport") tpSelectedIdx = 0;
     game.paused = true;
     game.modalOpen = true;
     game.keys = {};
@@ -652,7 +663,7 @@
       const rBtn = document.getElementById("act-repair-full");
       if (rBtn) rBtn.onclick = () => performRepairAction();
     } else if (currentBuildingId === "hq") {
-      bldTitle.textContent = "🏛️ MINING HQ, SAVES & MISSIONS";
+      bldTitle.textContent = "⚙️ SETTINGS, MINING HQ & SAVES";
       const drillLv = st.upgrades.drill || 0;
       const lastTimeStr = game.lastSavedTime
         ? new Date(game.lastSavedTime).toLocaleTimeString()
@@ -661,8 +672,25 @@
         game.lastSaveBytes = game.exportSaveJson().length;
       }
       const saveKb = Math.max(1, Math.round(game.lastSaveBytes / 1024));
+      const volPct = Math.round(sound.volume * 100);
 
       bldBody.innerHTML = `
+        <div class="save-box" style="border-color:#38bdf8;">
+          <div class="row-card-info">
+            <h4>🔊 Audio &amp; Sound Settings</h4>
+            <p>Adjust relaxing mining music, sound effects, and master volume.</p>
+          </div>
+          <div class="settings-audio-row">
+            <button class="cta-btn" id="set-btn-music">${sound.musicEnabled ? "🎵 Music: ON" : "🎵 Music: OFF"}</button>
+            <button class="cta-btn" id="set-btn-mute">${sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON"}</button>
+            <label class="settings-audio-vol" for="set-vol-slider">
+              <span>Volume</span>
+              <input type="range" id="set-vol-slider" min="0" max="100" value="${volPct}" />
+              <span id="set-vol-val">${volPct}%</span>
+            </label>
+          </div>
+        </div>
+
         <div class="row-card"${st.planetCoreBroken ? ' style="border-color:#eab308;"' : ""}>
           <div class="row-card-info">
             <h4>Expedition Stats${st.planetCoreBroken ? ' · <span style="color:#fde047">🏆 CORE CONQUERED</span>' : ""}</h4>
@@ -732,6 +760,27 @@
           `;
         }).join("")}
       `;
+
+      const setMusicBtn = document.getElementById("set-btn-music");
+      const setMuteBtn = document.getElementById("set-btn-mute");
+      const setVolSlider = document.getElementById("set-vol-slider");
+      const setVolVal = document.getElementById("set-vol-val");
+      setMusicBtn.onclick = () => {
+        sound.unlock();
+        sound.setMusicEnabled(!sound.musicEnabled);
+        setMusicBtn.textContent = sound.musicEnabled ? "🎵 Music: ON" : "🎵 Music: OFF";
+      };
+      setMuteBtn.onclick = () => {
+        sound.unlock();
+        sound.setMuted(!sound.muted);
+        setMuteBtn.textContent = sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON";
+      };
+      setVolSlider.oninput = (e) => {
+        sound.unlock();
+        const v = Number(e.target.value);
+        sound.setVolume(v / 100);
+        setVolVal.textContent = `${v}%`;
+      };
 
       document.getElementById("act-open-ach").onclick = () => openBuilding("achievements");
 
@@ -927,6 +976,8 @@
 
       bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
 
+      if (tpSelectedIdx < 0 || tpSelectedIdx >= others.length) tpSelectedIdx = 0;
+
       const destHtml =
         others.length === 0
           ? `<div class="row-card">
@@ -940,12 +991,13 @@
                 const distM = d.isSurface
                   ? game.getDepthMeters()
                   : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
-                const keyBadge = idx === 0 ? " [ENTER / 1]" : idx < 4 ? ` [${idx + 1}]` : "";
+                const isSel = idx === tpSelectedIdx;
+                const keyBadge = isSel ? " [ENTER]" : idx < 4 ? ` [${idx + 1}]` : "";
                 const deepestTag = idx === 0 && others.length >= 2 ? ` <span style="color:#e879f9;font-size:11px;">★ DEEPEST</span>` : "";
                 return `
-                  <div class="row-card"${idx === 0 && others.length >= 2 ? ' style="border-color:#e879f9;"' : ""}>
+                  <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                     <div class="row-card-info">
-                      <h4>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${deepestTag}</h4>
+                      <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${deepestTag}</h4>
                       <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - d.coreDepthM).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
                     </div>
                     <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
@@ -972,13 +1024,23 @@
         <div class="row-card" style="border-color:#9333ea;">
           <div class="row-card-info">
             <h4>Current Station: ${curNode ? curNode.name : "Surface Hub"} (${game.getDepthMeters().toLocaleString()}m)</h4>
-            <p>${others.length > 0 ? "Select any linked destination below (or press number keys <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
+            <p>${others.length > 0 ? "Use <strong>W / S</strong> or <strong>↑ / ↓</strong> to choose portal, then <strong>ENTER</strong> to warp (or press <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
           </div>
         </div>
         ${destHtml}
         <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
         ${statusHtml}
       `;
+
+      bldBody.querySelectorAll(".tp-dest-card").forEach((card) => {
+        card.addEventListener("mouseenter", () => {
+          const targetIdx = Number(card.dataset.tpIdx) || 0;
+          if (targetIdx !== tpSelectedIdx) {
+            tpSelectedIdx = targetIdx;
+            stepTeleportSelection(0);
+          }
+        });
+      });
 
       bldBody.querySelectorAll("[data-tp-dest]").forEach((btn) => {
         btn.onclick = () => {
@@ -1107,7 +1169,29 @@
     }
   }
 
+  function stepTeleportSelection(delta) {
+    const cards = bldBody.querySelectorAll(".tp-dest-card");
+    if (cards.length === 0) return;
+    tpSelectedIdx = (((tpSelectedIdx + delta) % cards.length) + cards.length) % cards.length;
+    cards.forEach((card, i) => {
+      const isSel = i === tpSelectedIdx;
+      card.classList.toggle("tp-selected", isSel);
+      const cur = card.querySelector(".tp-cursor");
+      if (cur) cur.textContent = isSel ? "▶ " : "";
+      const btn = card.querySelector("[data-tp-dest]");
+      if (btn) {
+        const keyBadge = isSel ? " [ENTER]" : i < 4 ? ` [${i + 1}]` : "";
+        btn.textContent = `WARP${keyBadge}`;
+      }
+      if (isSel) card.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   game.onUIUpdate = () => refreshHUD();
+  game.onMapModeChange = () => {
+    syncFullMapBar();
+    wakeLoop();
+  };
   game.onToast = showToast;
   game.onBuildingPrompt = updateBuildingPrompt;
   game.onOpenBuilding = openBuilding;
@@ -1143,22 +1227,37 @@
     if (e.code === "Escape") {
       if (!buildingModal.classList.contains("hidden")) {
         closeBuildingModal();
+      } else if (game.mapMode === 2) {
+        game.setMapMode(0);
+        wakeLoop();
       } else if (welcomeModal.classList.contains("hidden") && deathModal.classList.contains("hidden") && victoryModal.classList.contains("hidden")) {
         openBuilding("hq");
       }
       return;
     }
 
-    // Enter triggers Sell / Refuel / Repair / Teleport inside open building modal
-    if (!buildingModal.classList.contains("hidden") && currentBuildingId === "teleport" && !e.repeat) {
-      const idxMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
-      if (e.code in idxMap) {
-        const btns = bldBody.querySelectorAll("[data-tp-dest]");
-        const btn = btns[idxMap[e.code]];
-        if (btn) {
-          e.preventDefault();
-          btn.click();
-          return;
+    // Keyboard navigation & activation inside Teleport Network & Building modals
+    if (!buildingModal.classList.contains("hidden") && currentBuildingId === "teleport") {
+      if (e.code === "KeyW" || e.code === "ArrowUp") {
+        e.preventDefault();
+        stepTeleportSelection(-1);
+        return;
+      }
+      if (e.code === "KeyS" || e.code === "ArrowDown") {
+        e.preventDefault();
+        stepTeleportSelection(1);
+        return;
+      }
+      if (!e.repeat) {
+        const idxMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+        if (e.code in idxMap) {
+          const btns = bldBody.querySelectorAll("[data-tp-dest]");
+          const btn = btns[idxMap[e.code]];
+          if (btn) {
+            e.preventDefault();
+            btn.click();
+            return;
+          }
         }
       }
     }
@@ -1177,8 +1276,9 @@
           if (stats.maxHull - game.state.hull >= 0.5) performRepairAction();
           closeBuildingModal();
         } else if (currentBuildingId === "teleport") {
-          const firstBtn = bldBody.querySelector("[data-tp-dest]");
-          if (firstBtn) firstBtn.click();
+          const btns = bldBody.querySelectorAll("[data-tp-dest]");
+          const btn = btns[tpSelectedIdx] || btns[0];
+          if (btn) btn.click();
           else closeBuildingModal();
         }
         return;
@@ -1187,11 +1287,54 @@
 
     if (game.paused) return;
 
-    if (e.code === "KeyM") {
-      game.minimapOpen = !game.minimapOpen;
+    if (e.code === "KeyM" && !e.repeat) {
+      game.cycleMapMode();
       wakeLoop();
       return;
     }
+
+    // Full-Screen Map scrolling / zoom hotkeys while mapMode === 2
+    if (game.mapMode === 2) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", "Space"].includes(e.code)) {
+        e.preventDefault();
+      }
+      const b = game.getMapBounds();
+      const dim = game.getFullMapVisibleRows(canvas.width, canvas.height, b);
+      if (e.code === "PageUp") {
+        game.scrollFullMap(-Math.max(8, dim.rowsOnScreen - 2));
+        wakeLoop();
+        return;
+      }
+      if (e.code === "PageDown") {
+        game.scrollFullMap(Math.max(8, dim.rowsOnScreen - 2));
+        wakeLoop();
+        return;
+      }
+      if (e.code === "Home") {
+        game.jumpFullMapToRow(b.accR0);
+        wakeLoop();
+        return;
+      }
+      if (e.code === "End") {
+        game.jumpFullMapToRow(b.accR1);
+        wakeLoop();
+        return;
+      }
+      if (e.code === "Equal" || e.code === "NumpadAdd") {
+        game.adjustFullMapZoom(1);
+        wakeLoop();
+        return;
+      }
+      if (e.code === "Minus" || e.code === "NumpadSubtract") {
+        game.adjustFullMapZoom(-1);
+        wakeLoop();
+        return;
+      }
+      game.keys[e.code] = true;
+      wakeLoop();
+      return;
+    }
+
     if (e.code === "KeyT" && !e.repeat) {
       openBuilding("achievements");
       return;
@@ -1279,30 +1422,101 @@
     else openBuilding("achievements");
   };
   document.getElementById("btn-close-building").onclick = closeBuildingModal;
-  document.getElementById("btn-map").onclick = () => {
+  btnMap.onclick = () => {
     sound.unlock();
-    game.minimapOpen = !game.minimapOpen;
+    game.cycleMapMode();
     wakeLoop();
   };
-  document.getElementById("btn-music").onclick = () => {
-    sound.unlock();
-    sound.setMusicEnabled(!sound.musicEnabled);
-    refreshHUD();
+
+  // Full-Screen Map toolbar buttons + Wheel & Pointer/Scrollbar Pan
+  document.getElementById("fm-zoom-out").onclick = () => {
+    game.adjustFullMapZoom(-1);
+    wakeLoop();
   };
-  document.getElementById("btn-mute").onclick = () => {
-    sound.unlock();
-    sound.setMuted(!sound.muted);
-    refreshHUD();
+  document.getElementById("fm-zoom-in").onclick = () => {
+    game.adjustFullMapZoom(1);
+    wakeLoop();
   };
-  const volSlider = document.getElementById("vol-slider");
-  volSlider.value = String(Math.round(sound.volume * 100));
-  volSlider.oninput = (e) => {
-    sound.unlock();
-    sound.setVolume(Number(e.target.value) / 100);
+  document.getElementById("fm-jump-top").onclick = () => {
+    const b = game.getMapBounds();
+    game.jumpFullMapToRow(b.accR0);
+    wakeLoop();
   };
+  document.getElementById("fm-jump-player").onclick = () => {
+    game.jumpFullMapToRow(game.player.row);
+    wakeLoop();
+  };
+  document.getElementById("fm-jump-core").onclick = () => {
+    const b = game.getMapBounds();
+    const target = b.visR0 <= C.CORE_CENTER.row && b.visR1 >= C.CORE_CENTER.row ? C.CORE_CENTER.row : b.accR1;
+    game.jumpFullMapToRow(target);
+    wakeLoop();
+  };
+  document.getElementById("fm-close").onclick = () => {
+    game.setMapMode(0);
+    wakeLoop();
+  };
+
+  canvas.addEventListener("wheel", (e) => {
+    if (game.mapMode !== 2 || game.paused) return;
+    e.preventDefault();
+    const b = game.getMapBounds();
+    const dim = game.getFullMapVisibleRows(canvas.width, canvas.height, b);
+    const step = Math.max(3, Math.round(dim.rowsOnScreen * 0.14));
+    game.scrollFullMap(Math.sign(e.deltaY) * step);
+    wakeLoop();
+  }, { passive: false });
+
+  let fmDragMode = null; // "map" | "scrollbar" | null
+  let fmLastY = 0;
+  let fmLastX = 0;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (game.mapMode !== 2 || game.paused || !game._fullMapLayout) return;
+    const lay = game._fullMapLayout;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    if (px >= lay.sbX - 4 && px <= lay.sbX + lay.sbW + 4 && py >= lay.sbY && py <= lay.sbY + lay.sbH) {
+      fmDragMode = "scrollbar";
+      const frac = Math.max(0, Math.min(1, (py - lay.sbY) / Math.max(1, lay.sbH)));
+      game.fullMapScrollRow = lay.accR0 + frac * Math.max(0, lay.maxScrollRow - lay.accR0);
+      wakeLoop();
+    } else {
+      fmDragMode = "map";
+    }
+    fmLastX = px;
+    fmLastY = py;
+    canvas.setPointerCapture?.(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!fmDragMode || game.mapMode !== 2 || !game._fullMapLayout) return;
+    const lay = game._fullMapLayout;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    if (fmDragMode === "scrollbar") {
+      const frac = Math.max(0, Math.min(1, (py - lay.sbY) / Math.max(1, lay.sbH)));
+      game.fullMapScrollRow = lay.accR0 + frac * Math.max(0, lay.maxScrollRow - lay.accR0);
+    } else {
+      const dy = py - fmLastY;
+      const dx = px - fmLastX;
+      game.scrollFullMap(-dy / lay.cellPx);
+      game.panFullMapCols(-dx / lay.cellPx);
+    }
+    fmLastX = px;
+    fmLastY = py;
+    wakeLoop();
+  });
+  const endFmDrag = () => {
+    fmDragMode = null;
+  };
+  canvas.addEventListener("pointerup", endFmDrag);
+  canvas.addEventListener("pointercancel", endFmDrag);
+
   document.getElementById("btn-menu").onclick = () => {
     sound.unlock();
     if (!buildingModal.classList.contains("hidden")) closeBuildingModal();
+    else if (game.mapMode === 2) { game.setMapMode(0); wakeLoop(); }
     else openBuilding("hq");
   };
 
@@ -1407,6 +1621,8 @@
     }),
     openBuilding,
     closeBuildingModal,
+    getMapMode: () => game.mapMode,
+    setMapMode: (m) => { game.setMapMode(m); wakeLoop(); },
     saveNow: () => game.saveNow(true),
   };
 })();

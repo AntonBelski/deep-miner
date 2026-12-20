@@ -5,66 +5,77 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=ach1000" />
+  <link rel="stylesheet" href="./styles.css?v=map2" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
 
   <!-- TOP & BOTTOM FLASH-STYLE INDUSTRIAL HUD -->
   <div id="hud">
-    <div class="hud-left">
-      <div class="stat-panel cash-panel">
-        <span class="label">CASH</span>
-        <span id="hud-money" class="val gold">$0</span>
+    <div class="hud-top">
+      <div class="hud-left">
+        <div class="stat-panel cash-panel">
+          <span class="label">CASH</span>
+          <span id="hud-money" class="val gold">$0</span>
+        </div>
+        <div class="stat-panel">
+          <span class="label">DEPTH</span>
+          <span id="hud-depth" class="val sky">0 m · Topsoil</span>
+        </div>
+        <div class="stat-panel">
+          <span class="label">CARGO</span>
+          <span id="hud-cargo" class="val">0 / 7</span>
+        </div>
+        <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
+        <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
       </div>
-      <div class="stat-panel">
-        <span class="label">DEPTH</span>
-        <span id="hud-depth" class="val sky">0 m · Topsoil</span>
+
+      <div class="hud-center">
+        <div class="gauge-row">
+          <span class="gauge-icon">⛽</span>
+          <div class="gauge-track">
+            <div class="gauge-fill fuel" id="fuel-fill" style="width:100%"></div>
+            <div class="fuel-return-tick hidden" id="fuel-return-tick" title="Minimum fuel needed to fly back"></div>
+          </div>
+          <span class="gauge-val" id="hud-fuel">16.0 / 16.0 L</span>
+        </div>
+
+        <div class="gauge-row">
+          <span class="gauge-icon">🛡️</span>
+          <div class="gauge-track">
+            <div class="gauge-fill hull" id="hull-fill" style="width:100%"></div>
+          </div>
+          <span class="gauge-val" id="hud-hull">25 / 25</span>
+        </div>
+
+        <div class="gauge-row hidden" id="heat-row">
+          <span class="gauge-icon">🌡️</span>
+          <div class="gauge-track">
+            <div class="gauge-fill heat" id="heat-fill" style="width:0%"></div>
+          </div>
+          <span class="gauge-val" id="hud-heat">0% HEAT</span>
+        </div>
+
+        <div id="low-fuel-banner" class="alert-banner hidden">⚠️ LOW FUEL — RETURN TO SURFACE TO REFUEL!</div>
       </div>
-      <div class="stat-panel">
-        <span class="label">CARGO</span>
-        <span id="hud-cargo" class="val">0 / 7</span>
+
+      <div class="hud-right">
+        <button class="hud-btn" id="btn-achievements" title="1,000 Achievements (T)">🏆 <span id="hud-ach-count">0/1000</span></button>
+        <button class="hud-btn" id="btn-map" title="Cycle Map: Small → Medium → Full Screen (M)">🗺️ <kbd>M</kbd></button>
+        <button class="hud-btn" id="btn-menu" title="Settings, Sound, Mining HQ &amp; Saves (Esc)">⚙️</button>
       </div>
-      <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
-      <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
     </div>
 
-    <div class="hud-center">
-      <div class="gauge-row">
-        <span class="gauge-icon">⛽</span>
-        <div class="gauge-track">
-          <div class="gauge-fill fuel" id="fuel-fill" style="width:100%"></div>
-          <div class="fuel-return-tick hidden" id="fuel-return-tick" title="Minimum fuel needed to fly back"></div>
-        </div>
-        <span class="gauge-val" id="hud-fuel">16.0 / 16.0 L</span>
+    <div id="fullmap-bar" class="fullmap-bar hidden">
+      <div class="fullmap-title" id="fullmap-title">🗺️ PLANET MAP · SCROLL [W/S / ↑↓ / WHEEL]</div>
+      <div class="fullmap-actions">
+        <button class="hud-btn fm-btn" id="fm-zoom-out" title="Zoom Out (-)">−</button>
+        <button class="hud-btn fm-btn" id="fm-zoom-in" title="Zoom In (+)">+</button>
+        <button class="hud-btn fm-btn" id="fm-jump-top" title="Jump to Surface (Home)">🏔️ Top</button>
+        <button class="hud-btn fm-btn" id="fm-jump-player" title="Jump to Rig">📍 Me</button>
+        <button class="hud-btn fm-btn" id="fm-jump-core" title="Jump to Core / Bottom (End)">🔥 Core</button>
+        <button class="hud-btn fm-btn fm-close" id="fm-close" title="Close Map (M / Esc)">✕ CLOSE [M / ESC]</button>
       </div>
-
-      <div class="gauge-row">
-        <span class="gauge-icon">🛡️</span>
-        <div class="gauge-track">
-          <div class="gauge-fill hull" id="hull-fill" style="width:100%"></div>
-        </div>
-        <span class="gauge-val" id="hud-hull">25 / 25</span>
-      </div>
-
-      <div class="gauge-row hidden" id="heat-row">
-        <span class="gauge-icon">🌡️</span>
-        <div class="gauge-track">
-          <div class="gauge-fill heat" id="heat-fill" style="width:0%"></div>
-        </div>
-        <span class="gauge-val" id="hud-heat">0% HEAT</span>
-      </div>
-
-      <div id="low-fuel-banner" class="alert-banner hidden">⚠️ LOW FUEL — RETURN TO SURFACE TO REFUEL!</div>
-    </div>
-
-    <div class="hud-right">
-      <button class="hud-btn" id="btn-achievements" title="1,000 Achievements (T)">🏆 <span id="hud-ach-count">0/1000</span></button>
-      <button class="hud-btn" id="btn-map" title="Toggle Underground Map (M)">🗺️ <kbd>M</kbd></button>
-      <button class="hud-btn" id="btn-music" title="Toggle Relaxing Music">🎵</button>
-      <button class="hud-btn" id="btn-mute" title="Mute / Unmute All Audio">🔊</button>
-      <input type="range" id="vol-slider" min="0" max="100" value="75" title="Master Volume" />
-      <button class="hud-btn" id="btn-menu" title="Mining HQ, Save & Export (Esc)">⚙️</button>
     </div>
 
     <div class="hud-bottom">
@@ -157,11 +168,11 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=ach1000"></script>
-  <script src="./js/achievements.js?v=ach1000"></script>
-  <script src="./js/audio.js?v=ach1000"></script>
-  <script src="./js/world.js?v=ach1000"></script>
-  <script src="./js/game.js?v=ach1000"></script>
-  <script src="./js/ui.js?v=ach1000"></script>
+  <script src="./js/config.js?v=map2"></script>
+  <script src="./js/achievements.js?v=map2"></script>
+  <script src="./js/audio.js?v=map2"></script>
+  <script src="./js/world.js?v=map2"></script>
+  <script src="./js/game.js?v=map2"></script>
+  <script src="./js/ui.js?v=map2"></script>
 </body>
 </html>
