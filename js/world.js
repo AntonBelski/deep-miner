@@ -5,6 +5,7 @@
   const { TILE, TILE_SIZE, GRID_COLS, GRID_ROWS, CORE_CENTER, STRATA, MINERALS, SURFACE_BUILDINGS, TELEPORT_GATES, getEffectiveRow, getStratumIndexForRow, getStratumForRow, getMineralByIndex } = C;
   const MINERAL_BALANCE_VERSION = 2;
   const TELEPORT_SPREAD_VERSION = 2;
+  const BAND_4500_VERSION = 1;
 
   function normalizeSub(type, sub) {
     if (type === TILE.MINERAL || type === TILE.RELIC || type === TILE.TELEPORT || type === TILE.CORE) {
@@ -43,6 +44,7 @@
       this.teleports = [];
       this.mineralBalanceVersion = MINERAL_BALANCE_VERSION;
       this.teleportSpreadVersion = TELEPORT_SPREAD_VERSION;
+      this.band4500Version = BAND_4500_VERSION;
       this.version = 1;
       this.dirty = true;
       this._cachedWorldJson = null;
@@ -121,7 +123,7 @@
           for (let dc = 0; dc < w; dc++) {
             const c = cc + dc;
             const r = cr + dr;
-            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEffectiveRow(r) < 942) {
+            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEffectiveRow(r) < 930) {
               this.setCell(c, r, TILE.EMPTY, 0);
             }
           }
@@ -131,6 +133,7 @@
       // 3. Place Minerals: scarcer overall, gently increasing with core depth across both halves
       this.populateMinerals(rand);
       this.mineralBalanceVersion = MINERAL_BALANCE_VERSION;
+      this.band4500Version = BAND_4500_VERSION;
 
       // 4. Deterministic starter Coal under spawn (Lv.0 mineable) & visible Lv.1-locked Bronze beside it
       this.setCell(20, 0, TILE.DIRT, 0); // Always diggable dirt entry
@@ -142,29 +145,14 @@
         this.setCell(sc, sr, TILE.MINERAL, sm);
       }
 
-      // 5. Place Boulders, Gas Pockets & Lava Pockets (mirrored, excluding Black Obsidian 4,755m+ & Core)
-      for (let r = 34; r < this.rows - 2; r++) {
-        const effR = getEffectiveRow(r);
-        if (effR < 34 || effR >= 950) continue;
-        for (let c = 1; c < this.cols - 1; c++) {
-          if (this.getType(c, r) !== TILE.DIRT) continue;
-          const p = rand();
-          const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 950) * 0.08);
-          if (p < boulderChance) {
-            this.setCell(c, r, TILE.BOULDER, 0);
-          } else if (effR >= 105 && p < boulderChance + 0.018) {
-            this.setCell(c, r, TILE.GAS, 0);
-          } else if (effR >= 195 && p < boulderChance + 0.036) {
-            this.setCell(c, r, TILE.LAVA, 0);
-          }
-        }
-      }
+      // 5. Place Boulders, Gas Pockets & Lava Pockets (mirrored, excluding 4,650m..5,000m & mirrored south zone)
+      this.populateHazards(rand);
 
       // 6. Scatter Buried Relics + Guarantee Heart of the Earth Vault at rows 882..885 (~4,420m)
       for (let k = 0; k < 55; k++) {
         const rr = 22 + Math.floor(rand() * (this.rows - 45));
         const effR = getEffectiveRow(rr);
-        if (effR >= 945) continue;
+        if (effR >= 930) continue;
         const rc = 2 + Math.floor(rand() * (this.cols - 4));
         if (this.getType(rc, rr) !== TILE.DIRT) continue;
         const rTier = effR < 180 ? 1 : effR < 460 ? 2 : 3;
@@ -207,11 +195,34 @@
       return true;
     }
 
-    populateMinerals(rand) {
-      for (let r = 1; r < this.rows - 1; r++) {
+    populateHazards(rand, rMin = 34, rMax = this.rows - 3) {
+      const startR = Math.max(34, rMin);
+      const endR = Math.min(this.rows - 3, rMax);
+      for (let r = startR; r <= endR; r++) {
         const effR = getEffectiveRow(r);
-        if (effR >= 950) continue; // Pure Black Obsidian guards 4,755m..5,000m Core
-        const depthFrac = Math.max(0, Math.min(1, effR / 949));
+        if (effR < 34 || effR >= 930) continue;
+        for (let c = 1; c < this.cols - 1; c++) {
+          if (this.getType(c, r) !== TILE.DIRT) continue;
+          const p = rand();
+          const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 950) * 0.08);
+          if (p < boulderChance) {
+            this.setCell(c, r, TILE.BOULDER, 0);
+          } else if (effR >= 105 && p < boulderChance + 0.018) {
+            this.setCell(c, r, TILE.GAS, 0);
+          } else if (effR >= 195 && p < boulderChance + 0.036) {
+            this.setCell(c, r, TILE.LAVA, 0);
+          }
+        }
+      }
+    }
+
+    populateMinerals(rand, rMin = 1, rMax = this.rows - 2) {
+      const startR = Math.max(1, rMin);
+      const endR = Math.min(this.rows - 2, rMax);
+      for (let r = startR; r <= endR; r++) {
+        const effR = getEffectiveRow(r);
+        if (effR >= 930) continue; // Keep 4,650m..4,750m clean before Black Obsidian at 4,750m+
+        const depthFrac = Math.max(0, Math.min(1, effR / 929));
         const targetTileFreq = 0.026 + depthFrac * 0.032;
 
         const pool = [];
@@ -246,6 +257,69 @@
       }
     }
 
+    populateBand4500To4650PreserveCleared(seed = this.seed) {
+      const bands = [
+        [900, 929, 0x3b4d2a19],   // North 4,500m - 4,650m
+        [1069, 1098, 0x7c8e9f01], // Mirrored South 5,350m - 5,500m
+      ];
+      let updated = false;
+      for (const [rStart, rEnd, salt] of bands) {
+        let mineralCount = 0;
+        for (let r = rStart; r <= rEnd; r++) {
+          for (let c = 1; c < this.cols - 1; c++) {
+            if (this.getType(c, r) === TILE.MINERAL) mineralCount++;
+          }
+        }
+        if (mineralCount >= 10) continue;
+
+        const rand = makeRng((seed ^ salt) >>> 0);
+
+        // Carve ~4 small natural pockets ONLY in unmined dirt cells
+        for (let k = 0; k < 4; k++) {
+          const cr = rStart + 1 + Math.floor(rand() * Math.max(1, rEnd - rStart - 2));
+          const cc = 3 + Math.floor(rand() * (this.cols - 7));
+          const w = 2 + Math.floor(rand() * 2);
+          const h = 1 + Math.floor(rand() * 2);
+          let allDirt = true;
+          for (let dr = 0; dr < h && allDirt; dr++) {
+            for (let dc = 0; dc < w; dc++) {
+              const c = cc + dc;
+              const r = cr + dr;
+              if (c <= 1 || c >= this.cols - 2 || r < rStart || r > rEnd || this.getType(c, r) !== TILE.DIRT) {
+                allDirt = false;
+                break;
+              }
+            }
+          }
+          if (!allDirt) continue;
+          for (let dr = 0; dr < h; dr++) {
+            for (let dc = 0; dc < w; dc++) {
+              this.setCell(cc + dc, cr + dr, TILE.EMPTY, 0);
+            }
+          }
+        }
+
+        this.populateMinerals(rand, rStart, rEnd);
+        this.populateHazards(rand, rStart, rEnd);
+
+        if (rand() < 0.85) {
+          const rc = 2 + Math.floor(rand() * (this.cols - 4));
+          const rr = rStart + Math.floor(rand() * (rEnd - rStart + 1));
+          if (this.getType(rc, rr) === TILE.DIRT) {
+            this.setCell(rc, rr, TILE.RELIC, 3);
+          }
+        }
+        updated = true;
+      }
+
+      this.band4500Version = BAND_4500_VERSION;
+      if (updated) {
+        this.dirty = true;
+        this.version++;
+        this._cachedWorldJson = null;
+      }
+    }
+
     rebalanceMineralsPreserveCleared(seed = this.seed) {
       for (let r = 1; r < this.rows - 1; r++) {
         for (let c = 1; c < this.cols - 1; c++) {
@@ -277,6 +351,7 @@
 
     ensureDeepMinerals(seed = this.seed) {
       for (let r = 320; r < this.rows - 1; r++) {
+        if (getEffectiveRow(r) >= 930) continue;
         for (let c = 1; c < this.cols - 1; c++) {
           if (this.getType(c, r) === TILE.MINERAL && this.getSub(c, r) >= 13) {
             return false;
@@ -289,6 +364,7 @@
       if (deepMinerals.length === 0) return false;
 
       for (let r = 320; r < this.rows - 1; r++) {
+        if (getEffectiveRow(r) >= 930) continue;
         const density = 0.065 + Math.min(0.08, ((r - 320) / Math.max(1, this.rows - 320)) * 0.075);
         for (let c = 1; c < this.cols - 1; c++) {
           const curT = this.getType(c, r);
@@ -829,6 +905,7 @@
         rows: this.rows,
         mineralBalanceVersion: this.mineralBalanceVersion,
         teleportSpreadVersion: this.teleportSpreadVersion,
+        band4500Version: this.band4500Version,
         runs,
       };
     }
@@ -891,6 +968,13 @@
       } else {
         this.mineralBalanceVersion = savedBalVer;
         this.ensureDeepMinerals(this.seed);
+      }
+
+      const savedBandVer = Number(data.band4500Version) || 0;
+      if (savedBandVer < BAND_4500_VERSION) {
+        this.populateBand4500To4650PreserveCleared(this.seed);
+      } else {
+        this.band4500Version = savedBandVer;
       }
       this.dirty = true;
       this.version++;

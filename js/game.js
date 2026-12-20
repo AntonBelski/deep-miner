@@ -322,9 +322,9 @@
       const cargo = UPGRADE_TRACKS.cargo.tiers[cargoIdx] || UPGRADE_TRACKS.cargo.tiers[0];
       const engine = UPGRADE_TRACKS.engine.tiers[u.engine] || UPGRADE_TRACKS.engine.tiers[0];
       const hull = UPGRADE_TRACKS.hull.tiers[u.hull] || UPGRADE_TRACKS.hull.tiers[0];
-      const cooler = UPGRADE_TRACKS.cooler.tiers[u.cooler] || UPGRADE_TRACKS.cooler.tiers[0];
-      const mapRange = UPGRADE_TRACKS.mapRange.tiers[u.mapRange] || UPGRADE_TRACKS.mapRange.tiers[0];
-      const tpScanner = UPGRADE_TRACKS.tpScanner.tiers[u.tpScanner] || UPGRADE_TRACKS.tpScanner.tiers[0];
+      const cooler = UPGRADE_TRACKS.cooler.tiers[Math.min(UPGRADE_TRACKS.cooler.tiers.length - 1, u.cooler || 0)] || UPGRADE_TRACKS.cooler.tiers[0];
+      const mapRange = UPGRADE_TRACKS.mapRange.tiers[Math.min(UPGRADE_TRACKS.mapRange.tiers.length - 1, u.mapRange || 0)] || UPGRADE_TRACKS.mapRange.tiers[0];
+      const tpScanner = UPGRADE_TRACKS.tpScanner.tiers[Math.min(UPGRADE_TRACKS.tpScanner.tiers.length - 1, u.tpScanner || 0)] || UPGRADE_TRACKS.tpScanner.tiers[0];
 
       this._cachedStats = {
         drillSpeed: drill.speed,
@@ -715,6 +715,13 @@
         }
         this.player.x = (this.player.col + 0.5) * TILE_SIZE;
         this.player.y = (this.player.row + 1) * TILE_SIZE;
+        const maxCamX = Math.max(0, GRID_COLS * TILE_SIZE - this.canvas.width);
+        const maxCamY = Math.max(0, GRID_ROWS * TILE_SIZE + 320 - this.canvas.height);
+        this.camX = Math.max(0, Math.min(maxCamX, this.player.x - this.canvas.width * 0.5));
+        this.camY = Math.max(
+          -320,
+          Math.min(maxCamY, this.player.row < 0 ? -this.canvas.height * 0.45 : this.player.y - this.canvas.height * 0.52)
+        );
         this.player.step = null;
         this.clearPathState();
         this.clearDigHold();
