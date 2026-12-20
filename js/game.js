@@ -69,6 +69,7 @@
       this.world = new World();
 
       this.keys = {};
+      this.suppressedKeys = {};
       this.lastDir = null;
       this.paused = true;
       this.modalOpen = false;
@@ -167,6 +168,7 @@
         deaths: 0,
         foundHeartRelic: false,
         planetCoreBroken: false,
+        coreProximityWarned: false,
         achievementsHex: "",
         maxCashHeld: TEST_START_CASH,
         maxCargoHeld: 0,
@@ -293,7 +295,60 @@
       this.revealCurrentVision();
     }
 
+    cancelCurrentDig(newDir = null) {
+      const stp = this.player.step;
+      if (!stp || !stp.isDig) return false;
+      const oldDir = stp.dir;
+      this.player.x = stp.startX;
+      this.player.y = stp.startY;
+      this.player.step = null;
+      this.clearDigHold();
+      if (oldDir === "up") {
+        this.keys["KeyW"] = false;
+        this.keys["ArrowUp"] = false;
+        this.suppressedKeys["KeyW"] = true;
+        this.suppressedKeys["ArrowUp"] = true;
+      } else if (oldDir === "down") {
+        this.keys["KeyS"] = false;
+        this.keys["ArrowDown"] = false;
+        this.suppressedKeys["KeyS"] = true;
+        this.suppressedKeys["ArrowDown"] = true;
+      } else if (oldDir === "left") {
+        this.keys["KeyA"] = false;
+        this.keys["ArrowLeft"] = false;
+        this.suppressedKeys["KeyA"] = true;
+        this.suppressedKeys["ArrowLeft"] = true;
+      } else if (oldDir === "right") {
+        this.keys["KeyD"] = false;
+        this.keys["ArrowRight"] = false;
+        this.suppressedKeys["KeyD"] = true;
+        this.suppressedKeys["ArrowRight"] = true;
+      }
+      this.player.pathDir = newDir;
+      this.player.clearedOnPath = false;
+      this.player.freshPressDir = newDir;
+      this.player.freshPressCol = this.player.col;
+      this.player.freshPressRow = this.player.row;
+      if (newDir) {
+        this.player.aimDir = newDir;
+        if (newDir === "left") this.player.facing = -1;
+        else if (newDir === "right") this.player.facing = 1;
+      }
+      return true;
+    }
+
     registerDirectionPress(dir) {
+      if (dir === "up") { this.suppressedKeys["KeyW"] = false; this.suppressedKeys["ArrowUp"] = false; }
+      else if (dir === "down") { this.suppressedKeys["KeyS"] = false; this.suppressedKeys["ArrowDown"] = false; }
+      else if (dir === "left") { this.suppressedKeys["KeyA"] = false; this.suppressedKeys["ArrowLeft"] = false; }
+      else if (dir === "right") { this.suppressedKeys["KeyD"] = false; this.suppressedKeys["ArrowRight"] = false; }
+
+      if (this.player.step && this.player.step.isDig && dir !== this.player.step.dir) {
+        this.cancelCurrentDig(dir);
+        this.lastDir = dir;
+        this.tryStartStep(dir, 0);
+        return;
+      }
       this.lastDir = dir;
       this.player.freshPressDir = dir;
       this.player.freshPressCol = this.player.step ? this.player.step.targetCol : this.player.col;
@@ -840,8 +895,8 @@
       if (this.onUIUpdate) this.onUIUpdate(reason);
     }
 
-    toast(title, msg, kind = "info") {
-      if (this.onToast) this.onToast(title, msg, kind);
+    toast(title, msg, kind = "info", durationMs = 3400) {
+      if (this.onToast) this.onToast(title, msg, kind, durationMs);
     }
 
     spawnParticles(x, y, color, count = 10, speed = 110) {
@@ -1405,7 +1460,10 @@
         const coreSub = this.world.getSub(tc, tr);
         const baseCoreDur = coreSub === 3 ? 66.0 : coreSub === 2 ? 26.0 : 13.0;
         const duration = TEST_FAST_CORE ? baseCoreDur * 0.04 : baseCoreDur;
-        const fuelCost = (coreSub === 3 ? 42 : coreSub === 2 ? 26 : 16) / stats.fuelEff;
+        // Core blocks burn fuel at the regular Black Obsidian per-second rate (across 13s/26s/66s)
+        const obsEffHardness = 15 + Math.pow(115 - 15, 0.72) * 1.4;
+        const obsFuelPerSec = Math.max(0.32, obsEffHardness * 0.52) / stats.fuelEff / 2.0;
+        const fuelCost = obsFuelPerSec * baseCoreDur;
         this.player.step = {
           startX: this.player.x,
           startY: this.player.y,
@@ -1638,6 +1696,12 @@
         if (stp.fuelCost > 0) {
           this.state.fuel = Math.max(0, this.state.fuel - stp.fuelCost * usedDelta);
           this.markSaveDirty();
+          if (stp.isDig && stp.progress < 0.9999 && this.state.fuel <= 0.0001) {
+            this.cancelCurrentDig(null);
+            sound.playDenied();
+            this.toast("Out of Fuel!", "Digging aborted — out of fuel!", "warn");
+            break;
+          }
         }
 
         this.player.x = stp.startX + (stp.endX - stp.startX) * stp.progress;
@@ -1674,6 +1738,25 @@
           this.discoverTeleportAt(stp.targetCol, stp.targetRow);
         } else {
           break;
+        }
+      }
+
+      // One-time proximity alert when within 5 blocks of the 5x5 Planet Core
+      if (!this.state.coreProximityWarned && !this.state.planetCoreBroken && this.player.row >= 0) {
+        const dxCore = Math.max(0, Math.abs(this.player.col - CORE_CENTER.col) - 2);
+        const dyCore = Math.max(0, Math.abs(this.player.row - CORE_CENTER.row) - 2);
+        if (Math.max(dxCore, dyCore) <= 5) {
+          this.state.coreProximityWarned = true;
+          sound.playBraceClick();
+          this.spawnFloatText(this.player.x, this.player.y - 36, "⚠️ CORE AHEAD — HEAVY FUEL!", "#fde047");
+          this.toast(
+            "⚠️ PLANET CORE NEARBY!",
+            "Core blocks are extremely tough (13s / 26s / 66s) and drain a lot of fuel! Press any other direction anytime to stop breaking.",
+            "warn",
+            6500
+          );
+          this.markSaveDirty();
+          this.saveNow(true);
         }
       }
 
@@ -2328,7 +2411,7 @@
       if (r0 > r1) return;
       const tileType = this.world.tileType;
       const tileSub = this.world.tileSub;
-      const tNow = this.time * 6.5;
+      const tNow = this.time * 5.2;
 
       for (let r = r0; r <= r1; r++) {
         const rowOff = r * GRID_COLS;
@@ -2338,30 +2421,22 @@
           const idx = rowOff + c;
           const t = tileType[idx];
           if (t === TILE.MINERAL || t === TILE.RELIC) {
-            const phase = Math.sin(tNow + c * 2.13 + r * 3.47);
-            if (phase > 0.12) {
+            const wave = Math.sin(tNow + c * 1.37 + r * 2.11);
+            if (wave > 0.15) {
               const tx = gridX + (c - startC) * cellPx;
-              const min = t === TILE.MINERAL ? getMineralByIndex(tileSub[idx]) : null;
-              const col = phase > 0.65 ? "#ffffff" : (min ? min.shineColor : "#fef08a");
-              if (cellPx >= 7) {
-                const arm = Math.max(2, Math.floor(cellPx * 0.28));
-                const mx = Math.floor(tx + cellPx * 0.5);
-                const my = Math.floor(ty + cellPx * 0.5);
-                ctx.fillStyle = col;
-                ctx.fillRect(mx - arm, my, arm * 2 + 1, 1);
-                ctx.fillRect(mx, my - arm, 1, arm * 2 + 1);
-                ctx.fillStyle = "#ffffff";
-                ctx.fillRect(mx, my, 1, 1);
-              } else if (cellPx >= 4) {
-                const g = cellPx >= 5 ? 2 : 1;
-                const ox = Math.floor(tx + (cellPx - g) * 0.5);
-                const oy = Math.floor(ty + (cellPx - g) * 0.5);
-                ctx.fillStyle = col;
-                ctx.fillRect(ox, oy, g, g);
-              } else {
-                ctx.fillStyle = col;
-                ctx.fillRect(tx + 1, ty + 1, 1, 1);
+              const sub = tileSub[idx];
+              const min = t === TILE.MINERAL ? getMineralByIndex(sub) : null;
+              let flickCol = "#ffffff";
+              if (wave <= 0.65) {
+                if (t === TILE.RELIC) flickCol = "#f97316";
+                else if (sub === 1) flickCol = "#cbd5e1";
+                else if (sub === 3 || sub === 4) flickCol = "#fde047";
+                else if (sub === 5 || sub === 19) flickCol = "#38bdf8";
+                else if (sub === 20) flickCol = "#22d3ee";
+                else flickCol = min ? min.shineColor : "#ffffff";
               }
+              ctx.fillStyle = flickCol;
+              ctx.fillRect(tx, ty, cellPx, cellPx);
             }
           } else if (t === TILE.LAVA || t === TILE.GAS) {
             const tx = gridX + (c - startC) * cellPx;

@@ -129,7 +129,7 @@
     }
   }
 
-  function showToast(title, msg, kind = "info") {
+  function showToast(title, msg, kind = "info", durationMs = 3400) {
     const box = document.getElementById("toast-box");
     const el = document.createElement("div");
     el.className = `toast ${kind}`;
@@ -137,7 +137,7 @@
     box.appendChild(el);
     setTimeout(() => {
       el.remove();
-    }, 3400);
+    }, durationMs);
   }
 
   function refreshHUD() {
@@ -1364,11 +1364,14 @@
       else if (e.code === "KeyA" || e.code === "ArrowLeft") game.registerDirectionPress("left");
       else if (e.code === "KeyD" || e.code === "ArrowRight") game.registerDirectionPress("right");
     }
-    game.keys[e.code] = true;
+    if (!game.suppressedKeys || !game.suppressedKeys[e.code]) {
+      game.keys[e.code] = true;
+    }
   });
 
   window.addEventListener("keyup", (e) => {
     game.keys[e.code] = false;
+    if (game.suppressedKeys) game.suppressedKeys[e.code] = false;
     const hd = game.player.digHoldDir;
     if (
       (hd === "up" && (e.code === "KeyW" || e.code === "ArrowUp")) ||
@@ -1393,6 +1396,7 @@
 
   window.addEventListener("blur", () => {
     game.keys = {};
+    game.suppressedKeys = {};
     game.lastDir = null;
     game.clearPathState();
     game.clearDigHold();
