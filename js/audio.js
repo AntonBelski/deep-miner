@@ -561,6 +561,11 @@
       this.playTone(160, 0.14, "triangle", 0.18, 95);
       setTimeout(() => this.playTone(523, 0.18, "sine", 0.14, 784), 80);
     }
+
+    playTalkBlip(charCode = 65) {
+      const freq = 260 + ((Math.abs(charCode | 0) * 37) % 240);
+      this.playTone(freq, 0.035, "square", 0.075, freq * 1.12);
+    }
   }
 
   window.MinerApp = window.MinerApp || {};

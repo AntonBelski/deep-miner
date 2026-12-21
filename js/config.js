@@ -613,18 +613,18 @@
       icon: "⚙️",
       desc: "Unlocks harder rock strata, deeper minerals, and faster drilling.",
       tiers: [
-        { name: "Starter Auger", cost: 0, speed: 0.95, boulder: false, family: "starter", unlocks: "Coal & Topsoil" },
-        { name: "Iron Drill", cost: 380, speed: 1.75, boulder: false, family: "iron", unlocks: "Bronze, Iron & Sandstone" },
-        { name: "Bronze Drill", cost: 1650, speed: 2.95, boulder: false, family: "bronze", unlocks: "Silver, Gold & Granite" },
-        { name: "Titanium Drill", cost: 6200, speed: 4.85, boulder: true, family: "titanium", unlocks: "Sapphire, Platinum, Basalt & Boulders" },
-        { name: "Sapphire Drill", cost: 22000, speed: 7.8, boulder: true, family: "sapphire", unlocks: "Emerald, Ruby & Obsidian" },
-        { name: "Diamond Drill", cost: 78000, speed: 12.5, boulder: true, family: "diamond", unlocks: "Diamond, Uranium & Magma Mantle" },
-        { name: "Plasma Drill", cost: 260000, speed: 20.0, boulder: true, family: "plasma", unlocks: "Core Crystal & Abyssal Crust" },
-        { name: "Quantum Drill", cost: 750000, speed: 30.0, boulder: true, family: "quantum", unlocks: "Flux Amethyst, Solar Topaz & Tectonic Rift" },
-        { name: "Void Drill", cost: 2100000, speed: 44.0, boulder: true, family: "void", unlocks: "Void Opal, Crimson Bismuth & Molten Core" },
-        { name: "Neutron Drill", cost: 5800000, speed: 62.0, boulder: true, family: "neutron", unlocks: "Aether Quartz & Chronos Shard" },
-        { name: "Singularity Drill", cost: 16000000, speed: 85.0, boulder: true, family: "singularity", unlocks: "Astral Singularity (3,705m), Nova Prism & Astral Heart" },
-        { name: "Planetary Core-Breaker", cost: 152000000, speed: 900.0, boulder: true, family: "planetary", unlocks: "Black Obsidian (4,755m) & 5×5 Planet Core (5,000m)" },
+        { name: "Starter Auger", cost: 0, speed: 0.95, digWidth: 1, boulder: false, family: "starter", unlocks: "Coal & Topsoil" },
+        { name: "Iron Drill", cost: 380, speed: 1.75, digWidth: 1, boulder: false, family: "iron", unlocks: "Bronze, Iron & Sandstone" },
+        { name: "Bronze Drill", cost: 1650, speed: 2.95, digWidth: 1, boulder: false, family: "bronze", unlocks: "Silver, Gold & Granite" },
+        { name: "Titanium Drill", cost: 6200, speed: 4.85, digWidth: 1, boulder: true, family: "titanium", unlocks: "Sapphire, Platinum, Basalt & Boulders" },
+        { name: "Sapphire Drill", cost: 22000, speed: 7.8, digWidth: 1, boulder: true, family: "sapphire", unlocks: "Emerald, Ruby & Obsidian" },
+        { name: "Diamond Drill", cost: 78000, speed: 12.5, digWidth: 1, boulder: true, family: "diamond", unlocks: "Diamond, Uranium & Magma Mantle" },
+        { name: "Plasma Drill", cost: 260000, speed: 20.0, digWidth: 1, boulder: true, family: "plasma", unlocks: "Core Crystal & Abyssal Crust" },
+        { name: "Quantum Drill", cost: 750000, speed: 30.0, digWidth: 1, boulder: true, family: "quantum", unlocks: "Flux Amethyst, Solar Topaz & Tectonic Rift" },
+        { name: "Void Drill", cost: 2100000, speed: 44.0, digWidth: 1, boulder: true, family: "void", unlocks: "Void Opal, Crimson Bismuth & Molten Core" },
+        { name: "Neutron Drill", cost: 5800000, speed: 62.0, digWidth: 1, boulder: true, family: "neutron", unlocks: "Aether Quartz & Chronos Shard" },
+        { name: "Singularity Drill", cost: 16000000, speed: 85.0, digWidth: 1, boulder: true, family: "singularity", unlocks: "Astral Singularity (3,705m), Nova Prism & Astral Heart" },
+        { name: "Planetary Core-Breaker", cost: 152000000, speed: 900.0, digWidth: 3, boulder: true, family: "planetary", unlocks: "3-Wide Digging, Black Obsidian (4,755m) & 5×5 Planet Core (5,000m)" },
       ],
     },
     fuel: {
@@ -885,6 +885,11 @@
     return Math.min(d, Math.max(0, 10000 - d));
   }
 
+  function getStratumIndexForEffRow(effR) {
+    const r = Math.max(0, Math.min(999, Math.floor(effR)));
+    return ROW_STRATUM_IDX[r];
+  }
+
   function getStratumIndexForRow(row) {
     const r = row > 0 ? (row >= GRID_ROWS ? GRID_ROWS - 1 : Math.floor(row)) : 0;
     return ROW_STRATUM_IDX[r];
@@ -944,6 +949,7 @@
     MISSIONS,
     getEffectiveRow,
     getCoreDepthMeters,
+    getStratumIndexForEffRow,
     getStratumIndexForRow,
     getStratumForRow,
     getMineralByIndex,

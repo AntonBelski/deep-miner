@@ -84,7 +84,9 @@ html, body {
 }
 
 .val.gold { color: #facc15; font-size: 18px; }
-.val.sky { color: #38bdf8; font-size: 12px; }
+.val.sky { color: #38bdf8; font-size: 11px; white-space: nowrap; }
+#coords-panel .val { font-size: 11px; white-space: nowrap; }
+.hud-left { flex: 0 1 285px; }
 
 .mission-pill {
   padding: 4px 8px;
@@ -207,7 +209,8 @@ html, body {
 }
 
 #hud.fullmap-active .hud-top,
-#hud.fullmap-active .hud-bottom {
+#hud.fullmap-active .hud-bottom,
+#hud.fullmap-active .space-hud {
   display: none;
 }
 

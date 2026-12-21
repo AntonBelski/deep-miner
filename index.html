@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space3" />
+  <link rel="stylesheet" href="./styles.css?v=space4" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -21,6 +21,10 @@
         <div class="stat-panel">
           <span class="label">DEPTH</span>
           <span id="hud-depth" class="val sky">0 m · Topsoil</span>
+        </div>
+        <div class="stat-panel hidden" id="coords-panel">
+          <span class="label">COORDS</span>
+          <span id="hud-coords" class="val sky">X: 0 · Y: +999</span>
         </div>
         <div class="stat-panel">
           <span class="label">CARGO</span>
@@ -69,6 +73,8 @@
     <div id="fullmap-bar" class="fullmap-bar hidden">
       <div class="fullmap-title" id="fullmap-title">🗺️ PLANET MAP · SCROLL [W/S / ↑↓ / WHEEL]</div>
       <div class="fullmap-actions">
+        <button class="hud-btn fm-btn hidden" id="fm-zoom-planet" title="Fit Whole Planet">🪐 Planet</button>
+        <button class="hud-btn fm-btn hidden" id="fm-zoom-space" title="Zoom Out to Space Reach">🌌 Space</button>
         <button class="hud-btn fm-btn" id="fm-zoom-out" title="Zoom Out (-)">−</button>
         <button class="hud-btn fm-btn" id="fm-zoom-in" title="Zoom In (+)">+</button>
         <button class="hud-btn fm-btn" id="fm-jump-top" title="Jump to Surface (Home)">🏔️ Top</button>
@@ -189,12 +195,12 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space3"></script>
-  <script src="./js/space.js?v=space3"></script>
-  <script src="./js/achievements.js?v=space3"></script>
-  <script src="./js/audio.js?v=space3"></script>
-  <script src="./js/world.js?v=space3"></script>
-  <script src="./js/game.js?v=space3"></script>
-  <script src="./js/ui.js?v=space3"></script>
+  <script src="./js/config.js?v=space4"></script>
+  <script src="./js/space.js?v=space4"></script>
+  <script src="./js/achievements.js?v=space4"></script>
+  <script src="./js/audio.js?v=space4"></script>
+  <script src="./js/world.js?v=space4"></script>
+  <script src="./js/game.js?v=space4"></script>
+  <script src="./js/ui.js?v=space4"></script>
 </body>
 </html>

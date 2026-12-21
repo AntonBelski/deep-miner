@@ -41,6 +41,8 @@
   const fullmapBar = document.getElementById("fullmap-bar");
   const fullmapTitle = document.getElementById("fullmap-title");
   const fmJumpCoreBtn = document.getElementById("fm-jump-core");
+  const fmZoomPlanetBtn = document.getElementById("fm-zoom-planet");
+  const fmZoomSpaceBtn = document.getElementById("fm-zoom-space");
   const btnMap = document.getElementById("btn-map");
   const welcomeModal = document.getElementById("welcome-modal");
   const buildingModal = document.getElementById("building-modal");
@@ -53,6 +55,8 @@
   const HUD = {
     money: document.getElementById("hud-money"),
     depth: document.getElementById("hud-depth"),
+    coordsPanel: document.getElementById("coords-panel"),
+    coords: document.getElementById("hud-coords"),
     cargo: document.getElementById("hud-cargo"),
     mission: document.getElementById("hud-mission"),
     fuelFill: document.getElementById("fuel-fill"),
@@ -132,13 +136,22 @@
     fullmapBar.classList.toggle("hidden", !isFullScreenMap);
     btnMap.classList.toggle("active", game.mapMode > 0);
     if (isFullScreenMap) {
-      const b = game.getMapBounds();
-      const visMaxM = (b.maxVisibleRow + 1) * METERS_PER_ROW;
-      const scope = `VISIBLE ${b.visR0 * METERS_PER_ROW}m – ${visMaxM.toLocaleString()}m`;
-      fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / WHEEL] Pan`;
-      const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
-      fmJumpCoreBtn.textContent = coreVisible ? "🔥 Core" : "⬇️ Deepest";
-      fmJumpCoreBtn.title = coreVisible ? "Jump to Planet Core (End)" : "Jump to Deepest Visible Point (End)";
+      const isSpaceMap = !!game.state.spaceUnlocked || game.flight.active || game.getActiveBody().id !== "earth";
+      fmZoomPlanetBtn?.classList.toggle("hidden", !isSpaceMap);
+      fmZoomSpaceBtn?.classList.toggle("hidden", !isSpaceMap);
+      if (isSpaceMap) {
+        fullmapTitle.textContent = "🗺️ PLANET & SPACE MAP · [WHEEL / + / −] Zoom · [WASD / DRAG] Pan";
+        fmJumpCoreBtn.textContent = "🎯 Center";
+        fmJumpCoreBtn.title = "Center on Rig / Planet";
+      } else {
+        const b = game.getMapBounds();
+        const visMaxM = (b.maxVisibleRow + 1) * METERS_PER_ROW;
+        const scope = `VISIBLE ${b.visR0 * METERS_PER_ROW}m – ${visMaxM.toLocaleString()}m`;
+        fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / WHEEL] Pan`;
+        const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
+        fmJumpCoreBtn.textContent = coreVisible ? "🔥 Core" : "⬇️ Deepest";
+        fmJumpCoreBtn.title = coreVisible ? "Jump to Planet Core (End)" : "Jump to Deepest Visible Point (End)";
+      }
       const rect = fullmapBar.getBoundingClientRect();
       if (rect.bottom > 0) game._fullMapTopPx = Math.ceil(rect.bottom + 8);
     }
@@ -170,16 +183,34 @@
     }
 
     const body = game.getActiveBody();
+    const effW = game.getEffectiveDrillWidth ? game.getEffectiveDrillWidth(body) : 1;
+    const widthSuffix = effW > 1 ? ` · ${effW}×` : "";
     const depthTxt = game.flight.active
       ? `IN FLIGHT · SPACE`
       : body.id !== "earth"
-      ? `${depthM.toLocaleString()} m · ${body.name}`
-      : isAntipode
-      ? `${depthM} m · Antipode Surface`
-      : `${depthM} m · ${stratum.name}`;
+      ? `${depthM.toLocaleString()} m · ${body.name}${widthSuffix}`
+      : isAntipode && !st.spaceUnlocked
+      ? `${depthM} m · Antipode Surface${widthSuffix}`
+      : `${depthM} m · ${stratum.name}${widthSuffix}`;
     if (hudCache.depth !== depthTxt) {
       hudCache.depth = depthTxt;
       HUD.depth.textContent = depthTxt;
+    }
+
+    if (HUD.coordsPanel && HUD.coords) {
+      const showCoords = !!st.spaceUnlocked && !game.flight.active;
+      if (hudCache.showCoords !== showCoords) {
+        hudCache.showCoords = showCoords;
+        HUD.coordsPanel.classList.toggle("hidden", !showCoords);
+      }
+      if (showCoords && game.getBodyCoords) {
+        const coords = game.getBodyCoords();
+        const cTxt = `X: ${coords.x >= 0 ? "+" : ""}${coords.x} · Y: ${coords.y >= 0 ? "+" : ""}${coords.y}`;
+        if (hudCache.coords !== cTxt) {
+          hudCache.coords = cTxt;
+          HUD.coords.textContent = cTxt;
+        }
+      }
     }
 
     const usedSlots = game.getCargoUsedSlots();
@@ -322,6 +353,8 @@
         let alertTxt = "";
         if (game.flight.coronaWarn) {
           alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD (LV.16) OR RETREAT!";
+        } else if (game.flight.autoBraking) {
+          alertTxt = "🛡️ AUTO-LANDER AI ENGAGED — RETRO-BRAKING FOR SAFE TOUCHDOWN!";
         } else if (game.flight.crashWarn) {
           alertTxt = `⚠️ APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
         }
@@ -665,7 +698,14 @@
             icon: "🚀",
             desc: "Stores orbital propellant for WALL-E space flight and planetary landings.",
           });
+          tracks.push({
+            id: "autoLander",
+            name: "Auto-Landing AI",
+            icon: "🪂",
+            desc: "Automatically fires WALL-E fire-extinguisher retro-thrusters for zero-damage landings.",
+          });
         }
+        const activeBody = game.getActiveBody();
         listEl.innerHTML = tracks
           .map((tr) => {
             const tiers = Space ? Space.getMergedTiers(tr.id) : tr.tiers;
@@ -684,7 +724,7 @@
 
             const unlockHint =
               tr.id === "drill"
-                ? `<br/><span style="color:#fde047">Drill Speed: ${cur.speed.toFixed(2)}×${next ? ` → ${next.speed.toFixed(2)}× · Unlocks: ${next.unlocks}` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#fde047">Drill Speed: ${cur.speed.toFixed(2)}×${next ? ` → ${next.speed.toFixed(2)}×` : " (MAX)"} · Width: ${cur.digWidth || 1} lines${next && (next.digWidth || 1) !== (cur.digWidth || 1) ? ` → ${next.digWidth} lines` : ""} (${activeBody.name} cap: ${activeBody.maxDrillWidth || 5}×)${next ? `<br/>Unlocks: ${next.unlocks}` : ""}</span>`
                 : "";
             const fuelHint =
               tr.id === "fuel"
@@ -706,6 +746,10 @@
               tr.id === "spaceFuel"
                 ? `<br/><span style="color:#00e5a0">Space Fuel Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF` : " (MAX)"}</span>`
                 : "";
+            const autoLandHint =
+              tr.id === "autoLander"
+                ? `<br/><span style="color:#00e5a0">${cur.autoLand ? "ACTIVE: Zero-damage automatic retro-braking landings" : "Manual retro-braking required"}</span>`
+                : "";
             const mapHint =
               tr.id === "mapRange"
                 ? `<br/><span style="color:#7dd3fc">Current: ${cur.summary}${next ? ` · Next: ${next.summary}` : ""}</span>`
@@ -719,7 +763,7 @@
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${spFuelHint}${mapHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${spFuelHint}${autoLandHint}${mapHint}${tpHint}</p>
                   <div class="pip-bar">${pips}</div>
                 </div>
                 ${
@@ -735,7 +779,7 @@
         listEl.querySelectorAll("[data-upg]").forEach((btn) => {
           btn.onclick = () => {
             const tid = btn.dataset.upg;
-            const tr = UPGRADE_TRACKS[tid] || { name: "Space Fuel Tank" };
+            const tr = UPGRADE_TRACKS[tid] || (tid === "autoLander" ? { name: "Auto-Landing AI" } : { name: "Space Fuel Tank" });
             const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
             const lv = st.upgrades[tid] || 0;
             const next = tiers[lv + 1];
@@ -1500,12 +1544,9 @@
     }
 
     if (game.paused) return;
+    game.cancelIdleAndLevitation();
 
     if (e.code === "KeyM" && !e.repeat) {
-      if (game.flight.active) {
-        showToast("Space Navigation", "Follow Edge Arrows (Lavender = Moons) & use [ / ] to Time-Warp!", "info", 3200);
-        return;
-      }
       game.cycleMapMode();
       wakeLoop();
       return;
@@ -1662,20 +1703,53 @@
     game.adjustFullMapZoom(1);
     wakeLoop();
   };
+  if (fmZoomPlanetBtn) {
+    fmZoomPlanetBtn.onclick = () => {
+      game.zoomFullMapToPlanet();
+      wakeLoop();
+    };
+  }
+  if (fmZoomSpaceBtn) {
+    fmZoomSpaceBtn.onclick = () => {
+      game.zoomFullMapToSpace();
+      wakeLoop();
+    };
+  }
   document.getElementById("fm-jump-top").onclick = () => {
-    const b = game.getMapBounds();
-    game.jumpFullMapToRow(b.accR0);
+    if (game.state.spaceUnlocked || game.flight.active || game.getActiveBody().id !== "earth") {
+      game.zoomFullMapToPlanet();
+    } else {
+      const b = game.getMapBounds();
+      game.jumpFullMapToRow(b.accR0);
+    }
     wakeLoop();
   };
   document.getElementById("fm-jump-player").onclick = () => {
-    game.jumpFullMapToRow(game.player.row);
+    if (game.state.spaceUnlocked || game.flight.active || game.getActiveBody().id !== "earth") {
+      const pos = game.flight.active
+        ? { ux: game.flight.x, uy: game.flight.y }
+        : game.getGlobalCoordsForTile(game.player.col, game.player.row, game.getActiveBody().id);
+      game.fullMapCenterUX = pos.ux;
+      game.fullMapCenterUY = pos.uy;
+      if (!game.flight.active) game.fullMapZoomPx = 10;
+    } else {
+      game.jumpFullMapToRow(game.player.row);
+    }
     wakeLoop();
   };
   fmJumpCoreBtn.onclick = () => {
-    const b = game.getMapBounds();
-    const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
-    const target = coreVisible ? C.CORE_CENTER.row : b.accR1;
-    game.jumpFullMapToRow(target);
+    if (game.state.spaceUnlocked || game.flight.active || game.getActiveBody().id !== "earth") {
+      const pos = game.flight.active
+        ? { ux: game.flight.x, uy: game.flight.y }
+        : game.getGlobalCoordsForTile(game.player.col, game.player.row, game.getActiveBody().id);
+      game.fullMapCenterUX = pos.ux;
+      game.fullMapCenterUY = pos.uy;
+    } else {
+      const b = game.getMapBounds();
+      const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
+      const target = coreVisible ? C.CORE_CENTER.row : b.accR1;
+      game.jumpFullMapToRow(target);
+    }
     wakeLoop();
   };
   document.getElementById("fm-close").onclick = () => {
@@ -1735,8 +1809,13 @@
     } else {
       const dy = py - fmLastY;
       const dx = px - fmLastX;
-      game.scrollFullMap(-dy / lay.cellPx);
-      game.panFullMapCols(-dx / lay.cellPx);
+      if (lay.isSpaceMap) {
+        game.fullMapCenterUX -= dx / Math.max(1e-7, lay.cellPx);
+        game.fullMapCenterUY -= dy / Math.max(1e-7, lay.cellPx);
+      } else {
+        game.scrollFullMap(-dy / lay.cellPx);
+        game.panFullMapCols(-dx / lay.cellPx);
+      }
     }
     fmLastX = px;
     fmLastY = py;

@@ -4,13 +4,29 @@
   const C = window.MinerApp.Config;
   const { TILE } = C;
 
-  const EARTH_R = 1000;
-  const EARTH_COLLISION_R = 1000.5;
+  const EARTH_R = 999;
+  const EARTH_SOLID_R = 999.3;
+  const EARTH_COLLISION_R = EARTH_SOLID_R;
   const AU_BLOCKS = 23481000; // 1 AU = 149,597,871 km / 6,371 km * 1000 blocks
   const EARTH_SX = AU_BLOCKS;
   const EARTH_SY = 0;
   const EARTH_CX = 20;
   const EARTH_CY = 999;
+
+  function getEarthRadialRow(c, r) {
+    const dist = Math.hypot(c - EARTH_CX, r - EARTH_CY);
+    return Math.max(0, Math.min(999, Math.floor(EARTH_SOLID_R - dist)));
+  }
+
+  function getMaxDrillWidthForRadius(radius) {
+    if (radius < 60) return 1;
+    if (radius < 450) return 3;
+    if (radius < 2000) return 5;
+    if (radius < 5500) return 9;
+    if (radius < 10000) return 11;
+    if (radius < 50000) return 13;
+    return 15;
+  }
 
   const GRAVITY_UNIT = 12.0; // 1.0g = 12 blk/s^2
   const SAFE_LANDING_SPEED = 8.5;
@@ -59,7 +75,8 @@
   function addPlanet(id, name, orbitAu, angleRad, kmRadius, g0, opts) {
     const orbitBlocks = orbitAu * AU_BLOCKS;
     const radius = id === "earth" ? EARTH_R : Math.max(180, Math.round(kmToBlocks(kmRadius)));
-    const collisionRadius = id === "earth" ? EARTH_COLLISION_R : radius;
+    const collisionRadius = id === "earth" ? EARTH_SOLID_R : radius;
+    const maxDrillWidth = id === "earth" ? 5 : getMaxDrillWidthForRadius(radius);
     return registerBody({
       id,
       name,
@@ -72,6 +89,7 @@
       sy: Math.round(Math.sin(angleRad) * orbitBlocks),
       radius,
       collisionRadius,
+      maxDrillWidth,
       g0,
       tempC: opts.tempC || 20,
       color: opts.color,
@@ -103,7 +121,7 @@
     radRadius: 225000,
     surfaceDrillLv: 20,
     coreDrillLv: 21,
-    minerals: [40, 39],
+    minerals: [40, 39, 38, 37, 36, 35],
     coreRewardCash: 25000000000000,
   });
 
@@ -114,7 +132,7 @@
     mantleColor: "#44403c",
     surfaceDrillLv: 12,
     coreDrillLv: 13,
-    minerals: [24, 25],
+    minerals: [24, 25, 22],
     coreRewardCash: 2200000000,
   });
 
@@ -126,7 +144,7 @@
     atmoColor: "rgba(250, 204, 21, 0.25)",
     surfaceDrillLv: 13,
     coreDrillLv: 14,
-    minerals: [26, 27],
+    minerals: [26, 27, 25, 24],
     coreRewardCash: 9500000000,
   });
 
@@ -150,7 +168,7 @@
     atmoColor: "rgba(234, 88, 12, 0.2)",
     surfaceDrillLv: 14,
     coreDrillLv: 15,
-    minerals: [28, 29],
+    minerals: [28, 29, 25, 26],
     coreRewardCash: 38000000000,
   });
 
@@ -162,7 +180,7 @@
     atmoColor: "rgba(251, 146, 60, 0.24)",
     surfaceDrillLv: 15,
     coreDrillLv: 16,
-    minerals: [31, 32],
+    minerals: [31, 32, 33, 29, 28],
     coreRewardCash: 220000000000,
   });
 
@@ -177,7 +195,7 @@
     ringOuter: 21500,
     surfaceDrillLv: 16,
     coreDrillLv: 17,
-    minerals: [34, 35],
+    minerals: [34, 35, 32, 33, 31],
     coreRewardCash: 980000000000,
   });
 
@@ -192,7 +210,7 @@
     ringOuter: 8200,
     surfaceDrillLv: 17,
     coreDrillLv: 18,
-    minerals: [36],
+    minerals: [36, 34, 33, 35],
     coreRewardCash: 4200000000000,
   });
 
@@ -204,7 +222,7 @@
     atmoColor: "rgba(59, 130, 246, 0.24)",
     surfaceDrillLv: 18,
     coreDrillLv: 19,
-    minerals: [37],
+    minerals: [37, 36, 35, 34, 33],
     coreRewardCash: 16000000000000,
   });
 
@@ -216,7 +234,7 @@
     mantleColor: "#3b0764",
     surfaceDrillLv: 19,
     coreDrillLv: 20,
-    minerals: [38, 39],
+    minerals: [38, 39, 37, 36],
     coreRewardCash: 55000000000000,
   });
 
@@ -254,6 +272,7 @@
       sy,
       radius,
       collisionRadius: radius,
+      maxDrillWidth: getMaxDrillWidthForRadius(radius),
       g0,
       tempC: opts.tempC != null ? opts.tempC : parent.tempC,
       color: opts.color || "#cbd5e1",
@@ -263,7 +282,7 @@
       atmoColor: opts.atmoColor || null,
       surfaceDrillLv: opts.surfaceDrillLv != null ? opts.surfaceDrillLv : null, // dynamic if null!
       coreDrillLv: opts.coreDrillLv != null ? opts.coreDrillLv : null,
-      minerals: opts.minerals || parent.minerals,
+      minerals: opts.minerals || (parent.minerals ? parent.minerals.slice(0, radius < 60 ? 2 : 3) : [21]),
       coreRewardCash: opts.coreRewardCash || Math.round(parent.coreRewardCash * 0.35),
       fixedLockOffset: opts.fixedLockOffset != null ? opts.fixedLockOffset : null,
     });
@@ -524,17 +543,22 @@
     { name: "Helios Solar Corona Shield", safeDepth: 999999, lavaMult: 0.001, cost: 14000000000000, family: "helios", req: "core:pluto", canFly: true, thrust: 420, solarShield: true },
   ];
 
+  const AUTO_LANDER_TIERS = [
+    { name: "Manual Landing", cost: 0, autoLand: false, family: "starter", req: "space" },
+    { name: "Spacery Auto-Land AI", cost: 28000000, autoLand: true, family: "spacery", req: "space" },
+  ];
+
   const EXTRA_DRILL_TIERS = [
-    { name: "Lunar Plasma Auger", speed: 1650, boulder: true, cost: 38000000, family: "lunar", req: "visit:moon", unlocks: "Lunar Pearl & Deep Regolith (Lv.12)" },
-    { name: "Mercurian Sun-Lance", speed: 3200, boulder: true, cost: 185000000, family: "mercurian", req: "visit:mercury", unlocks: "Mercury Core & Baked Iridium (Lv.13)" },
-    { name: "Venusian Acid-Diamond Bit", speed: 6400, boulder: true, cost: 820000000, family: "venusian", req: "visit:venus", unlocks: "Venusian Pyro-Gem & Core (Lv.14)" },
-    { name: "Martian Oxide Ripper", speed: 13500, boulder: true, cost: 3400000000, family: "martian", req: "visit:mars", unlocks: "Mars Core & Olympus Craterite (Lv.15)" },
-    { name: "Jovian Storm-Core Cutter", speed: 29000, boulder: true, cost: 22000000000, family: "jovian", req: "visit:jupiter", unlocks: "Jovian Core & Deep Voidite (Lv.16)" },
-    { name: "Saturnian Ring-Shear Bit", speed: 64000, boulder: true, cost: 110000000000, family: "saturnian", req: "visit:saturn", unlocks: "Saturn Core & Methane Amber (Lv.17)" },
-    { name: "Uranian Cryo-Laser Drill", speed: 145000, boulder: true, cost: 520000000000, family: "uranian", req: "visit:uranus", unlocks: "Uranian Cryo-Core & Mantle (Lv.18)" },
-    { name: "Neptunian Abyss-Bore", speed: 340000, boulder: true, cost: 2400000000000, family: "neptunian", req: "visit:neptune", unlocks: "Neptunian Abyss Core (Lv.19)" },
-    { name: "Plutonian Singularity Bit", speed: 820000, boulder: true, cost: 11000000000000, family: "plutonian", req: "visit:pluto", unlocks: "Pluto & Charon Cores (Lv.20)" },
-    { name: "Helios Starbreaker Bit", speed: 2600000, boulder: true, cost: 85000000000000, family: "helios", req: "visit:sun", unlocks: "Solar Photosphere & Star Core (Lv.21)" },
+    { name: "Lunar Plasma Auger", speed: 1650, digWidth: 3, boulder: true, cost: 38000000, family: "lunar", req: "visit:moon", unlocks: "3-Wide · Lunar Pearl & Deep Regolith (Lv.12)" },
+    { name: "Mercurian Sun-Lance", speed: 3200, digWidth: 5, boulder: true, cost: 185000000, family: "mercurian", req: "visit:mercury", unlocks: "5-Wide · Mercury Core & Baked Iridium (Lv.13)" },
+    { name: "Venusian Acid-Diamond Bit", speed: 6400, digWidth: 5, boulder: true, cost: 820000000, family: "venusian", req: "visit:venus", unlocks: "5-Wide · Venusian Pyro-Gem & Core (Lv.14)" },
+    { name: "Martian Oxide Ripper", speed: 13500, digWidth: 7, boulder: true, cost: 3400000000, family: "martian", req: "visit:mars", unlocks: "7-Wide · Mars Core & Olympus Craterite (Lv.15)" },
+    { name: "Jovian Storm-Core Cutter", speed: 29000, digWidth: 9, boulder: true, cost: 22000000000, family: "jovian", req: "visit:jupiter", unlocks: "9-Wide · Jovian Core & Deep Voidite (Lv.16)" },
+    { name: "Saturnian Ring-Shear Bit", speed: 64000, digWidth: 11, boulder: true, cost: 110000000000, family: "saturnian", req: "visit:saturn", unlocks: "11-Wide · Saturn Core & Methane Amber (Lv.17)" },
+    { name: "Uranian Cryo-Laser Drill", speed: 145000, digWidth: 11, boulder: true, cost: 520000000000, family: "uranian", req: "visit:uranus", unlocks: "11-Wide · Uranian Cryo-Core & Mantle (Lv.18)" },
+    { name: "Neptunian Abyss-Bore", speed: 340000, digWidth: 13, boulder: true, cost: 2400000000000, family: "neptunian", req: "visit:neptune", unlocks: "13-Wide · Neptunian Abyss Core (Lv.19)" },
+    { name: "Plutonian Singularity Bit", speed: 820000, digWidth: 13, boulder: true, cost: 11000000000000, family: "plutonian", req: "visit:pluto", unlocks: "13-Wide · Pluto & Charon Cores (Lv.20)" },
+    { name: "Helios Starbreaker Bit", speed: 2600000, digWidth: 15, boulder: true, cost: 85000000000000, family: "helios", req: "visit:sun", unlocks: "15-Wide · Solar Photosphere & Star Core (Lv.21)" },
   ];
 
   const EXTRA_CARGO_TIERS = [
@@ -587,6 +611,7 @@
 
   const EXTRA_MAP = {
     spaceFuel: SPACE_FUEL_TIERS,
+    autoLander: AUTO_LANDER_TIERS,
     cooler: EXTRA_COOLER_TIERS,
     drill: EXTRA_DRILL_TIERS,
     cargo: EXTRA_CARGO_TIERS,
@@ -596,7 +621,7 @@
   };
 
   function getMergedTiers(trackId) {
-    const base = trackId === "spaceFuel" ? [] : (C.UPGRADE_TRACKS[trackId]?.tiers || []);
+    const base = trackId === "spaceFuel" || trackId === "autoLander" ? [] : (C.UPGRADE_TRACKS[trackId]?.tiers || []);
     const extra = EXTRA_MAP[trackId] || [];
     return base.concat(extra);
   }
@@ -637,6 +662,216 @@
     return isRequirementMet(tier.req, state);
   }
 
+  // 4-Way Horizontal Earth Teleports mirroring North Gates (1..4) + West/East Surface Gates
+  let _earthExtraTpCacheKey = "";
+  let _earthExtraTpList = [];
+  let _earthExtraTpByCoord = new Map();
+
+  function getEarthExtraTeleports(baseTeleports = [], seed = 1337) {
+    const key = `${seed}|${baseTeleports.map((t) => `${t.index}:${t.col}:${t.row}`).join(",")}`;
+    if (key === _earthExtraTpCacheKey && _earthExtraTpList.length > 0) {
+      return _earthExtraTpList;
+    }
+    const list = [];
+    const byCoord = new Map();
+    const pushTp = (tp) => {
+      list.push(tp);
+      byCoord.set(`${tp.col},${tp.row}`, tp);
+    };
+
+    for (let i = 0; i < baseTeleports.length; i++) {
+      const g = baseTeleports[i];
+      if (!g || g.index < 1 || g.index > 4) continue;
+      const distFromCore = Math.max(120, Math.min(960, EARTH_CY - g.row));
+      const latOff = Math.max(-18, Math.min(18, g.col - EARTH_CX));
+      const depthM = Math.max(0, Math.round((EARTH_SOLID_R - distFromCore) * 5));
+      pushTp({
+        id: `tp_w_${g.index}`,
+        sub: 20 + g.index,
+        tier: g.tier || g.index,
+        index: 20 + g.index,
+        col: Math.round(EARTH_CX - distFromCore),
+        row: EARTH_CY + latOff,
+        name: `West Gate #${g.index} (~${g.targetDepthM.toLocaleString()}m)`,
+        targetDepthM: g.targetDepthM,
+        depthM,
+        axis: "west",
+        isSurface: false,
+      });
+      pushTp({
+        id: `tp_e_${g.index}`,
+        sub: 30 + g.index,
+        tier: g.tier || g.index,
+        index: 30 + g.index,
+        col: Math.round(EARTH_CX + distFromCore),
+        row: EARTH_CY + latOff,
+        name: `East Gate #${g.index} (~${g.targetDepthM.toLocaleString()}m)`,
+        targetDepthM: g.targetDepthM,
+        depthM,
+        axis: "east",
+        isSurface: false,
+      });
+    }
+
+    // West & East equatorial surface gates just outside solid circle
+    pushTp({
+      id: "tp_west_surface",
+      sub: 97,
+      tier: 1,
+      index: 97,
+      col: EARTH_CX - 1000,
+      row: EARTH_CY,
+      name: "West Surface Gate (0m)",
+      targetDepthM: 0,
+      depthM: 0,
+      axis: "west",
+      isSurface: true,
+    });
+    pushTp({
+      id: "tp_east_surface",
+      sub: 98,
+      tier: 1,
+      index: 98,
+      col: EARTH_CX + 1000,
+      row: EARTH_CY,
+      name: "East Surface Gate (0m)",
+      targetDepthM: 0,
+      depthM: 0,
+      axis: "east",
+      isSurface: true,
+    });
+
+    _earthExtraTpCacheKey = key;
+    _earthExtraTpList = list;
+    _earthExtraTpByCoord = byCoord;
+    return list;
+  }
+
+  function getEarthExtraTeleportAt(c, r, baseTeleports = [], seed = 1337) {
+    if (baseTeleports && baseTeleports.length > 0) {
+      getEarthExtraTeleports(baseTeleports, seed);
+    }
+    return _earthExtraTpByCoord.get(`${c},${r}`) || null;
+  }
+
+  // 4-Way Axis Teleports for non-Earth bodies (radius >= 200)
+  const _bodyTpCache = new Map();
+
+  function getBodyAxisTeleports(body, seed = 1337) {
+    if (!body || body.id === "earth" || body.radius < 200) return [];
+    const key = `${body.id}|${seed}`;
+    if (_bodyTpCache.has(key)) return _bodyTpCache.get(key).list;
+
+    const list = [];
+    const byCoord = new Map();
+    const step = body.radius >= 900 ? 200 : Math.max(80, Math.floor(body.radius / 2));
+    const maxTiers = Math.min(4, Math.max(1, Math.floor((body.radius - 30) / step)));
+    const jitterMax = Math.min(40, Math.floor(step * 0.2));
+
+    for (let t = 1; t <= maxTiers; t++) {
+      const h = coordHash(seed || 1337, body.idx, t * 71, 911);
+      const depthFromSurf = Math.max(25, Math.min(body.radius - 20, t * step + ((h % (jitterMax * 2 + 1)) - jitterMax)));
+      const dCore = Math.max(16, body.radius - depthFromSurf);
+      const latOff = (((h >>> 8) % 37) - 18);
+      const depthM = Math.round(depthFromSurf * 5);
+
+      const axes = [
+        ["north", "N", latOff, -dCore],
+        ["south", "S", latOff, dCore],
+        ["west", "W", -dCore, latOff],
+        ["east", "E", dCore, latOff],
+      ];
+      for (let a = 0; a < axes.length; a++) {
+        const [axis, abbr, col, row] = axes[a];
+        const tp = {
+          id: `ctp_${body.id}_${t}_${axis}`,
+          bodyId: body.id,
+          sub: 40 + t * 4 + a,
+          tier: t,
+          index: t * 4 + a,
+          col: Math.round(col),
+          row: Math.round(row),
+          depthM,
+          axis,
+          name: `${body.name} ${abbr}-Gate #${t} (${depthM.toLocaleString()}m)`,
+        };
+        list.push(tp);
+        byCoord.set(`${tp.col},${tp.row}`, tp);
+      }
+    }
+
+    const entry = { list, byCoord };
+    _bodyTpCache.set(key, entry);
+    return list;
+  }
+
+  function getBodyAxisTeleportAt(body, c, r, seed = 1337) {
+    if (!body || body.id === "earth" || body.radius < 200) return null;
+    const key = `${body.id}|${seed}`;
+    if (!_bodyTpCache.has(key)) getBodyAxisTeleports(body, seed);
+    return _bodyTpCache.get(key)?.byCoord.get(`${c},${r}`) || null;
+  }
+
+  // O(1) deterministic macro-cell chunked cosmic ore generator (Small 1-10, Medium 11-49, Big 50+)
+  function getCosmicChunkMineral(body, c, r, seed) {
+    const mins = body.minerals && body.minerals.length ? body.minerals : [21];
+    const macro = body.radius < 120 ? 10 : 18;
+    const mc0 = Math.floor(c / macro);
+    const mr0 = Math.floor(r / macro);
+
+    for (let dm = -1; dm <= 1; dm++) {
+      for (let dn = -1; dn <= 1; dn++) {
+        const mc = mc0 + dm;
+        const mr = mr0 + dn;
+        const vh = coordHash(seed || 1337, body.idx + 77, mc * 31 + 13, mr * 47 + 29);
+        const vc = mc * macro + 3 + (vh % Math.max(2, macro - 6));
+        const vr = mr * macro + 3 + ((vh >>> 8) % Math.max(2, macro - 6));
+
+        const dx = c - vc;
+        const dy = r - vr;
+        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) continue;
+
+        const vDist = Math.hypot(vc, vr);
+        if (vDist > body.radius - 2 || vDist < 4) continue;
+        const vDepthPct = Math.max(0, Math.min(1, (body.radius - vDist) / Math.max(1, body.radius)));
+
+        // Pick mineral rank biased by depth (0 = common/shallow, mins.length-1 = rare/deep)
+        const rankRoll = (vh >>> 16) % 100;
+        let rank = Math.min(mins.length - 1, Math.floor(vDepthPct * mins.length));
+        if (rankRoll < 20 && rank > 0) rank--;
+        else if (rankRoll > 84 && rank + 1 < mins.length) rank++;
+
+        const spawnChance = rank === 0 ? 150 : rank === 1 ? 85 : rank === 2 ? 45 : rank === 3 ? 25 : 15; // out of 1000
+        if (((vh >>> 20) % 1000) >= spawnChance) continue;
+
+        const sizeRoll = ((vh >>> 4) ^ (vh >>> 14)) % 100;
+        let veinR = 1.4;
+        if (rank === 0) {
+          if (sizeRoll < 35) veinR = 1.05 + ((vh & 7) / 10); // Small 1-10
+          else if (sizeRoll < 75) veinR = 2.0 + ((vh & 15) / 9); // Medium 11-49
+          else veinR = 4.2 + ((vh & 11) / 10); // Big 50+
+        } else if (rank === 1) {
+          if (sizeRoll < 52) veinR = 1.05 + ((vh & 7) / 10);
+          else if (sizeRoll < 88) veinR = 2.0 + ((vh & 15) / 9);
+          else veinR = 4.2 + ((vh & 11) / 10);
+        } else {
+          if (sizeRoll < 70) veinR = 1.05 + ((vh & 7) / 10);
+          else if (sizeRoll < 95) veinR = 2.0 + ((vh & 15) / 9);
+          else veinR = 4.2 + ((vh & 11) / 10);
+        }
+
+        const wob = 0.78 + 0.38 * Math.sin(Math.atan2(dy, dx) * 3 + (vh & 63));
+        if (Math.hypot(dx, dy) <= veinR * wob) {
+          const edgeNoise = coordHash(seed || 1337, body.idx, c, r) % 100;
+          if (edgeNoise < 92 || Math.hypot(dx, dy) < 1.2) {
+            return mins[rank];
+          }
+        }
+      }
+    }
+    return 0;
+  }
+
   // O(1) Procedural Cell Generator for any circular planet/moon (and Earth outside its core 42x2000 strip)
   function getPlanetTile(body, c, r, seed, editsMap) {
     if (editsMap) {
@@ -647,16 +882,25 @@
     const dc = body.id === "earth" ? c - EARTH_CX : c;
     const dr = body.id === "earth" ? r - EARTH_CY : r;
     const dist = Math.hypot(dc, dr);
-    if (dist > body.collisionRadius) {
+
+    if (body.id === "earth") {
+      // Check West/East equatorial surface gates right outside solid disk
+      const xTp = getEarthExtraTeleportAt(c, r, null, seed);
+      if (xTp && xTp.isSurface) return { type: TILE.TELEPORT, sub: xTp.sub };
+      if (dist > EARTH_SOLID_R) return { type: TILE.EMPTY, sub: 0 };
+      if (xTp) return { type: TILE.TELEPORT, sub: xTp.sub };
+    } else if (dist > body.collisionRadius) {
       return { type: TILE.EMPTY, sub: 0 };
     }
 
-    // Surface Teleport Pad on North pole of non-Earth celestial bodies
+    // Surface Teleport Pad on North pole & 4-axis underground gates of non-Earth bodies
     if (body.id !== "earth") {
       const tpRow = -Math.floor(body.radius);
       if (c === 0 && r === tpRow) {
         return { type: TILE.TELEPORT, sub: 100 + body.idx };
       }
+      const axisTp = getBodyAxisTeleportAt(body, c, r, seed);
+      if (axisTp) return { type: TILE.TELEPORT, sub: axisTp.sub };
     }
 
     // Central 5x5 Planet Core
@@ -671,35 +915,78 @@
     const depthPct = Math.max(0, Math.min(1, surfDist / Math.max(1, body.radius)));
 
     if (body.id === "earth") {
-      const absFromCore = Math.round(dist);
-      if (absFromCore <= 245 && absFromCore > 2) {
-        if ((h % 100) < 3) return { type: TILE.MINERAL, sub: 19 + (h % 2) };
-        return { type: TILE.DIRT, sub: 10 };
+      const effR = getEarthRadialRow(c, r);
+      if (effR === 0) return { type: TILE.DIRT, sub: 0 };
+      if (effR >= 930) return { type: TILE.DIRT, sub: 0 };
+
+      // Sparse ~3.5% natural 2x2 caverns matching world.js density
+      if (effR > 12) {
+        const ch = coordHash(seed || 1337, 991, Math.floor(c / 2), Math.floor(r / 2));
+        if ((ch % 1000) < 35) return { type: TILE.EMPTY, sub: 0 };
       }
-      if (surfDist < 3) return { type: TILE.DIRT, sub: 0 };
-      if (surfDist < 60) return (h % 100) < 6 ? { type: TILE.MINERAL, sub: 1 + (h % 3) } : { type: TILE.DIRT, sub: 1 };
-      if (surfDist < 220) {
-        if ((h % 100) < 12) return { type: TILE.EMPTY, sub: 0 };
-        if ((h % 100) < 17) return { type: TILE.MINERAL, sub: 4 + (h % 5) };
-        return { type: TILE.DIRT, sub: 2 };
+
+      // Exact same mineral frequency & depth-weighted pool as world.js
+      const depthFrac = Math.max(0, Math.min(1, effR / 929));
+      const targetTileFreq = 0.026 + depthFrac * 0.032;
+      const roll = (h % 10000) / 10000;
+      if (roll < targetTileFreq) {
+        let totalW = 0;
+        const mins = C.MINERALS;
+        for (let m = 0; m < mins.length; m++) {
+          const min = mins[m];
+          if (effR >= min.minRow && effR <= min.maxRow) {
+            const span = Math.max(1, min.maxRow - min.minRow);
+            const centerBias = 1.0 - Math.abs((effR - (min.minRow + span * 0.45)) / (span * 0.65)) * 0.45;
+            totalW += Math.max(1, min.weight * Math.max(0.4, centerBias));
+          }
+        }
+        if (totalW > 0) {
+          let pick = (((h >>> 12) % 10000) / 10000) * totalW;
+          let chosen = 1;
+          for (let m = 0; m < mins.length; m++) {
+            const min = mins[m];
+            if (effR >= min.minRow && effR <= min.maxRow) {
+              const span = Math.max(1, min.maxRow - min.minRow);
+              const centerBias = 1.0 - Math.abs((effR - (min.minRow + span * 0.45)) / (span * 0.65)) * 0.45;
+              const w = Math.max(1, min.weight * Math.max(0.4, centerBias));
+              pick -= w;
+              if (pick <= 0) {
+                chosen = min.index;
+                break;
+              }
+            }
+          }
+          return { type: TILE.MINERAL, sub: chosen };
+        }
       }
-      if ((h % 100) < 14) return { type: TILE.EMPTY, sub: 0 };
-      if ((h % 100) < 20) return { type: TILE.MINERAL, sub: 10 + (h % 9) };
-      return { type: TILE.DIRT, sub: depthPct > 0.55 ? 8 : 5 };
+
+      // Exact same hazards as world.js
+      if (effR >= 34) {
+        const hp = ((h >>> 8) % 10000) / 10000;
+        const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 950) * 0.08);
+        if (hp < boulderChance) return { type: TILE.BOULDER, sub: 0 };
+        if (effR >= 105 && hp < boulderChance + 0.018) return { type: TILE.GAS, sub: 0 };
+        if (effR >= 195 && hp < boulderChance + 0.036) return { type: TILE.LAVA, sub: 0 };
+      }
+
+      // Rare buried relics matching world.js
+      if (effR >= 22 && ((h >>> 20) % 10000) < 7) {
+        return { type: TILE.RELIC, sub: effR < 180 ? 1 : effR < 460 ? 2 : 3 };
+      }
+
+      return { type: TILE.DIRT, sub: 0 };
     }
 
-    // Convective caverns in deep / giant worlds so journey to core has natural vertical chutes
-    const caveChance = body.radius > 1500 ? 22 : body.radius > 300 ? 15 : 8;
+    // Sparse natural pockets inside cosmic bodies (keep interior solid & crisp)
+    const caveChance = body.radius > 1500 ? 10 : body.radius > 300 ? 6 : 3;
     if (surfDist > 2 && surfDist < body.radius - 10 && (h % 100) < caveChance) {
       return { type: TILE.EMPTY, sub: 0 };
     }
 
-    // Cosmic minerals weighted by depth
-    const mins = body.minerals && body.minerals.length ? body.minerals : [21];
-    const oreChance = body.kind === "moon" ? 13 : 9;
-    if (surfDist >= 1.5 && ((h >>> 8) % 100) < oreChance) {
-      const mIdx = mins[Math.min(mins.length - 1, Math.floor(depthPct * mins.length + ((h >>> 16) % 2))) % mins.length];
-      return { type: TILE.MINERAL, sub: mIdx };
+    // Chunked cosmic mineral veins (Small 1-10, Medium 11-49, Big 50+)
+    if (surfDist >= 1.5) {
+      const mIdx = getCosmicChunkMineral(body, c, r, seed);
+      if (mIdx > 0) return { type: TILE.MINERAL, sub: mIdx };
     }
 
     if (depthPct > 0.72) return { type: TILE.DIRT, sub: 10 };
@@ -753,28 +1040,46 @@
     };
   }
 
-  function drawCosmicTile(ctx, px, py, tile, body, time) {
+  function drawCosmicTile(ctx, px, py, tile, body, time, c = 0, r = 0, surfaceMask = 0) {
     const S = C.TILE_SIZE;
     const P = 3;
     if (tile.type === TILE.EMPTY) {
-      ctx.fillStyle = "rgba(8, 12, 22, 0.72)";
+      // Opaque underground cave interior (never starry space!)
+      ctx.fillStyle = "#111524";
       ctx.fillRect(px, py, S, S);
+      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+      ctx.fillRect(px + P * 2, py, P, S);
+      ctx.fillRect(px + P * 13, py, P, S);
+      ctx.fillRect(px + P * 2, py + P * 4, P * 12, P);
+      ctx.fillRect(px + P * 2, py + P * 11, P * 12, P);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.fillRect(px, py + S - P, S, P);
+      ctx.fillRect(px + S - P, py, P, S);
       return;
     }
     if (tile.type === TILE.TELEPORT) {
-      ctx.fillStyle = "#1e1b4b";
+      ctx.fillStyle = "#111827";
       ctx.fillRect(px, py, S, S);
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(px + P, py + P * 13, P * 14, P * 3);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(px + P * 2, py + P * 13, P * 12, P);
       const pulse = 0.65 + 0.35 * Math.sin(time * 5);
+      ctx.fillStyle = "#7e22ce";
+      ctx.fillRect(px + P * 3, py + P * 3, P * 10, P * 10);
       ctx.fillStyle = `rgba(34, 211, 238, ${pulse})`;
-      ctx.fillRect(px + P * 2, py + P * 2, S - P * 4, S - P * 4);
-      ctx.fillStyle = "#e879f9";
-      ctx.fillRect(px + P * 4, py + P * 4, S - P * 8, S - P * 8);
+      ctx.fillRect(px + P * 5, py + P * 5, P * 6, P * 7);
+      ctx.fillStyle = "#ecfeff";
+      ctx.fillRect(px + P * 6, py + P * 7, P * 4, P * 3);
       return;
     }
     if (tile.type === TILE.CORE) {
-      const c = tile.sub === 3 ? "#ff1f3d" : tile.sub === 2 ? "#ff7300" : "#fde047";
-      ctx.fillStyle = c;
+      const col = tile.sub === 3 ? "#ff1f3d" : tile.sub === 2 ? "#ff7300" : "#fde047";
+      const mid = tile.sub === 3 ? "#ff4769" : tile.sub === 2 ? "#ffaa00" : "#fef08a";
+      ctx.fillStyle = col;
       ctx.fillRect(px, py, S, S);
+      ctx.fillStyle = mid;
+      ctx.fillRect(px + P * 3, py + P * 3, P * 10, P * 10);
       ctx.fillStyle = "#ffffff";
       if (Math.sin(time * 6 + tile.sub) > 0) ctx.fillRect(px + P * 5, py + P * 5, P * 6, P * 6);
       return;
@@ -787,22 +1092,67 @@
 
     ctx.fillStyle = base;
     ctx.fillRect(px, py, S, S);
-    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.fillStyle = "rgba(255,255,255,0.10)";
     ctx.fillRect(px, py, S, P);
     ctx.fillRect(px, py, P, S);
-    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillStyle = "rgba(0,0,0,0.32)";
     ctx.fillRect(px, py + S - P, S, P);
     ctx.fillRect(px + S - P, py, P, S);
+
+    // Deterministic 16x16 rock speckles
+    const h = coordHash(1337, body.idx, c, r);
+    for (let i = 0; i < 6; i++) {
+      const sx = px + P * (2 + (((h >>> (i * 4)) & 15) % 12));
+      const sy = py + P * (2 + (((h >>> (i * 4 + 2)) & 15) % 12));
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.28)";
+      ctx.fillRect(sx, sy, i % 3 === 0 ? P * 2 : P, P);
+    }
+
+    // Crisp surface regolith/crust rim on sky-exposed edges
+    if (surfaceMask > 0) {
+      const rim = body.color || "#cbd5e1";
+      if (surfaceMask & 1) { ctx.fillStyle = rim; ctx.fillRect(px, py, S, P * 2); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py, S, P); }
+      if (surfaceMask & 2) { ctx.fillStyle = rim; ctx.fillRect(px, py + S - P * 2, S, P * 2); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py + S - P, S, P); }
+      if (surfaceMask & 4) { ctx.fillStyle = rim; ctx.fillRect(px, py, P * 2, S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py, P, S); }
+      if (surfaceMask & 8) { ctx.fillStyle = rim; ctx.fillRect(px + S - P * 2, py, P * 2, S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px + S - P, py, P, S); }
+    }
 
     if (tile.type === TILE.MINERAL) {
       const m = getAnyMineralByIndex(tile.sub);
       if (m) {
-        const flicker = Math.sin(time * 7.5 + px * 0.1 + py * 0.1) > 0.15;
-        ctx.fillStyle = flicker ? m.shineColor : m.color;
-        ctx.fillRect(px + P * 3, py + P * 3, P * 4, P * 4);
-        ctx.fillRect(px + P * 9, py + P * 8, P * 4, P * 4);
-        ctx.fillStyle = m.edgeColor || "#ffffff";
-        ctx.fillRect(px + P * 4, py + P * 4, P * 2, P * 2);
+        const flicker = Math.sin(time * 7.5 + c * 1.1 + r * 1.7) > 0.25;
+        const mainC = flicker ? m.shineColor : m.color;
+        const drawGem = (cx, cy) => {
+          if (m.shape === "bar") {
+            ctx.fillStyle = m.edgeColor || "#090a0f";
+            ctx.fillRect(px + (cx - 3) * P, py + (cy - 2) * P, 7 * P, 4 * P);
+            ctx.fillStyle = mainC;
+            ctx.fillRect(px + (cx - 2) * P, py + (cy - 1) * P, 5 * P, 2 * P);
+            ctx.fillStyle = m.shineColor || "#ffffff";
+            ctx.fillRect(px + (cx - 2) * P, py + (cy - 1) * P, 3 * P, P);
+          } else if (m.shape === "singularity" || m.shape === "crown") {
+            ctx.fillStyle = m.edgeColor || "#090a0f";
+            ctx.fillRect(px + (cx - 3) * P, py + (cy - 3) * P, 7 * P, 7 * P);
+            ctx.fillStyle = mainC;
+            ctx.fillRect(px + (cx - 2) * P, py + (cy - 2) * P, 5 * P, 5 * P);
+            ctx.fillStyle = m.shineColor || "#ffffff";
+            ctx.fillRect(px + (cx - 1) * P, py + (cy - 1) * P, 3 * P, 3 * P);
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(px + cx * P, py + cy * P, P, P);
+          } else {
+            ctx.fillStyle = m.edgeColor || "#090a0f";
+            ctx.fillRect(px + (cx - 1) * P, py + (cy - 3) * P, 3 * P, 7 * P);
+            ctx.fillRect(px + (cx - 3) * P, py + (cy - 1) * P, 7 * P, 3 * P);
+            ctx.fillStyle = mainC;
+            ctx.fillRect(px + (cx - 1) * P, py + (cy - 1) * P, 3 * P, 3 * P);
+            ctx.fillRect(px + cx * P, py + (cy - 2) * P, P, 5 * P);
+            ctx.fillRect(px + (cx - 2) * P, py + cy * P, 5 * P, P);
+            ctx.fillStyle = m.shineColor || "#ffffff";
+            ctx.fillRect(px + (cx - 1) * P, py + (cy - 2) * P, P, 2 * P);
+          }
+        };
+        drawGem(5, 5);
+        drawGem(11, 10);
       }
     }
   }
@@ -811,6 +1161,7 @@
   const SPACE_ACHIEVEMENTS = [
     { id: "space_antipode_float", name: "Quantum Antipode Float", desc: "Stand motionless at 10,000m until Earth lifts you 1 block into weightlessness.", tier: 5, check: (s) => !!s.spaceUnlocked },
     { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase the Spacery WALL-E Extinguisher Heat Radiator.", tier: 5, check: (s) => (s.upgrades?.cooler || 0) >= 7 },
+    { id: "space_auto_lander", name: "Feather Touch AI", desc: "Install the Spacery Auto-Land AI for zero-damage landings.", tier: 4, check: (s) => (s.upgrades?.autoLander || 0) >= 1 },
     { id: "space_moon_fuel", name: "Trans-Lunar Ready", desc: "Upgrade Space Fuel to Lv.10 for the Moon voyage.", tier: 4, check: (s) => (s.upgrades?.spaceFuel || 0) >= 10 },
     { id: "space_visit_moon", name: "One Small Tread", desc: "Land gracefully on the Moon.", tier: 5, check: (s) => (s.visitedBodies || []).includes("moon") },
     { id: "space_core_moon", name: "Lunar Heartbreaker", desc: "Reach and shatter the Moon's Core.", tier: 5, check: (s) => (s.coredBodies || []).includes("moon") },
@@ -845,7 +1196,7 @@
     const moonCored = (state.coredBodies || []).includes("moon");
     return SPACE_ACHIEVEMENTS.filter((a) => {
       if (unlockedSet.has(a.id) || a.check(state)) return true;
-      if (a.id.startsWith("space_antipode") || a.id.startsWith("space_extinguisher") || a.id.startsWith("space_moon_fuel") || a.id === "space_visit_moon") {
+      if (a.id.startsWith("space_antipode") || a.id.startsWith("space_extinguisher") || a.id === "space_auto_lander" || a.id.startsWith("space_moon_fuel") || a.id === "space_visit_moon") {
         return true;
       }
       if (a.id === "space_core_moon") return vis.includes("moon");
@@ -973,6 +1324,7 @@
   window.MinerApp = window.MinerApp || {};
   window.MinerApp.Space = {
     EARTH_R,
+    EARTH_SOLID_R,
     EARTH_COLLISION_R,
     AU_BLOCKS,
     EARTH_SX,
@@ -988,11 +1340,18 @@
     MOONS_BY_PARENT,
     SPACE_MINERALS,
     SPACE_FUEL_TIERS,
+    AUTO_LANDER_TIERS,
     EXTRA_MAP,
     SPACE_ACHIEVEMENTS,
     getBody,
+    getEarthRadialRow,
+    getMaxDrillWidthForRadius,
     getBodySurfaceDrillLv,
     getBodyCoreDrillLv,
+    getEarthExtraTeleports,
+    getEarthExtraTeleportAt,
+    getBodyAxisTeleports,
+    getBodyAxisTeleportAt,
     getAnyMineralByIndex,
     isCosmicMineralUnlocked,
     getMergedTiers,

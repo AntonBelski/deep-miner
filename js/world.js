@@ -321,6 +321,9 @@
       this.teleports = [];
       this.teleportSpreadVersion = TELEPORT_SPREAD_VERSION;
       this.ensureTeleports(this.seed, [], false);
+
+      // 9. Place permanent South Antipode Surface Teleport Pad at (18, 1999)
+      this.setCell(18, this.rows - 1, TILE.TELEPORT, 99);
     }
 
     ensurePlanetCore(preserveExisting = true, coreAlreadyBroken = false) {
@@ -992,6 +995,107 @@
       }
     }
 
+    drawTileDirect(ctx, type, sub, sIdx, px, py, size, grassMask = 0, flipped = false) {
+      const atlas = this.ensureAtlas();
+      const clampedSIdx = Math.max(0, Math.min(STRATA.length - 1, sIdx | 0));
+      let sx = 0;
+      let sy = 0;
+      if (type === TILE.EMPTY) {
+        sx = clampedSIdx * 16;
+        sy = 16;
+      } else if (type === TILE.DIRT || type === TILE.MINERAL) {
+        sx = clampedSIdx * 16;
+        sy = 0;
+      } else if (type === TILE.CORE) {
+        sx = Math.max(0, Math.min(2, sub - 1)) * 16;
+        sy = 32;
+      } else if (type === TILE.TELEPORT) {
+        sx = 13 * 16;
+        sy = 16;
+      } else if (type === TILE.BOULDER) {
+        sx = 13 * 16;
+        sy = 0;
+      } else if (type === TILE.GAS) {
+        sx = 14 * 16;
+        sy = 0;
+      } else if (type === TILE.LAVA) {
+        sx = 15 * 16;
+        sy = 0;
+      } else if (type === TILE.RELIC) {
+        sx = (3 + Math.max(0, Math.min(3, sub - 1))) * 16;
+        sy = 32;
+      } else if (type === TILE.CONCRETE) {
+        sx = 11 * 16;
+        sy = 16;
+      } else {
+        sx = 12 * 16;
+        sy = 16;
+      }
+
+      if (flipped && type === TILE.TELEPORT) {
+        ctx.save();
+        ctx.translate(px, py + size);
+        ctx.scale(1, -1);
+        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, size, size);
+        ctx.restore();
+      } else {
+        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, size, size);
+      }
+
+      if ((type === TILE.DIRT || type === TILE.MINERAL) && grassMask > 0) {
+        const p = size / 16;
+        if (grassMask & 1) {
+          ctx.fillStyle = "#16a34a";
+          ctx.fillRect(px, py, size, 3 * p);
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(px, py, size, p);
+          ctx.fillStyle = "#15803d";
+          for (let x = 0; x < 16; x++) {
+            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(px + x * p, py + 3 * p, p, 2 * p);
+            else ctx.fillRect(px + x * p, py + 2 * p, p, p);
+          }
+        }
+        if (grassMask & 2) {
+          ctx.fillStyle = "#16a34a";
+          ctx.fillRect(px, py + 13 * p, size, 3 * p);
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(px, py + 15 * p, size, p);
+          ctx.fillStyle = "#15803d";
+          for (let x = 0; x < 16; x++) {
+            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(px + x * p, py + 11 * p, p, 2 * p);
+            else ctx.fillRect(px + x * p, py + 13 * p, p, p);
+          }
+        }
+        if (grassMask & 4) {
+          ctx.fillStyle = "#16a34a";
+          ctx.fillRect(px, py, 3 * p, size);
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(px, py, p, size);
+          ctx.fillStyle = "#15803d";
+          for (let y = 0; y < 16; y++) {
+            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(px + 3 * p, py + y * p, 2 * p, p);
+            else ctx.fillRect(px + 2 * p, py + y * p, p, p);
+          }
+        }
+        if (grassMask & 8) {
+          ctx.fillStyle = "#16a34a";
+          ctx.fillRect(px + 13 * p, py, 3 * p, size);
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(px + 15 * p, py, p, size);
+          ctx.fillStyle = "#15803d";
+          for (let y = 0; y < 16; y++) {
+            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(px + 11 * p, py + y * p, 2 * p, p);
+            else ctx.fillRect(px + 13 * p, py + y * p, p, p);
+          }
+        }
+      }
+
+      if (type === TILE.MINERAL && sub >= 1 && sub <= MINERALS.length) {
+        const m = sub - 1;
+        ctx.drawImage(atlas, (m & 15) * 16, (3 + (m >> 4)) * 16, 16, 16, px, py, size, size);
+      }
+    }
+
     drawTile(ctx, c, r, px, py, size) {
       const atlas = this.ensureAtlas();
       const idx = r * this.cols + c;
@@ -1036,7 +1140,15 @@
         sy = 16;
       }
 
-      ctx.drawImage(atlas, sx, sy, 16, 16, px, py, size, size);
+      if (r === this.rows - 1 && type === TILE.TELEPORT) {
+        ctx.save();
+        ctx.translate(px, py + size);
+        ctx.scale(1, -1);
+        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, size, size);
+        ctx.restore();
+      } else {
+        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, size, size);
+      }
 
       if (type === TILE.MINERAL && sub >= 1 && sub <= MINERALS.length) {
         const m = sub - 1;
@@ -1112,12 +1224,15 @@
         }
       }
 
-      if (isUpgrade) {
-        for (let c = 0; c < this.cols; c++) {
-          if (isConcretePadCol(c) && this.getType(c, 0) !== TILE.EMPTY && this.getType(c, 0) !== TILE.TELEPORT) {
-            this.setCell(c, 0, TILE.CONCRETE, 0);
-          }
+      // Unconditionally protect all concrete building foundation pads (fixes missing metal base blocks)
+      for (let c = 0; c < this.cols; c++) {
+        if (isConcretePadCol(c) && this.getType(c, 0) !== TILE.TELEPORT) {
+          this.setCell(c, 0, TILE.CONCRETE, 0);
         }
+      }
+      // Guarantee permanent South Antipode Surface Teleport Pad at (18, 1999)
+      if (this.getType(18, this.rows - 1) !== TILE.TELEPORT) {
+        this.setCell(18, this.rows - 1, TILE.TELEPORT, 99);
       }
 
       const savedTpVer = Number(data.teleportSpreadVersion) || 1;
