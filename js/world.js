@@ -2,7 +2,9 @@
   "use strict";
 
   const C = window.MinerApp.Config;
-  const { TILE, TILE_SIZE, GRID_COLS, GRID_ROWS, CORE_CENTER, STRATA, MINERALS, SURFACE_BUILDINGS, TELEPORT_GATES, getEffectiveRow, getStratumIndexForRow, getStratumForRow, getMineralByIndex } = C;
+  const { TILE, TILE_SIZE, GRID_COLS, GRID_ROWS, CORE_CENTER, STRATA, MINERALS, SURFACE_BUILDINGS, TELEPORT_GATES, getEffectiveRow, getEarthCellEffectiveRow, getStratumIndexForEarthCell, getStratumIndexForRow, getStratumForRow, getMineralByIndex } = C;
+  const ATLAS_STRIDE = 20;
+  const ATLAS_PAD = 2;
   const MINERAL_BALANCE_VERSION = 2;
   const TELEPORT_SPREAD_VERSION = 2;
   const BAND_4500_VERSION = 1;
@@ -270,7 +272,7 @@
           for (let dc = 0; dc < w; dc++) {
             const c = cc + dc;
             const r = cr + dr;
-            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEffectiveRow(r) < 930) {
+            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEarthCellEffectiveRow(c, r) < 930) {
               this.setCell(c, r, TILE.EMPTY, 0);
             }
           }
@@ -298,9 +300,9 @@
       // 6. Scatter Buried Relics + Guarantee Heart of the Earth Vault at rows 882..885 (~4,420m)
       for (let k = 0; k < 55; k++) {
         const rr = 22 + Math.floor(rand() * (this.rows - 45));
-        const effR = getEffectiveRow(rr);
-        if (effR >= 930) continue;
         const rc = 2 + Math.floor(rand() * (this.cols - 4));
+        const effR = getEarthCellEffectiveRow(rc, rr);
+        if (effR >= 930) continue;
         if (this.getType(rc, rr) !== TILE.DIRT) continue;
         const rTier = effR < 180 ? 1 : effR < 460 ? 2 : 3;
         this.setCell(rc, rr, TILE.RELIC, rTier);
@@ -349,9 +351,9 @@
       const startR = Math.max(34, rMin);
       const endR = Math.min(this.rows - 3, rMax);
       for (let r = startR; r <= endR; r++) {
-        const effR = getEffectiveRow(r);
-        if (effR < 34 || effR >= 930) continue;
         for (let c = 1; c < this.cols - 1; c++) {
+          const effR = getEarthCellEffectiveRow(c, r);
+          if (effR < 34 || effR >= 930) continue;
           if (this.getType(c, r) !== TILE.DIRT) continue;
           const p = rand();
           const boulderChance = Math.min(0.085, 0.02 + ((effR - 34) / 950) * 0.08);
@@ -370,18 +372,52 @@
       const startR = Math.max(1, rMin);
       const endR = Math.min(this.rows - 2, rMax);
       for (let r = startR; r <= endR; r++) {
-        const effR = getEffectiveRow(r);
-        if (effR >= 930) continue; // Keep 4,650m..4,750m clean before Black Obsidian at 4,750m+
-        const depthFrac = Math.max(0, Math.min(1, effR / 929));
+        const baseEffR = getEffectiveRow(r);
+        if (baseEffR >= 930) {
+          // Near core: still check per-cell radial distance so corners outside the R=69.3 buffer get ores!
+          for (let c = 1; c < this.cols - 1; c++) {
+            const effR = getEarthCellEffectiveRow(c, r);
+            if (effR >= 930) continue;
+            if (this.getType(c, r) !== TILE.DIRT) continue;
+            const depthFrac = Math.max(0, Math.min(1, effR / 929));
+            const targetTileFreq = 0.026 + depthFrac * 0.032;
+            if (rand() >= targetTileFreq) continue;
+            const pool = [];
+            let totalW = 0;
+            for (let m = 0; m < MINERALS.length; m++) {
+              const min = MINERALS[m];
+              if (effR >= min.minRow && effR <= min.maxRow) {
+                const span = Math.max(1, min.maxRow - min.minRow);
+                const centerBias = 1.0 - Math.abs((effR - (min.minRow + span * 0.45)) / (span * 0.65)) * 0.45;
+                const w = Math.max(1, min.weight * Math.max(0.4, centerBias));
+                pool.push({ min, w });
+                totalW += w;
+              }
+            }
+            if (totalW <= 0) continue;
+            let pick = rand() * totalW;
+            let chosen = pool[0].min;
+            for (let p = 0; p < pool.length; p++) {
+              pick -= pool[p].w;
+              if (pick <= 0) {
+                chosen = pool[p].min;
+                break;
+              }
+            }
+            this.setCell(c, r, TILE.MINERAL, chosen.index);
+          }
+          continue;
+        }
+        const depthFrac = Math.max(0, Math.min(1, baseEffR / 929));
         const targetTileFreq = 0.026 + depthFrac * 0.032;
 
         const pool = [];
         let totalW = 0;
         for (let m = 0; m < MINERALS.length; m++) {
           const min = MINERALS[m];
-          if (effR >= min.minRow && effR <= min.maxRow) {
+          if (baseEffR >= min.minRow && baseEffR <= min.maxRow) {
             const span = Math.max(1, min.maxRow - min.minRow);
-            const centerBias = 1.0 - Math.abs((effR - (min.minRow + span * 0.45)) / (span * 0.65)) * 0.45;
+            const centerBias = 1.0 - Math.abs((baseEffR - (min.minRow + span * 0.45)) / (span * 0.65)) * 0.45;
             const w = Math.max(1, min.weight * Math.max(0.4, centerBias));
             pool.push({ min, w });
             totalW += w;
@@ -390,6 +426,7 @@
         if (totalW <= 0) continue;
 
         for (let c = 1; c < this.cols - 1; c++) {
+          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
           if (this.getType(c, r) !== TILE.DIRT) continue;
           if (rand() >= targetTileFreq) continue;
 
@@ -501,8 +538,8 @@
 
     ensureDeepMinerals(seed = this.seed) {
       for (let r = 320; r < this.rows - 1; r++) {
-        if (getEffectiveRow(r) >= 930) continue;
         for (let c = 1; c < this.cols - 1; c++) {
+          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
           if (this.getType(c, r) === TILE.MINERAL && this.getSub(c, r) >= 13) {
             return false;
           }
@@ -514,9 +551,9 @@
       if (deepMinerals.length === 0) return false;
 
       for (let r = 320; r < this.rows - 1; r++) {
-        if (getEffectiveRow(r) >= 930) continue;
         const density = 0.065 + Math.min(0.08, ((r - 320) / Math.max(1, this.rows - 320)) * 0.075);
         for (let c = 1; c < this.cols - 1; c++) {
+          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
           const curT = this.getType(c, r);
           if (curT !== TILE.DIRT && !(curT === TILE.MINERAL && this.getSub(c, r) <= 12)) continue;
           if (rand() > density * 0.52) continue;
@@ -659,51 +696,65 @@
       if (this.atlas) return this.atlas;
 
       const atlas = document.createElement("canvas");
-      atlas.width = 256; // 16 columns x 16px
-      atlas.height = 128; // 8 rows x 16px
+      atlas.width = 16 * ATLAS_STRIDE; // 16 columns x 20px (16px sprite + 2px extruded border on each side)
+      atlas.height = 8 * ATLAS_STRIDE; // 8 rows x 20px
       const ctx = atlas.getContext("2d");
 
-      const drawSlot = (col, row, fn) => {
+      const drawSlot = (col, row, fn, extrude = true) => {
+        const ox = col * ATLAS_STRIDE + ATLAS_PAD;
+        const oy = row * ATLAS_STRIDE + ATLAS_PAD;
         ctx.save();
-        ctx.translate(col * 16, row * 16);
+        ctx.translate(ox, oy);
         ctx.beginPath();
         ctx.rect(0, 0, 16, 16);
         ctx.clip();
         fn(ctx);
         ctx.restore();
+
+        if (extrude) {
+          // Extrude 1px outer borders by 2px on all 4 edges & 4 corners so fractional zoom can never bleed seams
+          ctx.drawImage(atlas, ox, oy, 16, 1, ox, oy - ATLAS_PAD, 16, ATLAS_PAD);
+          ctx.drawImage(atlas, ox, oy + 15, 16, 1, ox, oy + 16, 16, ATLAS_PAD);
+          ctx.drawImage(atlas, ox, oy, 1, 16, ox - ATLAS_PAD, oy, ATLAS_PAD, 16);
+          ctx.drawImage(atlas, ox + 15, oy, 1, 16, ox + 16, oy, ATLAS_PAD, 16);
+          ctx.drawImage(atlas, ox, oy, 1, 1, ox - ATLAS_PAD, oy - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+          ctx.drawImage(atlas, ox + 15, oy, 1, 1, ox + 16, oy - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+          ctx.drawImage(atlas, ox, oy + 15, 1, 1, ox - ATLAS_PAD, oy + 16, ATLAS_PAD, ATLAS_PAD);
+          ctx.drawImage(atlas, ox + 15, oy + 15, 1, 1, ox + 16, oy + 16, ATLAS_PAD, ATLAS_PAD);
+        }
       };
 
       // Row 0: cols 0..10 = strata dirt, 11 = grassDirt, 12 = invertedGrassDirt, 13 = boulder, 14 = gas, 15 = lava
       for (let sIdx = 0; sIdx < STRATA.length; sIdx++) {
-        drawSlot(sIdx, 0, (c) => this.drawDirtPixels(c, STRATA[sIdx], sIdx));
+        drawSlot(sIdx, 0, (c) => this.drawDirtPixels(c, STRATA[sIdx], sIdx), true);
       }
-      drawSlot(11, 0, (c) => this.drawGrassDirtPixels(c));
-      drawSlot(12, 0, (c) => this.drawInvertedGrassDirtPixels(c));
-      drawSlot(13, 0, (c) => this.drawBoulderPixels(c));
-      drawSlot(14, 0, (c) => this.drawGasPixels(c));
-      drawSlot(15, 0, (c) => this.drawLavaPixels(c));
+      drawSlot(11, 0, (c) => this.drawGrassDirtPixels(c), true);
+      drawSlot(12, 0, (c) => this.drawInvertedGrassDirtPixels(c), true);
+      drawSlot(13, 0, (c) => this.drawBoulderPixels(c), true);
+      drawSlot(14, 0, (c) => this.drawGasPixels(c), true);
+      drawSlot(15, 0, (c) => this.drawLavaPixels(c), true);
 
       // Row 1: cols 0..10 = strata tunnels, 11 = concrete, 12 = bedrock, 13 = teleport
       for (let sIdx = 0; sIdx < STRATA.length; sIdx++) {
-        drawSlot(sIdx, 1, (c) => this.drawTunnelPixels(c, STRATA[sIdx]));
+        drawSlot(sIdx, 1, (c) => this.drawTunnelPixels(c, STRATA[sIdx]), true);
       }
-      drawSlot(11, 1, (c) => this.drawConcretePixels(c));
-      drawSlot(12, 1, (c) => this.drawBedrockPixels(c));
-      drawSlot(13, 1, (c) => this.drawTeleportPixels(c));
+      drawSlot(11, 1, (c) => this.drawConcretePixels(c), true);
+      drawSlot(12, 1, (c) => this.drawBedrockPixels(c), true);
+      drawSlot(13, 1, (c) => this.drawTeleportPixels(c), true);
 
       // Row 2: cols 0..2 = 5x5 Planet Core (yellow/orange/red), cols 3..6 = Relics 1..4
       for (let ci = 0; ci < 3; ci++) {
-        drawSlot(ci, 2, (c) => this.drawCorePixels(c, ci));
+        drawSlot(ci, 2, (c) => this.drawCorePixels(c, ci), true);
       }
       for (let tier = 1; tier <= 4; tier++) {
-        drawSlot(2 + tier, 2, (c) => this.drawRelicPixels(c, tier));
+        drawSlot(2 + tier, 2, (c) => this.drawRelicPixels(c, tier), true);
       }
 
-      // Rows 3..4: Minerals 1..20 as transparent pixel overlays drawn directly atop dirt slots
+      // Rows 3..4: Minerals 1..20 as transparent pixel overlays (no border extrude)
       for (let m = 0; m < MINERALS.length; m++) {
         const min = MINERALS[m];
         const idx = min.index - 1;
-        drawSlot(idx & 15, 3 + (idx >> 4), (c) => this.drawMineralOverlayPixels(c, min));
+        drawSlot(idx & 15, 3 + (idx >> 4), (c) => this.drawMineralOverlayPixels(c, min), false);
       }
 
       this.atlas = atlas;
@@ -998,39 +1049,41 @@
     drawTileDirect(ctx, type, sub, sIdx, px, py, size, grassMask = 0, flipped = false) {
       const atlas = this.ensureAtlas();
       const clampedSIdx = Math.max(0, Math.min(STRATA.length - 1, sIdx | 0));
-      let sx = 0;
-      let sy = 0;
+      let sc = 0;
+      let sr = 0;
       if (type === TILE.EMPTY) {
-        sx = clampedSIdx * 16;
-        sy = 16;
+        sc = clampedSIdx;
+        sr = 1;
       } else if (type === TILE.DIRT || type === TILE.MINERAL) {
-        sx = clampedSIdx * 16;
-        sy = 0;
+        sc = clampedSIdx;
+        sr = 0;
       } else if (type === TILE.CORE) {
-        sx = Math.max(0, Math.min(2, sub - 1)) * 16;
-        sy = 32;
+        sc = Math.max(0, Math.min(2, sub - 1));
+        sr = 2;
       } else if (type === TILE.TELEPORT) {
-        sx = 13 * 16;
-        sy = 16;
+        sc = 13;
+        sr = 1;
       } else if (type === TILE.BOULDER) {
-        sx = 13 * 16;
-        sy = 0;
+        sc = 13;
+        sr = 0;
       } else if (type === TILE.GAS) {
-        sx = 14 * 16;
-        sy = 0;
+        sc = 14;
+        sr = 0;
       } else if (type === TILE.LAVA) {
-        sx = 15 * 16;
-        sy = 0;
+        sc = 15;
+        sr = 0;
       } else if (type === TILE.RELIC) {
-        sx = (3 + Math.max(0, Math.min(3, sub - 1))) * 16;
-        sy = 32;
+        sc = 3 + Math.max(0, Math.min(3, sub - 1));
+        sr = 2;
       } else if (type === TILE.CONCRETE) {
-        sx = 11 * 16;
-        sy = 16;
+        sc = 11;
+        sr = 1;
       } else {
-        sx = 12 * 16;
-        sy = 16;
+        sc = 12;
+        sr = 1;
       }
+      const sx = sc * ATLAS_STRIDE + ATLAS_PAD;
+      const sy = sr * ATLAS_STRIDE + ATLAS_PAD;
 
       if (flipped && type === TILE.TELEPORT) {
         ctx.save();
@@ -1044,55 +1097,61 @@
 
       if ((type === TILE.DIRT || type === TILE.MINERAL) && grassMask > 0) {
         const p = size / 16;
+        const rx = (u) => px + Math.round(u * p);
+        const ry = (v) => py + Math.round(v * p);
+        const rw = (u0, u1) => Math.max(1, rx(u1) - rx(u0));
+        const rh = (v0, v1) => Math.max(1, ry(v1) - ry(v0));
         if (grassMask & 1) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, py, size, 3 * p);
+          ctx.fillRect(px, py, size, rh(0, 3));
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, py, size, p);
+          ctx.fillRect(px, py, size, rh(0, 1));
           ctx.fillStyle = "#15803d";
           for (let x = 0; x < 16; x++) {
-            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(px + x * p, py + 3 * p, p, 2 * p);
-            else ctx.fillRect(px + x * p, py + 2 * p, p, p);
+            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(rx(x), ry(3), rw(x, x + 1), rh(3, 5));
+            else ctx.fillRect(rx(x), ry(2), rw(x, x + 1), rh(2, 3));
           }
         }
         if (grassMask & 2) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, py + 13 * p, size, 3 * p);
+          ctx.fillRect(px, ry(13), size, py + size - ry(13));
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, py + 15 * p, size, p);
+          ctx.fillRect(px, ry(15), size, py + size - ry(15));
           ctx.fillStyle = "#15803d";
           for (let x = 0; x < 16; x++) {
-            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(px + x * p, py + 11 * p, p, 2 * p);
-            else ctx.fillRect(px + x * p, py + 13 * p, p, p);
+            if ((x * 5 + 3) % 3 === 0) ctx.fillRect(rx(x), ry(11), rw(x, x + 1), rh(11, 13));
+            else ctx.fillRect(rx(x), ry(13), rw(x, x + 1), rh(13, 14));
           }
         }
         if (grassMask & 4) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, py, 3 * p, size);
+          ctx.fillRect(px, py, rw(0, 3), size);
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, py, p, size);
+          ctx.fillRect(px, py, rw(0, 1), size);
           ctx.fillStyle = "#15803d";
           for (let y = 0; y < 16; y++) {
-            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(px + 3 * p, py + y * p, 2 * p, p);
-            else ctx.fillRect(px + 2 * p, py + y * p, p, p);
+            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(rx(3), ry(y), rw(3, 5), rh(y, y + 1));
+            else ctx.fillRect(rx(2), ry(y), rw(2, 3), rh(y, y + 1));
           }
         }
         if (grassMask & 8) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px + 13 * p, py, 3 * p, size);
+          ctx.fillRect(rx(13), py, px + size - rx(13), size);
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px + 15 * p, py, p, size);
+          ctx.fillRect(rx(15), py, px + size - rx(15), size);
           ctx.fillStyle = "#15803d";
           for (let y = 0; y < 16; y++) {
-            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(px + 11 * p, py + y * p, 2 * p, p);
-            else ctx.fillRect(px + 13 * p, py + y * p, p, p);
+            if ((y * 5 + 3) % 3 === 0) ctx.fillRect(rx(11), ry(y), rw(11, 13), rh(y, y + 1));
+            else ctx.fillRect(rx(13), ry(y), rw(13, 14), rh(y, y + 1));
           }
         }
       }
 
       if (type === TILE.MINERAL && sub >= 1 && sub <= MINERALS.length) {
         const m = sub - 1;
-        ctx.drawImage(atlas, (m & 15) * 16, (3 + (m >> 4)) * 16, 16, 16, px, py, size, size);
+        const msx = (m & 15) * ATLAS_STRIDE + ATLAS_PAD;
+        const msy = (3 + (m >> 4)) * ATLAS_STRIDE + ATLAS_PAD;
+        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, size, size);
       }
     }
 
@@ -1101,44 +1160,46 @@
       const idx = r * this.cols + c;
       const type = this.tileType[idx];
       const sub = this.tileSub[idx];
-      const sIdx = getStratumIndexForRow(r);
+      const sIdx = getStratumIndexForEarthCell(c, r);
 
-      let sx = 0;
-      let sy = 0;
+      let sc = 0;
+      let sr = 0;
       if (type === TILE.EMPTY) {
         if (r === this.rows - 1) return;
-        sx = sIdx * 16;
-        sy = 16;
+        sc = sIdx;
+        sr = 1;
       } else if (type === TILE.DIRT || type === TILE.MINERAL) {
-        if (r === 0) sx = 11 * 16;
-        else if (r === this.rows - 2) sx = 12 * 16;
-        else sx = sIdx * 16;
-        sy = 0;
+        if (r === 0) sc = 11;
+        else if (r === this.rows - 2) sc = 12;
+        else sc = sIdx;
+        sr = 0;
       } else if (type === TILE.CORE) {
-        sx = Math.max(0, Math.min(2, sub - 1)) * 16;
-        sy = 32;
+        sc = Math.max(0, Math.min(2, sub - 1));
+        sr = 2;
       } else if (type === TILE.TELEPORT) {
-        sx = 13 * 16;
-        sy = 16;
+        sc = 13;
+        sr = 1;
       } else if (type === TILE.BOULDER) {
-        sx = 13 * 16;
-        sy = 0;
+        sc = 13;
+        sr = 0;
       } else if (type === TILE.GAS) {
-        sx = 14 * 16;
-        sy = 0;
+        sc = 14;
+        sr = 0;
       } else if (type === TILE.LAVA) {
-        sx = 15 * 16;
-        sy = 0;
+        sc = 15;
+        sr = 0;
       } else if (type === TILE.RELIC) {
-        sx = (3 + Math.max(0, Math.min(3, sub - 1))) * 16;
-        sy = 32;
+        sc = 3 + Math.max(0, Math.min(3, sub - 1));
+        sr = 2;
       } else if (type === TILE.CONCRETE) {
-        sx = 11 * 16;
-        sy = 16;
+        sc = 11;
+        sr = 1;
       } else {
-        sx = 12 * 16;
-        sy = 16;
+        sc = 12;
+        sr = 1;
       }
+      const sx = sc * ATLAS_STRIDE + ATLAS_PAD;
+      const sy = sr * ATLAS_STRIDE + ATLAS_PAD;
 
       if (r === this.rows - 1 && type === TILE.TELEPORT) {
         ctx.save();
@@ -1152,7 +1213,9 @@
 
       if (type === TILE.MINERAL && sub >= 1 && sub <= MINERALS.length) {
         const m = sub - 1;
-        ctx.drawImage(atlas, (m & 15) * 16, (3 + (m >> 4)) * 16, 16, 16, px, py, size, size);
+        const msx = (m & 15) * ATLAS_STRIDE + ATLAS_PAD;
+        const msy = (3 + (m >> 4)) * ATLAS_STRIDE + ATLAS_PAD;
+        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, size, size);
       }
     }
 

@@ -916,3 +916,46 @@ kbd {
   border: 1px solid #0284c7;
   background: #082f49;
 }
+
+.tp-map-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: #0f172a;
+  border: 2px solid #9333ea;
+}
+
+.tp-map-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: #04060d;
+  border: 2px solid #334155;
+  padding: 6px;
+}
+
+#tp-visual-canvas {
+  width: 100%;
+  max-width: 660px;
+  height: auto;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.tp-map-tip {
+  font-size: 11px;
+  color: #fde047;
+  text-align: center;
+}
+
+.tp-dest-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}

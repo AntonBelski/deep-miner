@@ -531,7 +531,7 @@
   ];
 
   const EXTRA_COOLER_TIERS = [
-    { name: "Spacery WALL-E Extinguisher", safeDepth: 10000, lavaMult: 0.08, cost: 105000000, family: "spacery", req: "space", canFly: true, thrust: 19.5 },
+    { name: "WALL-E Extinguisher Flight", safeDepth: 10000, lavaMult: 0.08, cost: 105000000, family: "spacery", req: "space", canFly: true, thrust: 19.5 },
     { name: "Lunar Ion Booster", safeDepth: 12000, lavaMult: 0.05, cost: 42000000, family: "lunar", req: "core:moon", canFly: true, thrust: 24 },
     { name: "Mercurian Sun-Baffle Jet", safeDepth: 15000, lavaMult: 0.04, cost: 160000000, family: "mercurian", req: "core:mercury", canFly: true, thrust: 30 },
     { name: "Venusian Sulfur Thruster", safeDepth: 18000, lavaMult: 0.03, cost: 640000000, family: "venusian", req: "core:venus", canFly: true, thrust: 38 },
@@ -544,8 +544,8 @@
   ];
 
   const AUTO_LANDER_TIERS = [
-    { name: "Manual Landing", cost: 0, autoLand: false, family: "starter", req: "space" },
-    { name: "Spacery Auto-Land AI", cost: 28000000, autoLand: true, family: "spacery", req: "space" },
+    { name: "Manual Landing", cost: 0, autoLand: false, family: "starter", req: "walle_flight" },
+    { name: "Spacery Auto-Land AI", cost: 28000000, autoLand: true, family: "spacery", req: "walle_flight" },
   ];
 
   const EXTRA_DRILL_TIERS = [
@@ -645,6 +645,7 @@
   function isRequirementMet(req, state) {
     if (!req) return true;
     if (req === "space") return !!state.spaceUnlocked;
+    if (req === "walle_flight") return !!state.usedWalleFlight;
     if (req.startsWith("visit:")) {
       const bid = req.slice(6);
       return hasProgressedPast(bid, state.visitedBodies);
@@ -919,10 +920,10 @@
       if (effR === 0) return { type: TILE.DIRT, sub: 0 };
       if (effR >= 930) return { type: TILE.DIRT, sub: 0 };
 
-      // Sparse ~3.5% natural 2x2 caverns matching world.js density
+      // Sparse ~1.0% natural 2x2 caverns matching world.js density
       if (effR > 12) {
         const ch = coordHash(seed || 1337, 991, Math.floor(c / 2), Math.floor(r / 2));
-        if ((ch % 1000) < 35) return { type: TILE.EMPTY, sub: 0 };
+        if ((ch % 1000) < 10) return { type: TILE.EMPTY, sub: 0 };
       }
 
       // Exact same mineral frequency & depth-weighted pool as world.js
@@ -1040,48 +1041,54 @@
     };
   }
 
-  function drawCosmicTile(ctx, px, py, tile, body, time, c = 0, r = 0, surfaceMask = 0) {
-    const S = C.TILE_SIZE;
-    const P = 3;
+  function drawCosmicTile(ctx, px, py, tile, body, time, c = 0, r = 0, surfaceMask = 0, tileSize = C.TILE_SIZE) {
+    const S = Math.round(tileSize);
+    const P = S / 16;
+    const x = Math.round(px);
+    const y = Math.round(py);
+    const rx = (u) => x + Math.round(u * P);
+    const ry = (v) => y + Math.round(v * P);
+    const rw = (u0, u1) => Math.max(1, rx(u1) - rx(u0));
+    const rh = (v0, v1) => Math.max(1, ry(v1) - ry(v0));
     if (tile.type === TILE.EMPTY) {
       // Opaque underground cave interior (never starry space!)
       ctx.fillStyle = "#111524";
-      ctx.fillRect(px, py, S, S);
+      ctx.fillRect(x, y, S, S);
       ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
-      ctx.fillRect(px + P * 2, py, P, S);
-      ctx.fillRect(px + P * 13, py, P, S);
-      ctx.fillRect(px + P * 2, py + P * 4, P * 12, P);
-      ctx.fillRect(px + P * 2, py + P * 11, P * 12, P);
+      ctx.fillRect(rx(2), y, rw(2, 3), S);
+      ctx.fillRect(rx(13), y, rw(13, 14), S);
+      ctx.fillRect(rx(2), ry(4), rw(2, 14), rh(4, 5));
+      ctx.fillRect(rx(2), ry(11), rw(2, 14), rh(11, 12));
       ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-      ctx.fillRect(px, py + S - P, S, P);
-      ctx.fillRect(px + S - P, py, P, S);
+      ctx.fillRect(x, ry(15), S, y + S - ry(15));
+      ctx.fillRect(rx(15), y, x + S - rx(15), S);
       return;
     }
     if (tile.type === TILE.TELEPORT) {
       ctx.fillStyle = "#111827";
-      ctx.fillRect(px, py, S, S);
+      ctx.fillRect(x, y, S, S);
       ctx.fillStyle = "#334155";
-      ctx.fillRect(px + P, py + P * 13, P * 14, P * 3);
+      ctx.fillRect(rx(1), ry(13), rw(1, 15), rh(13, 16));
       ctx.fillStyle = "#94a3b8";
-      ctx.fillRect(px + P * 2, py + P * 13, P * 12, P);
+      ctx.fillRect(rx(2), ry(13), rw(2, 14), rh(13, 14));
       const pulse = 0.65 + 0.35 * Math.sin(time * 5);
       ctx.fillStyle = "#7e22ce";
-      ctx.fillRect(px + P * 3, py + P * 3, P * 10, P * 10);
+      ctx.fillRect(rx(3), ry(3), rw(3, 13), rh(3, 13));
       ctx.fillStyle = `rgba(34, 211, 238, ${pulse})`;
-      ctx.fillRect(px + P * 5, py + P * 5, P * 6, P * 7);
+      ctx.fillRect(rx(5), ry(5), rw(5, 11), rh(5, 12));
       ctx.fillStyle = "#ecfeff";
-      ctx.fillRect(px + P * 6, py + P * 7, P * 4, P * 3);
+      ctx.fillRect(rx(6), ry(7), rw(6, 10), rh(7, 10));
       return;
     }
     if (tile.type === TILE.CORE) {
       const col = tile.sub === 3 ? "#ff1f3d" : tile.sub === 2 ? "#ff7300" : "#fde047";
       const mid = tile.sub === 3 ? "#ff4769" : tile.sub === 2 ? "#ffaa00" : "#fef08a";
       ctx.fillStyle = col;
-      ctx.fillRect(px, py, S, S);
+      ctx.fillRect(x, y, S, S);
       ctx.fillStyle = mid;
-      ctx.fillRect(px + P * 3, py + P * 3, P * 10, P * 10);
+      ctx.fillRect(rx(3), ry(3), rw(3, 13), rh(3, 13));
       ctx.fillStyle = "#ffffff";
-      if (Math.sin(time * 6 + tile.sub) > 0) ctx.fillRect(px + P * 5, py + P * 5, P * 6, P * 6);
+      if (Math.sin(time * 6 + tile.sub) > 0) ctx.fillRect(rx(5), ry(5), rw(5, 11), rh(5, 11));
       return;
     }
 
@@ -1091,30 +1098,30 @@
     else if (tile.sub >= 5) base = body.mantleColor || "#475569";
 
     ctx.fillStyle = base;
-    ctx.fillRect(px, py, S, S);
+    ctx.fillRect(x, y, S, S);
     ctx.fillStyle = "rgba(255,255,255,0.10)";
-    ctx.fillRect(px, py, S, P);
-    ctx.fillRect(px, py, P, S);
+    ctx.fillRect(x, y, S, rh(0, 1));
+    ctx.fillRect(x, y, rw(0, 1), S);
     ctx.fillStyle = "rgba(0,0,0,0.32)";
-    ctx.fillRect(px, py + S - P, S, P);
-    ctx.fillRect(px + S - P, py, P, S);
+    ctx.fillRect(x, ry(15), S, y + S - ry(15));
+    ctx.fillRect(rx(15), y, x + S - rx(15), S);
 
     // Deterministic 16x16 rock speckles
     const h = coordHash(1337, body.idx, c, r);
     for (let i = 0; i < 6; i++) {
-      const sx = px + P * (2 + (((h >>> (i * 4)) & 15) % 12));
-      const sy = py + P * (2 + (((h >>> (i * 4 + 2)) & 15) % 12));
+      const gx = 2 + (((h >>> (i * 4)) & 15) % 12);
+      const gy = 2 + (((h >>> (i * 4 + 2)) & 15) % 12);
       ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.28)";
-      ctx.fillRect(sx, sy, i % 3 === 0 ? P * 2 : P, P);
+      ctx.fillRect(rx(gx), ry(gy), rw(gx, gx + (i % 3 === 0 ? 2 : 1)), rh(gy, gy + 1));
     }
 
     // Crisp surface regolith/crust rim on sky-exposed edges
     if (surfaceMask > 0) {
       const rim = body.color || "#cbd5e1";
-      if (surfaceMask & 1) { ctx.fillStyle = rim; ctx.fillRect(px, py, S, P * 2); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py, S, P); }
-      if (surfaceMask & 2) { ctx.fillStyle = rim; ctx.fillRect(px, py + S - P * 2, S, P * 2); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py + S - P, S, P); }
-      if (surfaceMask & 4) { ctx.fillStyle = rim; ctx.fillRect(px, py, P * 2, S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px, py, P, S); }
-      if (surfaceMask & 8) { ctx.fillStyle = rim; ctx.fillRect(px + S - P * 2, py, P * 2, S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(px + S - P, py, P, S); }
+      if (surfaceMask & 1) { ctx.fillStyle = rim; ctx.fillRect(x, y, S, rh(0, 2)); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, y, S, rh(0, 1)); }
+      if (surfaceMask & 2) { ctx.fillStyle = rim; ctx.fillRect(x, ry(14), S, y + S - ry(14)); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, ry(15), S, y + S - ry(15)); }
+      if (surfaceMask & 4) { ctx.fillStyle = rim; ctx.fillRect(x, y, rw(0, 2), S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, y, rw(0, 1), S); }
+      if (surfaceMask & 8) { ctx.fillStyle = rim; ctx.fillRect(rx(14), y, x + S - rx(14), S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(rx(15), y, x + S - rx(15), S); }
     }
 
     if (tile.type === TILE.MINERAL) {
@@ -1125,30 +1132,30 @@
         const drawGem = (cx, cy) => {
           if (m.shape === "bar") {
             ctx.fillStyle = m.edgeColor || "#090a0f";
-            ctx.fillRect(px + (cx - 3) * P, py + (cy - 2) * P, 7 * P, 4 * P);
+            ctx.fillRect(rx(cx - 3), ry(cy - 2), rw(cx - 3, cx + 4), rh(cy - 2, cy + 2));
             ctx.fillStyle = mainC;
-            ctx.fillRect(px + (cx - 2) * P, py + (cy - 1) * P, 5 * P, 2 * P);
+            ctx.fillRect(rx(cx - 2), ry(cy - 1), rw(cx - 2, cx + 3), rh(cy - 1, cy + 1));
             ctx.fillStyle = m.shineColor || "#ffffff";
-            ctx.fillRect(px + (cx - 2) * P, py + (cy - 1) * P, 3 * P, P);
+            ctx.fillRect(rx(cx - 2), ry(cy - 1), rw(cx - 2, cx + 1), rh(cy - 1, cy));
           } else if (m.shape === "singularity" || m.shape === "crown") {
             ctx.fillStyle = m.edgeColor || "#090a0f";
-            ctx.fillRect(px + (cx - 3) * P, py + (cy - 3) * P, 7 * P, 7 * P);
+            ctx.fillRect(rx(cx - 3), ry(cy - 3), rw(cx - 3, cx + 4), rh(cy - 3, cy + 4));
             ctx.fillStyle = mainC;
-            ctx.fillRect(px + (cx - 2) * P, py + (cy - 2) * P, 5 * P, 5 * P);
+            ctx.fillRect(rx(cx - 2), ry(cy - 2), rw(cx - 2, cx + 3), rh(cy - 2, cy + 3));
             ctx.fillStyle = m.shineColor || "#ffffff";
-            ctx.fillRect(px + (cx - 1) * P, py + (cy - 1) * P, 3 * P, 3 * P);
+            ctx.fillRect(rx(cx - 1), ry(cy - 1), rw(cx - 1, cx + 2), rh(cy - 1, cy + 2));
             ctx.fillStyle = "#ffffff";
-            ctx.fillRect(px + cx * P, py + cy * P, P, P);
+            ctx.fillRect(rx(cx), ry(cy), rw(cx, cx + 1), rh(cy, cy + 1));
           } else {
             ctx.fillStyle = m.edgeColor || "#090a0f";
-            ctx.fillRect(px + (cx - 1) * P, py + (cy - 3) * P, 3 * P, 7 * P);
-            ctx.fillRect(px + (cx - 3) * P, py + (cy - 1) * P, 7 * P, 3 * P);
+            ctx.fillRect(rx(cx - 1), ry(cy - 3), rw(cx - 1, cx + 2), rh(cy - 3, cy + 4));
+            ctx.fillRect(rx(cx - 3), ry(cy - 1), rw(cx - 3, cx + 4), rh(cy - 1, cy + 2));
             ctx.fillStyle = mainC;
-            ctx.fillRect(px + (cx - 1) * P, py + (cy - 1) * P, 3 * P, 3 * P);
-            ctx.fillRect(px + cx * P, py + (cy - 2) * P, P, 5 * P);
-            ctx.fillRect(px + (cx - 2) * P, py + cy * P, 5 * P, P);
+            ctx.fillRect(rx(cx - 1), ry(cy - 1), rw(cx - 1, cx + 2), rh(cy - 1, cy + 2));
+            ctx.fillRect(rx(cx), ry(cy - 2), rw(cx, cx + 1), rh(cy - 2, cy + 3));
+            ctx.fillRect(rx(cx - 2), ry(cy), rw(cx - 2, cx + 3), rh(cy, cy + 1));
             ctx.fillStyle = m.shineColor || "#ffffff";
-            ctx.fillRect(px + (cx - 1) * P, py + (cy - 2) * P, P, 2 * P);
+            ctx.fillRect(rx(cx - 1), ry(cy - 2), rw(cx - 1, cx), rh(cy - 2, cy));
           }
         };
         drawGem(5, 5);
@@ -1160,7 +1167,7 @@
   // Space Achievements (zero spoilers: filtered cleanly by visibility!)
   const SPACE_ACHIEVEMENTS = [
     { id: "space_antipode_float", name: "Quantum Antipode Float", desc: "Stand motionless at 10,000m until Earth lifts you 1 block into weightlessness.", tier: 5, check: (s) => !!s.spaceUnlocked },
-    { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase the Spacery WALL-E Extinguisher Heat Radiator.", tier: 5, check: (s) => (s.upgrades?.cooler || 0) >= 7 },
+    { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase WALL-E Extinguisher Flight (Heat Radiator Lv.7).", tier: 5, check: (s) => (s.upgrades?.cooler || 0) >= 7 },
     { id: "space_auto_lander", name: "Feather Touch AI", desc: "Install the Spacery Auto-Land AI for zero-damage landings.", tier: 4, check: (s) => (s.upgrades?.autoLander || 0) >= 1 },
     { id: "space_moon_fuel", name: "Trans-Lunar Ready", desc: "Upgrade Space Fuel to Lv.10 for the Moon voyage.", tier: 4, check: (s) => (s.upgrades?.spaceFuel || 0) >= 10 },
     { id: "space_visit_moon", name: "One Small Tread", desc: "Land gracefully on the Moon.", tier: 5, check: (s) => (s.visitedBodies || []).includes("moon") },
@@ -1196,7 +1203,8 @@
     const moonCored = (state.coredBodies || []).includes("moon");
     return SPACE_ACHIEVEMENTS.filter((a) => {
       if (unlockedSet.has(a.id) || a.check(state)) return true;
-      if (a.id.startsWith("space_antipode") || a.id.startsWith("space_extinguisher") || a.id === "space_auto_lander" || a.id.startsWith("space_moon_fuel") || a.id === "space_visit_moon") {
+      if (a.id === "space_auto_lander") return !!state.usedWalleFlight;
+      if (a.id.startsWith("space_antipode") || a.id.startsWith("space_extinguisher") || a.id.startsWith("space_moon_fuel") || a.id === "space_visit_moon") {
         return true;
       }
       if (a.id === "space_core_moon") return vis.includes("moon");
@@ -1321,6 +1329,188 @@
     return targets;
   }
 
+  // =========================================================================
+  // 2D Rotating Pixel-Art Earth Globe (96x48 equirectangular, Americas left / Europe right)
+  // =========================================================================
+  const EARTH_MAP_W = 96;
+  const EARTH_MAP_H = 48;
+  let _earthEquirect = null;
+  let _earthGlobeCanvas = null;
+  let _earthGlobeCtx = null;
+  let _earthGlobeImg = null;
+  let _earthGlobePhase = -999999;
+
+  function pointInPoly(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const intersect = (yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function ensureEarthEquirect() {
+    if (_earthEquirect) return _earthEquirect;
+    // Longitude [-180, 180] deg, Latitude [-90 (North), +90 (South)] deg
+    const polys = [
+      // North America
+      { col: "g", pts: [[-168, 65], [-145, 70], [-125, 70], [-105, 68], [-90, 62], [-78, 54], [-64, 52], [-56, 48], [-68, 42], [-75, 36], [-80, 26], [-82, 24], [-85, 30], [-95, 29], [-98, 22], [-88, 20], [-83, 10], [-90, 13], [-105, 20], [-112, 25], [-118, 34], [-124, 42], [-128, 52], [-140, 60], [-160, 58]] },
+      // Greenland
+      { col: "i", pts: [[-54, 62], [-44, 60], [-22, 70], [-18, 78], [-32, 83], [-56, 81], [-66, 74]] },
+      // South America
+      { col: "f", pts: [[-80, 10], [-70, 11], [-58, 7], [-48, 0], [-36, -6], [-39, -15], [-42, -24], [-52, -34], [-64, -42], [-67, -54], [-74, -52], [-73, -38], [-71, -20], [-80, -6]] },
+      // Europe
+      { col: "g", pts: [[-10, 36], [-9, 43], [-2, 48], [6, 54], [14, 56], [24, 58], [30, 60], [38, 68], [58, 69], [60, 52], [44, 44], [30, 46], [26, 40], [19, 41], [15, 38], [11, 44], [5, 43], [0, 38]] },
+      // UK / Ireland
+      { col: "g", pts: [[-10, 51], [-5, 58], [2, 56], [1, 50], [-6, 50]] },
+      // Scandinavia
+      { col: "g", pts: [[5, 60], [16, 70], [30, 71], [32, 63], [22, 59], [12, 58]] },
+      // Africa
+      { col: "g", pts: [[-17, 15], [-12, 26], [-6, 35], [10, 37], [22, 32], [32, 31], [43, 12], [51, 10], [41, -4], [39, -16], [32, -28], [20, -35], [14, -22], [10, -4], [2, 5], [-8, 5], [-14, 9]] },
+      // Madagascar
+      { col: "f", pts: [[44, -13], [50, -13], [48, -24], [43, -25]] },
+      // Arabia & Asia
+      { col: "g", pts: [[34, 31], [44, 38], [58, 52], [60, 69], [95, 74], [135, 71], [172, 66], [162, 55], [142, 48], [130, 38], [122, 30], [110, 20], [104, 10], [98, 2], [95, 16], [85, 18], [76, 8], [70, 22], [58, 24], [52, 14], [42, 14], [36, 24]] },
+      // Japan
+      { col: "g", pts: [[130, 31], [136, 36], [144, 44], [146, 40], [140, 33]] },
+      // Indonesia / Maritime SE Asia
+      { col: "f", pts: [[98, 2], [112, -2], [126, -6], [124, -10], [106, -8], [96, -2]] },
+      // Australia
+      { col: "d", pts: [[114, -22], [128, -14], [142, -11], [153, -26], [149, -37], [136, -34], [122, -34], [114, -30]] },
+      // New Zealand
+      { col: "g", pts: [[167, -46], [176, -37], [178, -39], [170, -47]] },
+    ];
+    const grid = new Uint8Array(EARTH_MAP_W * EARTH_MAP_H);
+    // 0 ocean, 1 shallow, 2 green, 3 forest, 4 desert, 5 mountain, 6 ice
+    for (let y = 0; y < EARTH_MAP_H; y++) {
+      const lat = 90 - ((y + 0.5) / EARTH_MAP_H) * 180; // +90 North top -> -90 South bottom
+      for (let x = 0; x < EARTH_MAP_W; x++) {
+        const lon = ((x + 0.5) / EARTH_MAP_W) * 360 - 180;
+        let code = 0;
+        if (lat >= 78 || lat <= -72) {
+          code = 6;
+        } else {
+          for (let i = 0; i < polys.length; i++) {
+            const p = polys[i];
+            if (pointInPoly(lon, lat, p.pts)) {
+              code = p.col === "i" ? 6 : p.col === "f" ? 3 : p.col === "d" ? 4 : 2;
+              break;
+            }
+          }
+          if (code === 2) {
+            // Add desert belts (Sahara, Arabia, SW US, Central Asia) & Andes/Himalaya highlands
+            if (lat > 14 && lat < 31 && lon > -14 && lon < 60) code = 4;
+            else if (lat > 28 && lat < 42 && lon > 54 && lon < 96) code = 4;
+            else if (lat > 27 && lat < 38 && lon > 74 && lon < 94) code = 5;
+            else if (lat > -12 && lat < 12 && (lon > -74 && lon < -46 || lon > 10 && lon < 34)) code = 3;
+            else if (lat > 62) code = 6;
+          }
+          if (code === 0 && (Math.abs(Math.sin(lon * 0.08 + lat * 0.13)) > 0.72)) {
+            code = 1;
+          }
+        }
+        grid[y * EARTH_MAP_W + x] = code;
+      }
+    }
+    _earthEquirect = grid;
+    return grid;
+  }
+
+  const EARTH_PALETTE = [
+    [22, 78, 178],   // 0 deep ocean
+    [37, 118, 224],  // 1 shallow sea
+    [34, 197, 94],   // 2 green land
+    [21, 128, 61],   // 3 dense forest
+    [214, 168, 92],  // 4 desert / plains
+    [120, 113, 108], // 5 mountains
+    [238, 244, 250], // 6 ice / snow
+  ];
+
+  function renderRotatingEarthGlobeCanvas(phaseStep) {
+    const SZ = 72;
+    if (!_earthGlobeCanvas) {
+      _earthGlobeCanvas = document.createElement("canvas");
+      _earthGlobeCanvas.width = SZ;
+      _earthGlobeCanvas.height = SZ;
+      _earthGlobeCtx = _earthGlobeCanvas.getContext("2d");
+      _earthGlobeImg = _earthGlobeCtx.createImageData(SZ, SZ);
+    }
+    if (_earthGlobePhase === phaseStep) return _earthGlobeCanvas;
+    _earthGlobePhase = phaseStep;
+
+    const grid = ensureEarthEquirect();
+    const data = _earthGlobeImg.data;
+    // Initial phase -0.52 rad (-30°W) shows Americas on LEFT & Europe/Africa on RIGHT; West->East rotation!
+    const lonPhase = -0.52 - (phaseStep / EARTH_MAP_W) * Math.PI * 2;
+    const cloudPhase = -0.25 - (phaseStep / 76) * Math.PI * 2;
+    const half = SZ * 0.5;
+
+    for (let py = 0; py < SZ; py++) {
+      const ny = (py + 0.5) / half - 1; // -1 top (North) .. +1 bottom (South)
+      for (let px = 0; px < SZ; px++) {
+        const nx = (px + 0.5) / half - 1;
+        const r2 = nx * nx + ny * ny;
+        const out = (py * SZ + px) * 4;
+        if (r2 > 1.0) {
+          data[out + 3] = 0;
+          continue;
+        }
+        const nz = Math.sqrt(1 - r2);
+        const lat = Math.asin(Math.max(-1, Math.min(1, ny))); // -PI/2 North .. +PI/2 South
+        const lon = Math.atan2(nx, nz) + lonPhase;
+        let u = lon / (Math.PI * 2) + 0.5;
+        u = u - Math.floor(u);
+        const mx = Math.floor(u * EARTH_MAP_W) % EARTH_MAP_W;
+        const my = Math.max(0, Math.min(EARTH_MAP_H - 1, Math.floor((lat / Math.PI + 0.5) * EARTH_MAP_H)));
+        const base = EARTH_PALETTE[grid[my * EARTH_MAP_W + mx]] || EARTH_PALETTE[0];
+
+        // Subtle pixel cloud wisps rotating slightly faster
+        const cLon = Math.atan2(nx, nz) + cloudPhase;
+        const cVal = Math.sin(cLon * 3.1 + lat * 4.7) * Math.cos(cLon * 2.2 - lat * 3.4);
+        const hasCloud = r2 < 0.94 && cVal > 0.62 && ((px + py + phaseStep) & 1) === 0;
+
+        let rr = hasCloud ? 245 : base[0];
+        let gg = hasCloud ? 249 : base[1];
+        let bb = hasCloud ? 255 : base[2];
+
+        // Crisp sky-blue atmospheric limb glow near disk edge
+        if (r2 > 0.86) {
+          const rimT = Math.min(1, (r2 - 0.86) / 0.14);
+          rr = Math.round(rr * (1 - rimT * 0.55) + 125 * rimT * 0.55);
+          gg = Math.round(gg * (1 - rimT * 0.55) + 211 * rimT * 0.55);
+          bb = Math.round(bb * (1 - rimT * 0.55) + 252 * rimT * 0.55);
+        }
+
+        const shade = 0.68 + 0.32 * nz;
+        data[out] = Math.min(255, Math.round(rr * shade));
+        data[out + 1] = Math.min(255, Math.round(gg * shade));
+        data[out + 2] = Math.min(255, Math.round(bb * shade));
+        data[out + 3] = 255;
+      }
+    }
+    _earthGlobeCtx.putImageData(_earthGlobeImg, 0, 0);
+    return _earthGlobeCanvas;
+  }
+
+  function drawRotatingEarthGlobe(ctx, rx, ry, pr, elapsedSec, alpha = 1) {
+    if (alpha <= 0.01 || pr < 2) return;
+    // Rotate 1 pixel step every 0.55s (~53s per full 360° Earth rotation)
+    const phaseStep = Math.floor(Math.max(0, elapsedSec) * 1.8);
+    const globe = renderRotatingEarthGlobeCanvas(phaseStep);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.imageSmoothingEnabled = false;
+    // Soft outer sky halo
+    ctx.beginPath();
+    ctx.arc(rx, ry, pr * 1.07, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(96, 165, 250, 0.28)";
+    ctx.fill();
+    ctx.drawImage(globe, Math.round(rx - pr), Math.round(ry - pr), Math.round(pr * 2), Math.round(pr * 2));
+    ctx.restore();
+  }
+
   window.MinerApp = window.MinerApp || {};
   window.MinerApp.Space = {
     EARTH_R,
@@ -1360,6 +1550,7 @@
     getPlanetTile,
     getBodyBlockInfo,
     drawCosmicTile,
+    drawRotatingEarthGlobe,
     getVisibleSpaceAchievements,
     evaluateSpaceAchievements,
     computeSpaceGravity,

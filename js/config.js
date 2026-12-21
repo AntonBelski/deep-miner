@@ -13,16 +13,21 @@
   const IS_TEST_MODE = new URLSearchParams(window.location.search).get("test") === "1";
   const TEST_START_CASH = IS_TEST_MODE ? Math.max(0, Number(new URLSearchParams(window.location.search).get("cash")) || 0) : 0;
   const TEST_DISCOVERED_TPS = IS_TEST_MODE ? Math.max(0, Math.min(9, Number(new URLSearchParams(window.location.search).get("tps")) || 0)) : 0;
+  const TEST_SPACE_UNLOCKED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("space") === "1";
+  const TEST_WALLE_USED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("walle") === "1";
   const TEST_START_ROW = IS_TEST_MODE && new URLSearchParams(window.location.search).has("row")
-    ? Math.max(-1, Math.min(GRID_ROWS - 1, Number(new URLSearchParams(window.location.search).get("row")) || -1))
+    ? (TEST_SPACE_UNLOCKED
+        ? (Number(new URLSearchParams(window.location.search).get("row")) || 0)
+        : Math.max(-1, Math.min(GRID_ROWS - 1, Number(new URLSearchParams(window.location.search).get("row")) || -1)))
     : -1;
   const TEST_START_COL = IS_TEST_MODE && new URLSearchParams(window.location.search).has("col")
-    ? Math.max(1, Math.min(GRID_COLS - 2, Number(new URLSearchParams(window.location.search).get("col")) || 20))
+    ? (TEST_SPACE_UNLOCKED
+        ? (Number(new URLSearchParams(window.location.search).get("col")) || 0)
+        : Math.max(1, Math.min(GRID_COLS - 2, Number(new URLSearchParams(window.location.search).get("col")) || 20)))
     : 20;
   const TEST_MAX_GEAR = IS_TEST_MODE && new URLSearchParams(window.location.search).get("max") === "1";
   const TEST_FAST_CORE = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastcore") === "1";
   const TEST_FAST_SECRET = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastsecret") === "1";
-  const TEST_SPACE_UNLOCKED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("space") === "1";
   const TEST_BODY = IS_TEST_MODE ? (new URLSearchParams(window.location.search).get("body") || "") : "";
 
   const TILE = {
@@ -847,6 +852,21 @@
     return r <= 999 ? r : Math.max(0, 1998 - r);
   }
 
+  function getEarthCellEffectiveRow(c, r) {
+    const dist = Math.hypot(c - CORE_CENTER.col, r - CORE_CENTER.row);
+    if (dist <= 95) {
+      return Math.max(0, Math.min(999, Math.floor(999.3 - dist)));
+    }
+    if (c >= 0 && c < GRID_COLS && r >= 0 && r < GRID_ROWS) {
+      return getEffectiveRow(r);
+    }
+    return Math.max(0, Math.min(999, Math.floor(999.3 - dist)));
+  }
+
+  function getStratumIndexForEarthCell(c, r) {
+    return getStratumIndexForEffRow(getEarthCellEffectiveRow(c, r));
+  }
+
   const ROW_STRATUM_IDX = new Uint8Array(GRID_ROWS);
   for (let row = 0; row < GRID_ROWS; row++) {
     const r = getEffectiveRow(row);
@@ -935,6 +955,7 @@
     TEST_FAST_CORE,
     TEST_FAST_SECRET,
     TEST_SPACE_UNLOCKED,
+    TEST_WALLE_USED,
     TEST_BODY,
     TILE,
     TELEPORT_GATES,
@@ -948,8 +969,10 @@
     CONSUMABLES,
     MISSIONS,
     getEffectiveRow,
+    getEarthCellEffectiveRow,
     getCoreDepthMeters,
     getStratumIndexForEffRow,
+    getStratumIndexForEarthCell,
     getStratumIndexForRow,
     getStratumForRow,
     getMineralByIndex,

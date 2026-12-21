@@ -36,6 +36,10 @@
   let tpSelectedIdx = 0;
   let tpLastMouseX = null;
   let tpLastMouseY = null;
+  let tpMapViewMode = "planet"; // "planet" | "system"
+  let tpMapBodyId = "earth";
+  let tpMapRafId = null;
+  let tpMapHoverId = null;
 
   const hudEl = document.getElementById("hud");
   const fullmapBar = document.getElementById("fullmap-bar");
@@ -159,6 +163,9 @@
 
   function showToast(title, msg, kind = "info", durationMs = 3400) {
     const box = document.getElementById("toast-box");
+    while (box.children.length >= 5) {
+      box.firstElementChild.remove();
+    }
     const el = document.createElement("div");
     el.className = `toast ${kind}`;
     el.innerHTML = `<strong>${title}</strong><span>${msg}</span>`;
@@ -174,7 +181,7 @@
     const depthM = game.getDepthMeters();
     const row = Math.max(0, game.player.row);
     const isAntipode = game.player.row >= C.GRID_ROWS - 1;
-    const stratum = getStratumForRow(row);
+    const stratum = game.getCurrentStratum();
 
     const moneyTxt = `$${st.money.toLocaleString()}`;
     if (hudCache.money !== moneyTxt) {
@@ -549,18 +556,25 @@
       tpSelectedIdx = -1;
       tpLastMouseX = null;
       tpLastMouseY = null;
+      tpMapViewMode = "planet";
+      tpMapBodyId = game.getActiveBody().id;
+      tpMapHoverId = null;
     }
     game.paused = true;
     game.modalOpen = true;
     game.keys = {};
     game.clearPathState();
-    bldCard.classList.toggle("wide-ach", id === "achievements");
+    bldCard.classList.toggle("wide-ach", id === "achievements" || (id === "teleport" && !!game.state.spaceUnlocked));
     buildingModal.classList.remove("hidden");
     renderBuildingModal();
     wakeLoop();
   }
 
   function closeBuildingModal() {
+    if (tpMapRafId !== null) {
+      cancelAnimationFrame(tpMapRafId);
+      tpMapRafId = null;
+    }
     currentBuildingId = null;
     buildingModal.classList.remove("hidden");
     buildingModal.classList.add("hidden");
@@ -696,14 +710,16 @@
             id: "spaceFuel",
             name: "Space Fuel Tank",
             icon: "🚀",
-            desc: "Stores orbital propellant for WALL-E space flight and planetary landings.",
+            desc: "Stores orbital propellant for WALL-E Extinguisher Flight and planetary landings.",
           });
-          tracks.push({
-            id: "autoLander",
-            name: "Auto-Landing AI",
-            icon: "🪂",
-            desc: "Automatically fires WALL-E fire-extinguisher retro-thrusters for zero-damage landings.",
-          });
+          if (st.usedWalleFlight || (st.upgrades.autoLander || 0) > 0) {
+            tracks.push({
+              id: "autoLander",
+              name: "Auto-Landing AI",
+              icon: "🪂",
+              desc: "Automatically fires WALL-E Extinguisher Flight retro-thrusters for zero-damage landings.",
+            });
+          }
         }
         const activeBody = game.getActiveBody();
         listEl.innerHTML = tracks
@@ -740,7 +756,7 @@
                 : "";
             const coolerHint =
               tr.id === "cooler" && (cur.canFly || (next && next.canFly))
-                ? `<br/><span style="color:#00e5a0">${cur.canFly ? `Thruster: ${cur.thrust} blk/s²` : "Unlocks [SPACE] Extinguisher Flight"}${next ? ` → ${next.thrust} blk/s²` : ""}${next?.solarShield ? " · Includes Solar Corona Shield!" : ""}</span>`
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? `Thruster: ${cur.thrust} blk/s²` : "Unlocks [SPACE] WALL-E Extinguisher Flight"}${next ? ` → ${next.thrust} blk/s²` : ""}${next?.solarShield ? " · Includes Solar Corona Shield!" : ""}</span>`
                 : "";
             const spFuelHint =
               tr.id === "spaceFuel"
@@ -1221,30 +1237,362 @@
               .join("");
 
       const discoveredSet = new Set(Array.isArray(st.discoveredTeleports) ? st.discoveredTeleports : []);
-      const statusHtml = TELEPORT_GATES.map((g) => {
-        const linked = discoveredSet.has(g.id);
-        return `
-          <div class="row-card">
-            <div class="row-card-info">
-              <h4>${linked ? "✅" : "🔒"} ${g.name}</h4>
-              <p>${linked ? "Linked to Fast Travel Network" : `Hidden around ${g.targetDepthM.toLocaleString()}m (±200m) — step onto gate underground to activate`}</p>
-            </div>
-            <strong style="color:${linked ? "#4ade80" : "#64748b"}">${linked ? "ACTIVE" : "LOCKED"}</strong>
-          </div>
-        `;
-      }).join("");
+      const statusHtml = !st.spaceUnlocked
+        ? TELEPORT_GATES.map((g) => {
+            const linked = discoveredSet.has(g.id);
+            return `
+              <div class="row-card">
+                <div class="row-card-info">
+                  <h4>${linked ? "✅" : "🔒"} ${g.name}</h4>
+                  <p>${linked ? "Linked to Fast Travel Network" : `Hidden around ${g.targetDepthM.toLocaleString()}m (±200m) — step onto gate underground to activate`}</p>
+                </div>
+                <strong style="color:${linked ? "#4ade80" : "#64748b"}">${linked ? "ACTIVE" : "LOCKED"}</strong>
+              </div>
+            `;
+          }).join("")
+        : "";
 
-      bldBody.innerHTML = `
-        <div class="row-card" style="border-color:#9333ea;">
-          <div class="row-card-info">
-            <h4>Current Station: ${curNode ? curNode.name : "Surface Hub"} (${game.getDepthMeters().toLocaleString()}m)</h4>
-            <p>${others.length > 0 ? "Use <strong>W / S</strong> or <strong>↑ / ↓</strong> to choose portal, then <strong>ENTER</strong> to warp (or press <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
+      if (tpMapRafId !== null) {
+        cancelAnimationFrame(tpMapRafId);
+        tpMapRafId = null;
+      }
+
+      if (st.spaceUnlocked && Space) {
+        const activeBody = game.getActiveBody();
+        const inspectedBody = Space.getBody(tpMapBodyId || activeBody.id);
+        const bodyIds = Array.from(new Set([
+          "earth",
+          activeBody.id,
+          ...(st.visitedBodies || []),
+          ...(Array.isArray(st.bodyTeleports) ? st.bodyTeleports.map((t) => t.bodyId) : []),
+        ])).filter((bid) => Space.BODY_BY_ID[bid]);
+
+        const viewToggleBtn = tpMapViewMode === "planet"
+          ? `<button class="cta-btn" id="tp-view-toggle">🌌 Zoom Out: Solar System</button>`
+          : `<button class="cta-btn primary" id="tp-view-toggle">🔭 Back to ${inspectedBody.name}</button>`;
+
+        bldBody.innerHTML = `
+          <div class="tp-map-toolbar">
+            <div>
+              <strong style="color:#e879f9;">${tpMapViewMode === "planet" ? `🪐 ${inspectedBody.name.toUpperCase()} TELEPORT MAP` : "🌌 SOLAR SYSTEM TELEPORT OVERVIEW"}</strong>
+              <span style="color:#94a3b8;font-size:11px;margin-left:8px;">${tpMapViewMode === "planet" ? "Only discovered gates shown · Flickering = YOU · Wheel out for System" : "Click a planet/moon to open its teleport map"}</span>
+            </div>
+            ${viewToggleBtn}
           </div>
-        </div>
-        ${destHtml}
-        <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
-        ${statusHtml}
-      `;
+          <div class="tp-map-wrap">
+            <canvas id="tp-visual-canvas" width="660" height="300"></canvas>
+            <div id="tp-map-tip" class="tp-map-tip">Hover or click a gate dot · W/S or ↑/↓ + ENTER to warp</div>
+          </div>
+          <div class="tp-dest-scroll">${destHtml}</div>
+        `;
+
+        const toggleBtn = document.getElementById("tp-view-toggle");
+        if (toggleBtn) {
+          toggleBtn.onclick = () => {
+            tpMapViewMode = tpMapViewMode === "planet" ? "system" : "planet";
+            renderBuildingModal();
+          };
+        }
+
+        const tpCvs = document.getElementById("tp-visual-canvas");
+        const tpTip = document.getElementById("tp-map-tip");
+        let tpHitTargets = [];
+
+        const drawTpMap = () => {
+          if (currentBuildingId !== "teleport" || !tpCvs || !tpCvs.isConnected) {
+            tpMapRafId = null;
+            return;
+          }
+          const ctx = tpCvs.getContext("2d");
+          const W = tpCvs.width;
+          const H = tpCvs.height;
+          const now = performance.now() / 1000;
+          const pulse = Math.sin(now * 6) > 0;
+          ctx.imageSmoothingEnabled = false;
+          ctx.fillStyle = "#04060d";
+          ctx.fillRect(0, 0, W, H);
+          // Subtle hash-scattered random stars (zero grid rows!)
+          for (let i = 0; i < 64; i++) {
+            let h1 = Math.imul(i + 1, 0x9e3779b1) >>> 0;
+            h1 ^= h1 >>> 15; h1 = Math.imul(h1, 0x85ebca6b) >>> 0; h1 ^= h1 >>> 13;
+            let h2 = Math.imul(i + 97, 0xc2b2ae35) >>> 0;
+            h2 ^= h2 >>> 16; h2 = Math.imul(h2, 0x27d4eb2f) >>> 0; h2 ^= h2 >>> 15;
+            const sx = Math.floor(((h1 >>> 0) / 4294967296) * W);
+            const sy = Math.floor(((h2 >>> 0) / 4294967296) * H);
+            const sz = (h1 & 15) === 0 ? 2 : 1;
+            ctx.fillStyle = (h2 & 7) === 0 ? "rgba(186,230,253,0.65)" : (h2 & 15) === 3 ? "rgba(253,230,138,0.55)" : "rgba(248,250,252,0.45)";
+            ctx.fillRect(sx, sy, sz, sz);
+          }
+
+          tpHitTargets = [];
+
+          if (tpMapViewMode === "system") {
+            const cx = W * 0.5;
+            const cy = H * 0.5;
+            // Arrange linked/visited bodies in a clean readable orbital ring/arc
+            const count = bodyIds.length;
+            const coords = bodyIds.map((bid, idx) => {
+              const b = Space.getBody(bid);
+              if (count === 1) return { b, x: cx, y: cy, r: 42 };
+              if (count === 2) return { b, x: cx + (idx === 0 ? -130 : 130), y: cy, r: bid === "earth" ? 42 : 24 };
+              const ang = -Math.PI * 0.5 + (idx / count) * Math.PI * 2;
+              const rx = Math.min(230, count * 38);
+              const ry = Math.min(100, count * 18);
+              return { b, x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry, r: bid === "earth" ? 30 : bid === "sun" ? 36 : Math.max(14, Math.min(26, b.radius / 60)) };
+            });
+
+            // Link lines
+            ctx.strokeStyle = "rgba(168, 85, 247, 0.35)";
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.5;
+            for (let i = 1; i < coords.length; i++) {
+              ctx.beginPath();
+              ctx.moveTo(coords[0].x, coords[0].y);
+              ctx.lineTo(coords[i].x, coords[i].y);
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            for (let i = 0; i < coords.length; i++) {
+              const it = coords[i];
+              const isCurBody = it.b.id === activeBody.id;
+              const isInspected = it.b.id === tpMapBodyId;
+              const isHov = tpMapHoverId === `sys:${it.b.id}`;
+              if (isCurBody && pulse) {
+                ctx.beginPath();
+                ctx.arc(it.x, it.y, it.r + 9, 0, Math.PI * 2);
+                ctx.strokeStyle = "#22d3ee";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+              } else if (isInspected || isHov) {
+                ctx.beginPath();
+                ctx.arc(it.x, it.y, it.r + 6, 0, Math.PI * 2);
+                ctx.strokeStyle = "#facc15";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+              }
+              if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
+                Space.drawRotatingEarthGlobe(ctx, it.x, it.y, it.r, now, 1.0);
+              } else {
+                ctx.beginPath();
+                ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
+                ctx.fillStyle = it.b.crustColor || it.b.color;
+                ctx.fill();
+                ctx.strokeStyle = it.b.color;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+              }
+              ctx.font = 'bold 11px "Courier New", monospace';
+              ctx.textAlign = "center";
+              ctx.fillStyle = isCurBody ? "#22d3ee" : "#f8fafc";
+              ctx.fillText(isCurBody ? `${it.b.name} (YOU)` : it.b.name, it.x, it.y + it.r + 16);
+              tpHitTargets.push({ kind: "body", id: `sys:${it.b.id}`, bodyId: it.b.id, label: `Open ${it.b.name} Teleport Map`, x: it.x, y: it.y, hitR: it.r + 12 });
+            }
+          } else {
+            const b = inspectedBody;
+            const cx = W * 0.5;
+            const cy = H * 0.5;
+            const R = Math.min(W * 0.34, H * 0.41);
+            const bCenterC = b.id === "earth" ? Space.EARTH_CX : 0;
+            const bCenterR = b.id === "earth" ? Space.EARTH_CY : 0;
+            const solidR = b.id === "earth" ? Space.EARTH_SOLID_R : b.collisionRadius;
+
+            // Soft atmosphere rim
+            ctx.beginPath();
+            ctx.arc(cx, cy, R + 8, 0, Math.PI * 2);
+            ctx.fillStyle = b.id === "earth" ? "rgba(96, 165, 250, 0.25)" : (b.atmoColor || "rgba(148, 163, 184, 0.14)");
+            ctx.fill();
+
+            // Clean outside-in concentric geological layers
+            if (b.id === "earth") {
+              for (let si = 0; si < C.STRATA.length; si++) {
+                const stLayer = C.STRATA[si];
+                const rr = R * Math.max(0.04, (solidR - stLayer.rowStart) / solidR);
+                ctx.beginPath();
+                ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+                ctx.fillStyle = stLayer.fill;
+                ctx.fill();
+                ctx.strokeStyle = "rgba(255,255,255,0.08)";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+              }
+              // Core dots
+              ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fillStyle = "#fde047"; ctx.fill();
+              ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fillStyle = "#ff7300"; ctx.fill();
+              ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fillStyle = "#ff0022"; ctx.fill();
+            } else {
+              ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = b.crustColor || b.color; ctx.fill();
+              ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, Math.PI * 2); ctx.fillStyle = b.mantleColor || "#334155"; ctx.fill();
+              ctx.beginPath(); ctx.arc(cx, cy, R * 0.14, 0, Math.PI * 2); ctx.fillStyle = b.coreColor || "#ff5e00"; ctx.fill();
+            }
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, Math.PI * 2);
+            ctx.strokeStyle = b.id === "earth" ? "#22c55e" : b.color;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Plot ONLY discovered teleports on this body!
+            const bodyNodes = nodes.filter((n) => (n.bodyId || "earth") === b.id);
+            const selectedDest = others[tpSelectedIdx] || null;
+            let curPos = null;
+            let selPos = null;
+            const nodePts = bodyNodes.map((n) => {
+              const nx = cx + ((n.col - bCenterC) / Math.max(1, solidR)) * R;
+              const ny = cy + ((n.row - bCenterR) / Math.max(1, solidR)) * R;
+              if (n.id === curId) curPos = { x: nx, y: ny };
+              if (selectedDest && n.id === selectedDest.id) selPos = { x: nx, y: ny };
+              return { n, x: nx, y: ny };
+            });
+
+            if (curPos && selPos) {
+              ctx.save();
+              ctx.setLineDash([4, 4]);
+              ctx.strokeStyle = "rgba(250, 204, 21, 0.75)";
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.moveTo(curPos.x, curPos.y);
+              ctx.lineTo(selPos.x, selPos.y);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            for (let i = 0; i < nodePts.length; i++) {
+              const pt = nodePts[i];
+              const isCur = pt.n.id === curId;
+              const isSel = !!(selectedDest && pt.n.id === selectedDest.id);
+              const isHov = tpMapHoverId === pt.n.id;
+              const otherIdx = others.findIndex((o) => o.id === pt.n.id);
+
+              if (isCur) {
+                const rad = pulse ? 12 : 7;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+                ctx.strokeStyle = pulse ? "#ffffff" : "#22d3ee";
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+              }
+              if (isSel || isHov) {
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
+                ctx.strokeStyle = "#facc15";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+              }
+              ctx.fillStyle = "#090a0f";
+              ctx.fillRect(Math.round(pt.x) - 5, Math.round(pt.y) - 5, 10, 10);
+              ctx.fillStyle = isCur ? (pulse ? "#ffffff" : "#22d3ee") : isSel ? "#facc15" : "#e879f9";
+              ctx.fillRect(Math.round(pt.x) - 3, Math.round(pt.y) - 3, 6, 6);
+
+              if (isCur || isSel || isHov) {
+                ctx.font = 'bold 10px "Courier New", monospace';
+                ctx.textAlign = pt.x > cx ? "right" : "left";
+                ctx.fillStyle = isCur ? "#22d3ee" : "#fde047";
+                const lbl = isCur ? `YOU (${pt.n.depthM.toLocaleString()}m)` : pt.n.name.replace(/ \(.*\)$/, "");
+                ctx.fillText(lbl, pt.x + (pt.x > cx ? -10 : 10), pt.y + 4);
+              }
+              tpHitTargets.push({ kind: "gate", id: pt.n.id, otherIdx, label: `${pt.n.name} (${pt.n.depthM.toLocaleString()}m)${isCur ? " [CURRENT]" : ""}`, x: pt.x, y: pt.y, hitR: 13 });
+            }
+
+            // Small badge showing off-world link count
+            const otherBodies = bodyIds.filter((bid) => bid !== b.id);
+            if (otherBodies.length > 0) {
+              ctx.font = 'bold 10px "Courier New", monospace';
+              ctx.textAlign = "left";
+              ctx.fillStyle = "#cbd5e1";
+              ctx.fillText(`Linked Worlds: ${otherBodies.length} (zoom out to view)`, 10, 18);
+            }
+          }
+
+          tpMapRafId = requestAnimationFrame(drawTpMap);
+        };
+        tpMapRafId = requestAnimationFrame(drawTpMap);
+
+        tpCvs.addEventListener("wheel", (e) => {
+          e.preventDefault();
+          if (e.deltaY > 0 && tpMapViewMode === "planet") {
+            tpMapViewMode = "system";
+            renderBuildingModal();
+          } else if (e.deltaY < 0 && tpMapViewMode === "system") {
+            tpMapViewMode = "planet";
+            renderBuildingModal();
+          }
+        }, { passive: false });
+
+        tpCvs.addEventListener("mousemove", (e) => {
+          const rect = tpCvs.getBoundingClientRect();
+          const mx = ((e.clientX - rect.left) / rect.width) * tpCvs.width;
+          const my = ((e.clientY - rect.top) / rect.height) * tpCvs.height;
+          let found = null;
+          let bestD = Infinity;
+          for (let i = 0; i < tpHitTargets.length; i++) {
+            const h = tpHitTargets[i];
+            const d = Math.hypot(mx - h.x, my - h.y);
+            if (d <= h.hitR && d < bestD) { bestD = d; found = h; }
+          }
+          tpMapHoverId = found ? found.id : null;
+          tpCvs.style.cursor = found ? "pointer" : "default";
+          if (tpTip) {
+            tpTip.textContent = found
+              ? found.label
+              : tpMapViewMode === "planet"
+              ? "Hover or click a gate dot · W/S or ↑/↓ + ENTER to warp"
+              : "Click a planet/moon to inspect its discovered gates";
+          }
+        });
+
+        tpCvs.addEventListener("click", (e) => {
+          const rect = tpCvs.getBoundingClientRect();
+          const mx = ((e.clientX - rect.left) / rect.width) * tpCvs.width;
+          const my = ((e.clientY - rect.top) / rect.height) * tpCvs.height;
+          let found = null;
+          let bestD = Infinity;
+          for (let i = 0; i < tpHitTargets.length; i++) {
+            const h = tpHitTargets[i];
+            const d = Math.hypot(mx - h.x, my - h.y);
+            if (d <= h.hitR && d < bestD) { bestD = d; found = h; }
+          }
+          if (!found) return;
+          if (found.kind === "body") {
+            tpMapBodyId = found.bodyId;
+            tpMapViewMode = "planet";
+            renderBuildingModal();
+          } else if (found.kind === "gate" && found.otherIdx >= 0) {
+            tpSelectedIdx = found.otherIdx;
+            stepTeleportSelection(0, true);
+          }
+        });
+
+        tpCvs.addEventListener("dblclick", (e) => {
+          if (tpMapViewMode !== "planet") return;
+          const rect = tpCvs.getBoundingClientRect();
+          const mx = ((e.clientX - rect.left) / rect.width) * tpCvs.width;
+          const my = ((e.clientY - rect.top) / rect.height) * tpCvs.height;
+          for (let i = 0; i < tpHitTargets.length; i++) {
+            const h = tpHitTargets[i];
+            if (h.kind === "gate" && h.otherIdx >= 0 && Math.hypot(mx - h.x, my - h.y) <= h.hitR) {
+              const dest = others[h.otherIdx];
+              if (dest) {
+                closeBuildingModal();
+                game.warpToTeleportNode(dest.id);
+                refreshHUD();
+              }
+              return;
+            }
+          }
+        });
+      } else {
+        bldBody.innerHTML = `
+          <div class="row-card" style="border-color:#9333ea;">
+            <div class="row-card-info">
+              <h4>Current Station: ${curNode ? curNode.name : "Surface Hub"} (${game.getDepthMeters().toLocaleString()}m)</h4>
+              <p>${others.length > 0 ? "Use <strong>W / S</strong> or <strong>↑ / ↓</strong> to choose portal, then <strong>ENTER</strong> to warp (or press <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
+            </div>
+          </div>
+          ${destHtml}
+          <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
+          ${statusHtml}
+        `;
+      }
 
       const initialCards = bldBody.querySelectorAll(".tp-dest-card");
       if (initialCards[tpSelectedIdx]) {
@@ -1812,6 +2160,7 @@
       if (lay.isSpaceMap) {
         game.fullMapCenterUX -= dx / Math.max(1e-7, lay.cellPx);
         game.fullMapCenterUY -= dy / Math.max(1e-7, lay.cellPx);
+        game.clampCircularFullMapCamera?.();
       } else {
         game.scrollFullMap(-dy / lay.cellPx);
         game.panFullMapCols(-dx / lay.cellPx);
