@@ -28,7 +28,7 @@
     return 15;
   }
 
-  const GRAVITY_UNIT = 12.0; // 1.0g = 12 blk/s^2
+  const GRAVITY_UNIT = 6.0; // 1.0g = 6.0 blk/s^2 (slower, smoother liftoff & orbital feel)
   const SAFE_LANDING_SPEED = 8.5;
   const FATAL_LANDING_SPEED = 22.0;
   const WARP_STEPS = [1, 2, 5, 10, 25, 100, 500, 2500, 10000, 50000, 250000, 1000000];
@@ -259,6 +259,7 @@
       sx = Math.round(parent.sx + Math.cos(ang) * orbitBlocks);
       sy = Math.round(parent.sy + Math.sin(ang) * orbitBlocks);
     }
+    parent.maxMoonOrbit = Math.max(parent.maxMoonOrbit || 0, Math.hypot(sx - parent.sx, sy - parent.sy) + radius);
 
     const g0 = opts.g0 != null ? opts.g0 : Math.max(0.03, Math.min(0.32, (kmRadius / 6371) * 0.45));
     return registerBody({
@@ -431,6 +432,8 @@
     addMoon("pluto", `plu_m_${i}`, entry[0], entry[1], entry[2], entry[3] || { minerals: [39] });
   }
 
+  const PRIMARY_BODIES = SOLAR_BODIES.filter((b) => !b.parentId);
+
   function getBody(id) {
     return BODY_BY_ID[id] || BODY_BY_ID.earth;
   }
@@ -505,7 +508,7 @@
     return false;
   }
 
-  const SPACE_FUEL_BURN_RATE = 100; // sF burned per simulated second of thruster firing
+  const SPACE_FUEL_BURN_RATE = 25; // sF burned per simulated second of thruster firing (4x slower drain)
 
   // Upgrade Track Extensions (strictly hidden behind state predicates -> ZERO spoilers!)
   const WALLE_FLIGHT_TIERS = [
@@ -514,40 +517,40 @@
   ];
 
   // Separate Space Engine track (unlocked ONLY after buying WALL-E Extinguisher Flight)
-  // 2D Earth-Moon ODE verified: only Space Engine Lv.3 + Space Fuel Lv.3 reaches the Moon (~7.5-10 min at 1x)
+  // ODE verified (G0=6.0, v0=1.5): E2+F3 peaks 13,504 blk, E3+F2 peaks 1,405 blk, ONLY E3+F3 reaches Moon (~8.2m at 1x)
   const SPACE_ENGINE_TIERS = [
-    { name: "Starter CO₂ Nozzle", thrust: 13.8, cost: 0, family: "starter" },
-    { name: "Spacery Pressure Valve I", thrust: 15.2, cost: 42000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Twin-Jet Thruster II", thrust: 16.8, cost: 115000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Orbital Escape Drive III", thrust: 20.8, cost: 252000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Booster IV", thrust: 28.0, cost: 950000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Sun-Baffle Jet V", thrust: 38.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Sulfur Thruster VI", thrust: 52.0, cost: 18000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Cryo-Booster VII", thrust: 70.0, cost: 78000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Gravity Lifter VIII", thrust: 98.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring Thruster IX", thrust: 140.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Superconduct Jet X", thrust: 210.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Ablative Drive XI", thrust: 320.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Star-Drive XII", thrust: 560.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Starter CO₂ Nozzle", thrust: 6.12, cost: 0, family: "starter" },
+    { name: "Spacery Pressure Valve I", thrust: 6.26, cost: 14000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Twin-Jet Thruster II", thrust: 6.50, cost: 48000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Orbital Escape Drive III", thrust: 7.50, cost: 352000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Booster IV", thrust: 11.5, cost: 950000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Sun-Baffle Jet V", thrust: 16.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Sulfur Thruster VI", thrust: 22.0, cost: 18000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Cryo-Booster VII", thrust: 30.0, cost: 78000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Gravity Lifter VIII", thrust: 44.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring Thruster IX", thrust: 64.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Superconduct Jet X", thrust: 95.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Ablative Drive XI", thrust: 145.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Star-Drive XII", thrust: 260.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
   ];
 
   // Separate Space Fuel Tank track (unlocked ONLY after buying WALL-E Extinguisher Flight)
-  // Burn duration = maxSpaceFuel / SPACE_FUEL_BURN_RATE seconds (Lv.3 = 12.6s burn)
+  // Burn duration = maxSpaceFuel / SPACE_FUEL_BURN_RATE seconds (Lv.0=8s, Lv.1=14s, Lv.2=20s, Lv.3=34s)
   const SPACE_FUEL_TIERS = [
-    { name: "Built-In CO₂ Canister", maxSpaceFuel: 450, cost: 0, family: "starter" },
-    { name: "Spacery Pressurized Tank I", maxSpaceFuel: 700, cost: 58000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 920, cost: 158000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 1260, cost: 362000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 2400, cost: 980000000, family: "lunar", req: "visit:moon" },
-    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 4200, cost: 2400000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Plasma Cell", maxSpaceFuel: 7500, cost: 9200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Pressure Reserve", maxSpaceFuel: 13500, cost: 36000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Interplanetary Bay", maxSpaceFuel: 24000, cost: 145000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 44000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 82000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 160000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Void Reservoir", maxSpaceFuel: 320000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Antimatter Core", maxSpaceFuel: 680000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Built-In CO₂ Canister", maxSpaceFuel: 200, cost: 0, family: "starter" },
+    { name: "Spacery Pressurized Tank I", maxSpaceFuel: 350, cost: 18000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 500, cost: 56000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 850, cost: 362000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 1600, cost: 980000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 2800, cost: 2400000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Plasma Cell", maxSpaceFuel: 5000, cost: 9200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Pressure Reserve", maxSpaceFuel: 9000, cost: 36000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Interplanetary Bay", maxSpaceFuel: 16000, cost: 145000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 30000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 56000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 110000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Void Reservoir", maxSpaceFuel: 220000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Antimatter Core", maxSpaceFuel: 450000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
   ];
 
   // Pure thermal/radiation shielding tiers (Heat Radiator stays 6 levels on Earth!)
@@ -561,11 +564,6 @@
     { name: "Uranian Superconduct Sink", safeDepth: 55000, lavaMult: 0.01, cost: 320000000000, family: "uranian", req: "visit:uranus" },
     { name: "Neptunian Ablative Shell", safeDepth: 75000, lavaMult: 0.008, cost: 1600000000000, family: "neptunian", req: "visit:neptune" },
     { name: "Helios Solar Corona Shield", safeDepth: 999999, lavaMult: 0.001, cost: 14000000000000, family: "helios", req: "core:pluto", solarShield: true },
-  ];
-
-  const AUTO_LANDER_TIERS = [
-    { name: "Manual Landing", cost: 0, autoLand: false, family: "starter", req: "walle_flight" },
-    { name: "Spacery Auto-Land AI", cost: 28000000, autoLand: true, family: "spacery", req: "walle_flight" },
   ];
 
   const EXTRA_DRILL_TIERS = [
@@ -633,7 +631,6 @@
     walleFlight: WALLE_FLIGHT_TIERS,
     spaceEngine: SPACE_ENGINE_TIERS,
     spaceFuel: SPACE_FUEL_TIERS,
-    autoLander: AUTO_LANDER_TIERS,
     cooler: EXTRA_COOLER_TIERS,
     drill: EXTRA_DRILL_TIERS,
     cargo: EXTRA_CARGO_TIERS,
@@ -643,7 +640,7 @@
   };
 
   function getMergedTiers(trackId) {
-    const isStandalone = trackId === "walleFlight" || trackId === "spaceEngine" || trackId === "spaceFuel" || trackId === "autoLander";
+    const isStandalone = trackId === "walleFlight" || trackId === "spaceEngine" || trackId === "spaceFuel";
     const base = isStandalone ? [] : (C.UPGRADE_TRACKS[trackId]?.tiers || []);
     const extra = EXTRA_MAP[trackId] || [];
     return base.concat(extra);
@@ -669,7 +666,6 @@
     if (!req) return true;
     if (req === "space") return !!state.spaceUnlocked;
     if (req === "walle_owned") return !!state.spaceUnlocked && (state.upgrades?.walleFlight || 0) >= 1;
-    if (req === "walle_flight") return !!state.usedWalleFlight;
     if (req.startsWith("visit:")) {
       const bid = req.slice(6);
       return hasProgressedPast(bid, state.visitedBodies);
@@ -1192,7 +1188,6 @@
   const SPACE_ACHIEVEMENTS = [
     { id: "space_antipode_float", name: "Quantum Antipode Float", desc: "Stand motionless at 10,000m until Earth lifts you 1 block into weightlessness.", tier: 5, check: (s) => !!s.spaceUnlocked },
     { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase WALL-E Extinguisher Flight.", tier: 5, check: (s) => (s.upgrades?.walleFlight || 0) >= 1 },
-    { id: "space_auto_lander", name: "Feather Touch AI", desc: "Install the Spacery Auto-Land AI for zero-damage landings.", tier: 4, check: (s) => (s.upgrades?.autoLander || 0) >= 1 },
     { id: "space_moon_fuel", name: "Trans-Lunar Ready", desc: "Upgrade Space Engine Lv.3 & Space Fuel Lv.3 for the Moon voyage.", tier: 4, check: (s) => (s.upgrades?.spaceFuel || 0) >= 3 && (s.upgrades?.spaceEngine || 0) >= 3 },
     { id: "space_visit_moon", name: "One Small Tread", desc: "Land gracefully on the Moon.", tier: 5, check: (s) => (s.visitedBodies || []).includes("moon") },
     { id: "space_core_moon", name: "Lunar Heartbreaker", desc: "Reach and shatter the Moon's Core.", tier: 5, check: (s) => (s.coredBodies || []).includes("moon") },
@@ -1227,7 +1222,6 @@
     const moonCored = (state.coredBodies || []).includes("moon");
     return SPACE_ACHIEVEMENTS.filter((a) => {
       if (unlockedSet.has(a.id) || a.check(state)) return true;
-      if (a.id === "space_auto_lander") return !!state.usedWalleFlight;
       if (a.id.startsWith("space_antipode") || a.id.startsWith("space_extinguisher") || a.id.startsWith("space_moon_fuel") || a.id === "space_visit_moon") {
         return true;
       }
@@ -1266,13 +1260,11 @@
     let nearestSurfaceDist = Infinity;
     let nearestBody = BODY_BY_ID.earth;
 
-    // Fast 2-pass check: check Sun + all 9 planets first, then only moons of nearby parents (distance < parent.radius * 4 + 2e8)
-    for (let i = 0; i < SOLAR_BODIES.length; i++) {
-      const b = SOLAR_BODIES[i];
+    // Fast 2-pass check: check Sun + all 9 planets first, then only moons of nearby parents
+    const evalBody = (b) => {
       const dx = b.sx - ux;
       const dy = b.sy - uy;
-      const distSq = dx * dx + dy * dy;
-      const dist = Math.sqrt(distSq) || 0.001;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.001;
       const alt = dist - b.collisionRadius;
       if (alt < nearestSurfaceDist) {
         nearestSurfaceDist = alt;
@@ -1285,10 +1277,22 @@
         dominantGMag = g;
         dominantBody = b;
       }
-      // Neglect ultra-tiny far-away pull below 1e-6 to avoid drift noise
+      // Neglect ultra-tiny far-away pull below 1e-5 to avoid drift noise
       if (g > 1e-5) {
         gx += (dx / dist) * g;
         gy += (dy / dist) * g;
+      }
+      return dist;
+    };
+
+    for (let i = 0; i < PRIMARY_BODIES.length; i++) {
+      const p = PRIMARY_BODIES[i];
+      const pDist = evalBody(p);
+      const moons = MOONS_BY_PARENT[p.id];
+      if (moons && moons.length > 0 && pDist <= (p.maxMoonOrbit || 0) + 60000) {
+        for (let j = 0; j < moons.length; j++) {
+          evalBody(moons[j]);
+        }
       }
     }
     return {
@@ -1533,6 +1537,347 @@
     ctx.restore();
   }
 
+  // =========================================================================
+  // Rotating 3D-Shaded Pixel Globes for ALL Planets, Moons & Sun (LRU Cached)
+  // =========================================================================
+  const _bodyGlobeCache = new Map();
+  const BODY_GLOBE_SZ = 64;
+  const BODY_GLOBE_MAX_CACHE = 24;
+
+  function hexToRgb(hex, fallback) {
+    if (!hex || typeof hex !== "string") return fallback;
+    const h = hex.replace("#", "").trim();
+    if (h.length !== 6) return fallback;
+    const n = parseInt(h, 16);
+    if (!Number.isFinite(n)) return fallback;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function parseRgbaPrefix(rgbaStr) {
+    if (!rgbaStr || typeof rgbaStr !== "string") return null;
+    const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(rgbaStr);
+    if (!m) return null;
+    return [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+
+  function wrapAngleDiff(a, b) {
+    let d = a - b;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  function getOrCreateBodyGlobeEntry(body) {
+    if (_bodyGlobeCache.has(body.id)) {
+      const entry = _bodyGlobeCache.get(body.id);
+      // Refresh LRU order
+      _bodyGlobeCache.delete(body.id);
+      _bodyGlobeCache.set(body.id, entry);
+      return entry;
+    }
+    if (_bodyGlobeCache.size >= BODY_GLOBE_MAX_CACHE) {
+      const oldestKey = _bodyGlobeCache.keys().next().value;
+      if (oldestKey !== undefined) _bodyGlobeCache.delete(oldestKey);
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = BODY_GLOBE_SZ;
+    canvas.height = BODY_GLOBE_SZ;
+    const gCtx = canvas.getContext("2d");
+    const img = gCtx.createImageData(BODY_GLOBE_SZ, BODY_GLOBE_SZ);
+
+    // Precompute deterministic spherical surface features (craters, maria, storms, dark regions)
+    const features = [];
+    const baseIdx = body.idx || hash32(body.id);
+    const featCount = body.id === "moon" ? 18 : body.id === "mars" ? 12 : body.id === "sun" ? 14 : 16;
+    for (let i = 0; i < featCount; i++) {
+      const fh = coordHash(1337, baseIdx + 17, i * 29 + 5, i * 13 + 91);
+      const lon = ((fh & 1023) / 1024) * Math.PI * 2 - Math.PI;
+      const lat = (((fh >>> 10) & 1023) / 1024) * 2.1 - 1.05;
+      const rad = body.id === "sun"
+        ? 0.08 + (((fh >>> 20) & 15) / 15) * 0.14
+        : 0.12 + (((fh >>> 20) & 15) / 15) * 0.24;
+      const kind = (fh >>> 24) & 3;
+      features.push({ lon, lat, rad, kind });
+    }
+    // Iconic Moon basaltic maria basins
+    if (body.id === "moon") {
+      features.push(
+        { lon: -0.95, lat: 0.28, rad: 0.56, kind: 9 },
+        { lon: -0.25, lat: 0.42, rad: 0.34, kind: 9 },
+        { lon: 0.42, lat: 0.18, rad: 0.30, kind: 9 },
+        { lon: 0.78, lat: -0.10, rad: 0.26, kind: 9 },
+        { lon: 2.35, lat: 0.32, rad: 0.32, kind: 9 },
+        { lon: -1.9, lat: -0.35, rad: 0.38, kind: 9 }
+      );
+    }
+
+    const entry = {
+      canvas,
+      ctx: gCtx,
+      img,
+      phaseStep: -999999,
+      features,
+      colMain: hexToRgb(body.color, [203, 213, 225]),
+      colCrust: hexToRgb(body.crustColor, [100, 116, 139]),
+      colMantle: hexToRgb(body.mantleColor, [51, 65, 85]),
+      colCore: hexToRgb(body.coreColor, [245, 158, 11]),
+      colAtmo: parseRgbaPrefix(body.atmoColor),
+    };
+    _bodyGlobeCache.set(body.id, entry);
+    return entry;
+  }
+
+  function renderRotatingBodyGlobeCanvas(body, phaseStep) {
+    const entry = getOrCreateBodyGlobeEntry(body);
+    if (entry.phaseStep === phaseStep) return entry.canvas;
+    entry.phaseStep = phaseStep;
+
+    const SZ = BODY_GLOBE_SZ;
+    const half = SZ * 0.5;
+    const data = entry.img.data;
+    const lonPhase = -(phaseStep / 72) * Math.PI * 2;
+    const feats = entry.features;
+    const id = body.id;
+    const isSun = body.kind === "star" || id === "sun";
+    const cMain = entry.colMain;
+    const cCrust = entry.colCrust;
+    const cMantle = entry.colMantle;
+    const cAtmo = entry.colAtmo;
+
+    for (let py = 0; py < SZ; py++) {
+      const ny = (py + 0.5) / half - 1;
+      for (let px = 0; px < SZ; px++) {
+        const nx = (px + 0.5) / half - 1;
+        const r2 = nx * nx + ny * ny;
+        const out = (py * SZ + px) * 4;
+        if (r2 > 1.0) {
+          data[out + 3] = 0;
+          continue;
+        }
+        const nz = Math.sqrt(1 - r2);
+        const lat = Math.asin(Math.max(-1, Math.min(1, ny)));
+        const rawLon = Math.atan2(nx, nz) + lonPhase;
+        const cosLat = Math.max(0.2, Math.cos(lat));
+
+        let rr = cCrust[0];
+        let gg = cCrust[1];
+        let bb = cCrust[2];
+
+        if (id === "moon") {
+          const grain = Math.sin(rawLon * 9 + lat * 7) * 0.5 + Math.cos(rawLon * 5 - lat * 11) * 0.5;
+          rr = 190 + grain * 18;
+          gg = 198 + grain * 18;
+          bb = 212 + grain * 16;
+          for (let fi = 0; fi < feats.length; fi++) {
+            const ft = feats[fi];
+            const dl = wrapAngleDiff(rawLon, ft.lon) * cosLat;
+            const dLat = lat - ft.lat;
+            const d = Math.hypot(dl, dLat);
+            if (ft.kind === 9) {
+              if (d < ft.rad) {
+                const t = 1 - d / ft.rad;
+                rr = rr * (1 - t * 0.45) + 78 * t * 0.45;
+                gg = gg * (1 - t * 0.45) + 88 * t * 0.45;
+                bb = bb * (1 - t * 0.45) + 104 * t * 0.45;
+              }
+            } else if (d < ft.rad) {
+              if (d > ft.rad * 0.72) {
+                rr += 24; gg += 24; bb += 24; // bright crater rim
+              } else {
+                rr -= 34; gg -= 32; bb -= 28; // dark crater bowl
+              }
+            }
+          }
+        } else if (id === "mars") {
+          if (Math.abs(lat) > 1.16 + Math.sin(rawLon * 3) * 0.06) {
+            rr = 240; gg = 244; bb = 248; // Polar ice cap
+          } else {
+            const desert = Math.sin(rawLon * 3.2 + lat * 2.1) + Math.cos(rawLon * 2.0 - lat * 3.8);
+            if (desert > 0.45) {
+              rr = 218; gg = 104; bb = 54;
+            } else if (desert < -0.55) {
+              rr = 126; gg = 48; bb = 28;
+            } else {
+              rr = 188; gg = 74; bb = 38;
+            }
+            // Valles Marineris canyon streak
+            const dCanLon = wrapAngleDiff(rawLon, -0.35);
+            if (Math.abs(dCanLon) < 0.48 && Math.abs(lat - 0.14 - dCanLon * 0.18) < 0.055) {
+              rr = 92; gg = 34; bb = 22;
+            }
+            for (let fi = 0; fi < feats.length; fi++) {
+              const ft = feats[fi];
+              const d = Math.hypot(wrapAngleDiff(rawLon, ft.lon) * cosLat, lat - ft.lat);
+              if (d < ft.rad * 0.75) { rr -= 22; gg -= 14; bb -= 8; }
+            }
+          }
+        } else if (id === "jupiter") {
+          const turb = Math.sin(rawLon * 3.5 + lat * 6.0) * 0.08 + Math.cos(rawLon * 6.0 - lat * 4.5) * 0.04;
+          const bWave = Math.sin((lat + turb) * 14.5);
+          const bSub = Math.cos((lat - turb * 0.5) * 7.2);
+          if (bWave > 0.45) { rr = 240; gg = 224; bb = 194; }
+          else if (bWave > 0.0) { rr = 214; gg = 160; bb = 112; }
+          else if (bSub > 0.25) { rr = 178; gg = 106; bb = 68; }
+          else { rr = 152; gg = 84; bb = 56; }
+          // Great Red Spot
+          const dl = wrapAngleDiff(rawLon, 0.45) / 0.34;
+          const dLat = (lat - 0.34) / 0.17;
+          const spotD = dl * dl + dLat * dLat;
+          if (spotD < 1.0) {
+            const st = 1 - spotD;
+            rr = Math.round(rr * (1 - st) + 214 * st);
+            gg = Math.round(gg * (1 - st) + 64 * st);
+            bb = Math.round(bb * (1 - st) + 46 * st);
+          }
+        } else if (id === "saturn") {
+          const bWave = Math.sin(lat * 13.0 + Math.sin(rawLon * 2) * 0.05);
+          const bMid = Math.cos(lat * 6.5);
+          if (Math.abs(lat) > 1.15) { rr = 178; gg = 166; bb = 132; }
+          else if (bWave > 0.35) { rr = 242; gg = 226; bb = 174; }
+          else if (bWave > -0.2) { rr = 222; gg = 194; bb = 128; }
+          else if (bMid > 0) { rr = 196; gg = 162; bb = 98; }
+          else { rr = 174; gg = 140; bb = 82; }
+        } else if (id === "venus") {
+          const swirl = Math.sin(rawLon * 2.4 + Math.cos(lat * 3.0) * 1.6 + lat * 5.2);
+          const puff = Math.cos(rawLon * 4.0 - lat * 4.0);
+          const t = (swirl * 0.65 + puff * 0.35) * 0.5 + 0.5;
+          rr = Math.round(202 + t * 48);
+          gg = Math.round(150 + t * 62);
+          bb = Math.round(58 + t * 72);
+        } else if (id === "uranus") {
+          const b = Math.sin(lat * 8.0 + Math.sin(rawLon * 2.0) * 0.1) * 0.5 + 0.5;
+          rr = Math.round(108 + b * 54);
+          gg = Math.round(212 + b * 32);
+          bb = Math.round(224 + b * 24);
+        } else if (id === "neptune") {
+          const b = Math.sin(lat * 10.0 + Math.sin(rawLon * 3.0) * 0.15);
+          rr = b > 0.25 ? 58 : 34;
+          gg = b > 0.25 ? 114 : 76;
+          bb = b > 0.25 ? 236 : 196;
+          // Great Dark Spot + bright cirrus streak
+          const dl = wrapAngleDiff(rawLon, -0.55) / 0.28;
+          const dLat = (lat - 0.26) / 0.14;
+          if (dl * dl + dLat * dLat < 1.0) {
+            rr = 20; gg = 42; bb = 132;
+          } else if (Math.abs(dl) < 0.9 && Math.abs(dLat + 1.0) < 0.35) {
+            rr = 190; gg = 224; bb = 252;
+          }
+        } else if (id === "pluto") {
+          const n = Math.sin(rawLon * 3.1 + lat * 2.6) * 0.5 + 0.5;
+          rr = Math.round(138 + n * 58);
+          gg = Math.round(104 + n * 52);
+          bb = Math.round(126 + n * 54);
+          // Heart-shaped Tombaugh Regio
+          const hl = wrapAngleDiff(rawLon, 0.2) * cosLat;
+          const hb = lat + 0.06;
+          const dL = Math.hypot(hl + 0.14, hb - 0.08);
+          const dR = Math.hypot(hl - 0.14, hb - 0.08);
+          const dTip = Math.hypot(hl, hb + 0.14);
+          if (dL < 0.21 || dR < 0.21 || dTip < 0.22) {
+            rr = 238; gg = 230; bb = 220;
+          }
+        } else if (isSun) {
+          const gran =
+            Math.sin(rawLon * 11.0 + lat * 8.0 + phaseStep * 0.35) *
+            Math.cos(rawLon * 7.0 - lat * 12.0 - phaseStep * 0.25);
+          const cell = Math.sin(rawLon * 5.0 - lat * 6.0 + phaseStep * 0.2);
+          const hot = gran * 0.55 + cell * 0.45;
+          if (hot > 0.42) { rr = 255; gg = 252; bb = 210; }
+          else if (hot > 0.02) { rr = 255; gg = 214; bb = 68; }
+          else if (hot > -0.35) { rr = 251; gg = 146; bb = 28; }
+          else { rr = 224; gg = 84; bb = 16; }
+          for (let fi = 0; fi < feats.length; fi++) {
+            const ft = feats[fi];
+            if (ft.kind === 0 && Math.hypot(wrapAngleDiff(rawLon, ft.lon) * cosLat, lat - ft.lat) < ft.rad * 0.65) {
+              rr = 148; gg = 42; bb = 10; // solar sunspot
+            }
+          }
+          if (r2 > 0.78) {
+            const tRim = (r2 - 0.78) / 0.22;
+            rr = Math.round(rr * (1 - tRim * 0.25) + 255 * tRim * 0.25);
+            gg = Math.round(gg * (1 - tRim * 0.35) + 170 * tRim * 0.35);
+            bb = Math.round(bb * (1 - tRim * 0.45) + 48 * tRim * 0.45);
+          }
+        } else {
+          // Mercury & all planetary moons: rich deterministic rotating surface craters & patches
+          const n = Math.sin(rawLon * 4.5 + lat * 3.8) * 0.5 + Math.cos(rawLon * 6.2 - lat * 5.1) * 0.5;
+          const mix = n * 0.5 + 0.5;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+          for (let fi = 0; fi < feats.length; fi++) {
+            const ft = feats[fi];
+            const d = Math.hypot(wrapAngleDiff(rawLon, ft.lon) * cosLat, lat - ft.lat);
+            if (d < ft.rad) {
+              if (ft.kind === 3) {
+                rr = rr * 0.6 + cCrust[0] * 0.4;
+                gg = gg * 0.6 + cCrust[1] * 0.4;
+                bb = bb * 0.6 + cCrust[2] * 0.4;
+              } else if (d > ft.rad * 0.72) {
+                rr += 24; gg += 24; bb += 24;
+              } else {
+                rr -= 28; gg -= 28; bb -= 28;
+              }
+            }
+          }
+        }
+
+        // Subtle atmospheric limb glow
+        if (!isSun && cAtmo && r2 > 0.84) {
+          const rimT = Math.min(1, (r2 - 0.84) / 0.16) * 0.5;
+          rr = rr * (1 - rimT) + cAtmo[0] * rimT;
+          gg = gg * (1 - rimT) + cAtmo[1] * rimT;
+          bb = bb * (1 - rimT) + cAtmo[2] * rimT;
+        }
+
+        const shade = isSun
+          ? 0.92 + 0.08 * nz
+          : 0.52 + 0.48 * Math.max(0, nz * 0.88 - nx * 0.22 - ny * 0.18);
+        data[out] = Math.max(0, Math.min(255, Math.round(rr * shade)));
+        data[out + 1] = Math.max(0, Math.min(255, Math.round(gg * shade)));
+        data[out + 2] = Math.max(0, Math.min(255, Math.round(bb * shade)));
+        data[out + 3] = 255;
+      }
+    }
+    entry.ctx.putImageData(entry.img, 0, 0);
+    return entry.canvas;
+  }
+
+  function drawRotatingBodyGlobe(ctx, body, rx, ry, pr, elapsedSec, alpha = 1) {
+    if (!body || alpha <= 0.01 || pr < 2) return;
+    if (body.id === "earth") {
+      drawRotatingEarthGlobe(ctx, rx, ry, pr, elapsedSec, alpha);
+      return;
+    }
+    const isGas = body.id === "jupiter" || body.id === "saturn" || body.id === "uranus" || body.id === "neptune";
+    const isSun = body.kind === "star" || body.id === "sun";
+    const rotRate = isSun ? 2.4 : isGas ? 2.5 : 1.4;
+    const phaseStep = Math.floor(Math.max(0, elapsedSec) * rotRate);
+    const globe = renderRotatingBodyGlobeCanvas(body, phaseStep);
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.imageSmoothingEnabled = false;
+    if (isSun) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, pr * 1.18, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(251, 146, 60, 0.26)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(rx, ry, pr * 1.09, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.34)";
+      ctx.fill();
+    } else if (body.atmoColor) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, pr * 1.07, 0, Math.PI * 2);
+      ctx.fillStyle = body.atmoColor;
+      ctx.fill();
+    }
+    ctx.drawImage(globe, Math.round(rx - pr), Math.round(ry - pr), Math.round(pr * 2), Math.round(pr * 2));
+    ctx.restore();
+  }
+
   window.MinerApp = window.MinerApp || {};
   window.MinerApp.Space = {
     EARTH_R,
@@ -1555,7 +1900,6 @@
     WALLE_FLIGHT_TIERS,
     SPACE_ENGINE_TIERS,
     SPACE_FUEL_TIERS,
-    AUTO_LANDER_TIERS,
     EXTRA_MAP,
     SPACE_ACHIEVEMENTS,
     getBody,
@@ -1576,6 +1920,7 @@
     getBodyBlockInfo,
     drawCosmicTile,
     drawRotatingEarthGlobe,
+    drawRotatingBodyGlobe,
     getVisibleSpaceAchievements,
     evaluateSpaceAchievements,
     computeSpaceGravity,

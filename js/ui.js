@@ -363,9 +363,7 @@
         }
         let alertTxt = "";
         if (game.flight.coronaWarn) {
-          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD (LV.16) OR RETREAT!";
-        } else if (game.flight.autoBraking) {
-          alertTxt = "🛡️ AUTO-LANDER AI ENGAGED — RETRO-BRAKING FOR SAFE TOUCHDOWN!";
+          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD OR RETREAT!";
         } else if (game.flight.crashWarn) {
           alertTxt = `⚠️ APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
         }
@@ -440,7 +438,7 @@
     const stats = game.getStats();
     const missing = Math.max(0, stats.maxFuel - st.fuel);
     const spMissing = st.spaceUnlocked && stats.maxSpaceFuel > 0 ? Math.max(0, stats.maxSpaceFuel - (st.spaceFuel || 0)) : 0;
-    if (missing < 0.2 && spMissing < 0.5) return false;
+    if (missing < 0.2 && spMissing < 0.1) return false;
     let didAny = false;
 
     if (missing >= 0.2) {
@@ -456,7 +454,7 @@
         didAny = true;
       }
     }
-    if (spMissing >= 0.5 && st.money >= SPACE_FUEL_PRICE_PER_UNIT) {
+    if (spMissing >= 0.1 && st.money >= Math.min(SPACE_FUEL_PRICE_PER_UNIT, Math.ceil(spMissing * SPACE_FUEL_PRICE_PER_UNIT))) {
       const spCost = Math.ceil(spMissing * SPACE_FUEL_PRICE_PER_UNIT);
       if (st.money >= spCost) {
         st.money -= spCost;
@@ -606,13 +604,15 @@
 
       const spMissing = st.spaceUnlocked && stats.maxSpaceFuel > 0 ? Math.max(0, stats.maxSpaceFuel - (st.spaceFuel || 0)) : 0;
       const spCost = Math.ceil(spMissing * SPACE_FUEL_PRICE_PER_UNIT);
+      const spMinCost = Math.min(SPACE_FUEL_PRICE_PER_UNIT, Math.max(1, spCost));
+      const spEnterBadge = missing < 0.2 && spMissing >= 0.1 ? " [ENTER]" : "";
       const spRow = st.spaceUnlocked && stats.maxSpaceFuel > 0
         ? `<div class="row-card" style="border-color:#00e5a0;">
             <div class="row-card-info">
               <h4>🚀 Space Fuel Reserve: ${Math.round(st.spaceFuel || 0)} / ${stats.maxSpaceFuel} sF</h4>
               <p>Propellant Price: $${SPACE_FUEL_PRICE_PER_UNIT} per unit · Refilled on <strong>ENTER</strong></p>
             </div>
-            <button class="cta-btn primary" id="act-spfuel-full" ${spMissing < 0.5 || st.money < SPACE_FUEL_PRICE_PER_UNIT ? "disabled" : ""}>FILL SPACE ($${spCost.toLocaleString()})</button>
+            <button class="cta-btn primary" id="act-spfuel-full" ${spMissing < 0.1 || st.money < spMinCost ? "disabled" : ""}>FILL SPACE ($${spCost.toLocaleString()})${spEnterBadge}</button>
           </div>`
         : "";
 
@@ -730,14 +730,6 @@
               desc: "Increases total [SPACE] thruster burn duration for orbital voyages.",
             });
           }
-          if (st.usedWalleFlight || (st.upgrades.autoLander || 0) > 0) {
-            tracks.push({
-              id: "autoLander",
-              name: "Auto-Landing AI",
-              icon: "🪂",
-              desc: "Automatically fires WALL-E Extinguisher Flight retro-thrusters for zero-damage landings.",
-            });
-          }
         }
         const activeBody = game.getActiveBody();
         listEl.innerHTML = tracks
@@ -778,20 +770,17 @@
                 : "";
             const walleHint =
               tr.id === "walleFlight"
-                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 4.5s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 8.0s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
                 : "";
-            const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 100;
+            const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 25;
+            const earthG = (Space && Space.GRAVITY_UNIT) || 6.0;
             const spEngHint =
               tr.id === "spaceEngine"
-                ? `<br/><span style="color:#fb923c">Thrust: ${(cur.thrust || 0).toFixed(1)} blk/s²${next ? ` → ${(next.thrust || 0).toFixed(1)} blk/s²` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#fb923c">Thrust: ${(cur.thrust || 0).toFixed(2)} blk/s² (Earth net: +${Math.max(0, (cur.thrust || 0) - earthG).toFixed(2)})${next ? ` → ${(next.thrust || 0).toFixed(2)} blk/s² (+${Math.max(0, (next.thrust || 0) - earthG).toFixed(2)})` : " (MAX)"}</span>`
                 : "";
             const spFuelHint =
               tr.id === "spaceFuel"
                 ? `<br/><span style="color:#00e5a0">Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF (${(cur.maxSpaceFuel / burnRate).toFixed(1)}s burn)${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF (${(next.maxSpaceFuel / burnRate).toFixed(1)}s burn)` : " (MAX)"}</span>`
-                : "";
-            const autoLandHint =
-              tr.id === "autoLander"
-                ? `<br/><span style="color:#00e5a0">${cur.autoLand ? "ACTIVE: Zero-damage automatic retro-braking landings" : "Manual retro-braking required"}</span>`
                 : "";
             const mapHint =
               tr.id === "mapRange"
@@ -806,7 +795,7 @@
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${autoLandHint}${mapHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${mapHint}${tpHint}</p>
                   <div class="pip-bar">${pips}</div>
                 </div>
                 ${
@@ -826,7 +815,6 @@
               walleFlight: "WALL-E Extinguisher Flight",
               spaceEngine: "Space Engine",
               spaceFuel: "Space Fuel Tank",
-              autoLander: "Auto-Landing AI",
             };
             const tr = UPGRADE_TRACKS[tid] || { name: trNames[tid] || tid };
             const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
@@ -839,7 +827,7 @@
             st.money -= next.cost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
-            if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, 450);
+            if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, 200);
             if (tid === "spaceFuel") st.spaceFuel = next.maxSpaceFuel;
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();
@@ -1523,6 +1511,15 @@
               }
               if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
                 Space.drawRotatingEarthGlobe(ctx, it.x, it.y, it.r, now, 1.0);
+              } else if (Space.drawRotatingBodyGlobe) {
+                if (it.b.hasRings) {
+                  ctx.beginPath();
+                  ctx.ellipse(it.x, it.y, it.r * 1.7, it.r * 0.45, -0.22, 0, Math.PI * 2);
+                  ctx.strokeStyle = "rgba(233, 196, 106, 0.55)";
+                  ctx.lineWidth = Math.max(2, it.r * 0.16);
+                  ctx.stroke();
+                }
+                Space.drawRotatingBodyGlobe(ctx, it.b, it.x, it.y, it.r, now, 1.0);
               } else {
                 ctx.beginPath();
                 ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
@@ -1550,25 +1547,35 @@
             ctx.fillStyle = b.id === "earth" ? "rgba(96, 165, 250, 0.25)" : (b.atmoColor || "rgba(148, 163, 184, 0.14)");
             ctx.fill();
 
-            if (b.id === "earth") {
-              for (let si = 0; si < C.STRATA.length; si++) {
-                const stLayer = C.STRATA[si];
-                const rr = R * Math.max(0.04, (solidR - stLayer.rowStart) / solidR);
-                ctx.beginPath();
-                ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-                ctx.fillStyle = stLayer.fill;
-                ctx.fill();
-                ctx.strokeStyle = "rgba(255,255,255,0.08)";
-                ctx.lineWidth = 1;
-                ctx.stroke();
+            const bodyCored = b.id === "earth" ? !!st.planetCoreBroken : (st.coredBodies || []).includes(b.id);
+            const hasLayers = b.id === "earth" || b.radius >= 120;
+            if (bodyCored && hasLayers) {
+              if (b.id === "earth") {
+                for (let si = 0; si < C.STRATA.length; si++) {
+                  const stLayer = C.STRATA[si];
+                  const rr = R * Math.max(0.04, (solidR - stLayer.rowStart) / solidR);
+                  ctx.beginPath();
+                  ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+                  ctx.fillStyle = stLayer.fill;
+                  ctx.fill();
+                  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+                  ctx.lineWidth = 1;
+                  ctx.stroke();
+                }
+                ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fillStyle = "#fde047"; ctx.fill();
+                ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fillStyle = "#ff7300"; ctx.fill();
+                ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fillStyle = "#ff0022"; ctx.fill();
+              } else {
+                ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = b.crustColor || b.color; ctx.fill();
+                ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, Math.PI * 2); ctx.fillStyle = b.mantleColor || "#334155"; ctx.fill();
+                ctx.beginPath(); ctx.arc(cx, cy, R * 0.14, 0, Math.PI * 2); ctx.fillStyle = b.coreColor || "#ff5e00"; ctx.fill();
               }
-              ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fillStyle = "#fde047"; ctx.fill();
-              ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fillStyle = "#ff7300"; ctx.fill();
-              ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fillStyle = "#ff0022"; ctx.fill();
             } else {
-              ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = b.crustColor || b.color; ctx.fill();
-              ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, Math.PI * 2); ctx.fillStyle = b.mantleColor || "#334155"; ctx.fill();
-              ctx.beginPath(); ctx.arc(cx, cy, R * 0.14, 0, Math.PI * 2); ctx.fillStyle = b.coreColor || "#ff5e00"; ctx.fill();
+              // Hide internal geological layers & core until this body's core is reached!
+              ctx.beginPath();
+              ctx.arc(cx, cy, R, 0, Math.PI * 2);
+              ctx.fillStyle = "#090d18";
+              ctx.fill();
             }
             ctx.beginPath();
             ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -2169,7 +2176,11 @@
           closeBuildingModal();
         } else if (currentBuildingId === "fuel") {
           const stats = game.getStats();
-          if (stats.maxFuel - game.state.fuel >= 0.2) performRefuelAction();
+          const missingFuel = stats.maxFuel - game.state.fuel;
+          const missingSpace = game.state.spaceUnlocked && stats.maxSpaceFuel > 0
+            ? stats.maxSpaceFuel - (game.state.spaceFuel || 0)
+            : 0;
+          if (missingFuel >= 0.2 || missingSpace >= 0.1) performRefuelAction();
           closeBuildingModal();
         } else if (currentBuildingId === "repair") {
           const stats = game.getStats();
