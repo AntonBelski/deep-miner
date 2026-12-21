@@ -22,6 +22,7 @@
     TEST_START_ROW,
     TEST_START_COL,
     TEST_MAX_GEAR,
+    TEST_EARTH_MAX,
     TEST_FAST_CORE,
     TEST_FAST_SECRET,
     TEST_SPACE_UNLOCKED,
@@ -240,6 +241,20 @@
             spaceEngine: spUnlocked ? 3 : 0,
             spaceFuel: spUnlocked ? 3 : 0,
           }
+        : TEST_EARTH_MAX
+        ? {
+            drill: maxUpg("drill"),
+            fuel: maxUpg("fuel"),
+            cargo: maxUpg("cargo"),
+            engine: maxUpg("engine"),
+            hull: maxUpg("hull"),
+            cooler: 6,
+            mapRange: maxUpg("mapRange"),
+            tpScanner: maxUpg("tpScanner"),
+            walleFlight: spUnlocked && TEST_WALLE_USED ? 1 : 0,
+            spaceEngine: 0,
+            spaceFuel: 0,
+          }
         : {
             drill: 0,
             fuel: 0,
@@ -264,7 +279,7 @@
         initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: -Math.floor(Space.getBody("moon").radius) });
         if (b && b.id !== "moon") initTp.push({ bodyId: b.id, name: b.name, c: 0, r: -Math.floor(b.radius) });
       }
-      const spFuelCap = Space && upgrades.walleFlight >= 1 ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 200) : 0;
+      const spFuelCap = Space && upgrades.walleFlight >= 1 ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 20) : 0;
       const fuelTier = this.getTierDef("fuel", upgrades.fuel);
       const hullTier = this.getTierDef("hull", upgrades.hull);
       return {
@@ -274,11 +289,11 @@
         blocksDug: 0,
         deaths: 0,
         foundHeartRelic: false,
-        planetCoreBroken: false,
+        planetCoreBroken: !!TEST_EARTH_MAX,
         coreProximityWarned: false,
         spaceUnlocked: spUnlocked,
         usedWalleFlight: !!TEST_WALLE_USED,
-        antipodeMonologueDone: false,
+        antipodeMonologueDone: !!TEST_EARTH_MAX,
         monologueRelockAppliedV1: true,
         maxSpaceReach: 1400,
         spaceVisitedBounds: null,
@@ -814,7 +829,7 @@
         drillWidth: drill.digWidth || 1,
         canBreakBoulder: drill.boulder,
         maxFuel: fuel.maxFuel,
-        maxSpaceFuel: walle.canFly ? (spFuel.maxSpaceFuel || 200) : 0,
+        maxSpaceFuel: walle.canFly ? (spFuel.maxSpaceFuel || 20) : 0,
         maxCargo: cargo.capacity,
         moveSpeed: engine.moveSpeed,
         surfaceSpeed: engine.surfaceSpeed || engine.moveSpeed,
@@ -823,7 +838,7 @@
         safeDepth: cooler.safeDepth,
         lavaMult: cooler.lavaMult,
         canFly: !!walle.canFly,
-        thrust: walle.canFly ? (spEng.thrust || 6.12) : 0,
+        thrust: walle.canFly ? (spEng.thrust || 6.04) : 0,
         solarShield: !!cooler.solarShield,
         mapExtraTiles: mapRange.extraTiles,
         tpScanLevel: tpScanner.maxGate,
@@ -1750,6 +1765,7 @@
           monologueRelockAppliedV1: !!parsed.state.monologueRelockAppliedV1,
           spaceUpgradesMigrationV2: !!parsed.state.spaceUpgradesMigrationV2,
           spaceBalanceMigrationV3: !!parsed.state.spaceBalanceMigrationV3,
+          spaceBalanceMigrationV4: !!parsed.state.spaceBalanceMigrationV4,
           maxSpaceReach: Math.max(1400, Number(parsed.state.maxSpaceReach) || 1400),
           spaceVisitedBounds: parsed.state.spaceVisitedBounds && typeof parsed.state.spaceVisitedBounds.minX === "number" ? { ...parsed.state.spaceVisitedBounds } : null,
           discoveredCosmicTeleports: parsed.state.discoveredCosmicTeleports && typeof parsed.state.discoveredCosmicTeleports === "object" ? parsed.state.discoveredCosmicTeleports : {},
@@ -1826,7 +1842,7 @@
           if (spRefund > 0) this.state.money += spRefund;
           this.state.upgrades.spaceFuel = 0;
           this.state.upgrades.spaceEngine = 0;
-          this.state.spaceFuel = (this.state.upgrades.walleFlight || 0) >= 1 ? 200 : 0;
+          this.state.spaceFuel = (this.state.upgrades.walleFlight || 0) >= 1 ? 20 : 0;
         }
         if (!IS_TEST_MODE && !parsed.state.spaceBalanceMigrationV3) {
           this.state.spaceBalanceMigrationV3 = true;
@@ -1840,9 +1856,17 @@
             this.state.upgrades.cooler = 6;
           }
           const newMaxSpFuel = (this.state.upgrades.walleFlight || 0) >= 1
-            ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel || 0]?.maxSpaceFuel || 200) : 200)
+            ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel || 0]?.maxSpaceFuel || 20) : 20)
             : 0;
           this.state.spaceFuel = Math.max(0, Math.min(newMaxSpFuel, this.state.spaceFuel || 0));
+        }
+        if (!IS_TEST_MODE && !parsed.state.spaceBalanceMigrationV4) {
+          this.state.spaceBalanceMigrationV4 = true;
+          forceRelockSave = true;
+          const newMaxSpFuel4 = (this.state.upgrades.walleFlight || 0) >= 1
+            ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel || 0]?.maxSpaceFuel || 20) : 20)
+            : 0;
+          this.state.spaceFuel = Math.max(0, Math.min(newMaxSpFuel4, this.state.spaceFuel || 0));
         }
 
         if (this.state.spaceUnlocked) {
@@ -3572,7 +3596,7 @@
       const subDt = totalSimDt / substeps;
 
       // Warp-consistent Space Fuel burn: fuel strictly equals real thrust burn-seconds regardless of warp!
-      const burnRate = Space.SPACE_FUEL_BURN_RATE || 25;
+      const burnRate = Space.SPACE_FUEL_BURN_RATE || 40;
       const availSimSec = (this.state.spaceFuel || 0) / burnRate;
       const thrustSimSec = f.thrusting ? Math.min(totalSimDt, availSimSec) : 0;
       if (f.thrusting) {

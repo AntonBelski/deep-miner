@@ -508,7 +508,7 @@
     return false;
   }
 
-  const SPACE_FUEL_BURN_RATE = 25; // sF burned per simulated second of thruster firing (4x slower drain)
+  const SPACE_FUEL_BURN_RATE = 40; // sF burned per simulated second of thruster firing
 
   // Upgrade Track Extensions (strictly hidden behind state predicates -> ZERO spoilers!)
   const WALLE_FLIGHT_TIERS = [
@@ -517,40 +517,41 @@
   ];
 
   // Separate Space Engine track (unlocked ONLY after buying WALL-E Extinguisher Flight)
-  // ODE verified (G0=6.0, v0=1.5): E2+F3 peaks 13,504 blk, E3+F2 peaks 1,405 blk, ONLY E3+F3 reaches Moon (~8.2m at 1x)
+  // Exact 4.0× Earth Lift Power scaling across Lv.0 -> Lv.1 -> Lv.2 -> Lv.3 (+0.04 -> +0.16 -> +0.64 -> +2.56 blk/s²)
+  // ODE verified (G0=6.0, v0=1.5, burnRate=40): E2+F3 peaks 12,669 blk, E3+F2 peaks 162 blk, ONLY E3+F3 reaches Moon (~6.22m at 1x)
   const SPACE_ENGINE_TIERS = [
-    { name: "Starter CO₂ Nozzle", thrust: 6.12, cost: 0, family: "starter" },
-    { name: "Spacery Pressure Valve I", thrust: 6.26, cost: 14000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Twin-Jet Thruster II", thrust: 6.50, cost: 48000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Orbital Escape Drive III", thrust: 7.50, cost: 352000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Booster IV", thrust: 11.5, cost: 950000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Sun-Baffle Jet V", thrust: 16.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Sulfur Thruster VI", thrust: 22.0, cost: 18000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Cryo-Booster VII", thrust: 30.0, cost: 78000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Gravity Lifter VIII", thrust: 44.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring Thruster IX", thrust: 64.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Superconduct Jet X", thrust: 95.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Ablative Drive XI", thrust: 145.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Star-Drive XII", thrust: 260.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Starter CO₂ Nozzle", thrust: 6.04, cost: 0, family: "starter" },
+    { name: "Spacery Pressure Valve I", thrust: 6.16, cost: 14000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Twin-Jet Thruster II", thrust: 6.64, cost: 48000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Orbital Escape Drive III", thrust: 8.56, cost: 352000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Booster IV", thrust: 14.0, cost: 950000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Sun-Baffle Jet V", thrust: 22.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Sulfur Thruster VI", thrust: 32.0, cost: 18000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Cryo-Booster VII", thrust: 46.0, cost: 78000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Gravity Lifter VIII", thrust: 66.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring Thruster IX", thrust: 96.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Superconduct Jet X", thrust: 140.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Ablative Drive XI", thrust: 210.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Star-Drive XII", thrust: 360.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
   ];
 
   // Separate Space Fuel Tank track (unlocked ONLY after buying WALL-E Extinguisher Flight)
-  // Burn duration = maxSpaceFuel / SPACE_FUEL_BURN_RATE seconds (Lv.0=8s, Lv.1=14s, Lv.2=20s, Lv.3=34s)
+  // Exact 4.0× scaling across Lv.0 -> Lv.1 -> Lv.2 -> Lv.3 (20 -> 80 -> 320 -> 1,280 sF; burn = 0.5s -> 2.0s -> 8.0s -> 32.0s)
   const SPACE_FUEL_TIERS = [
-    { name: "Built-In CO₂ Canister", maxSpaceFuel: 200, cost: 0, family: "starter" },
-    { name: "Spacery Pressurized Tank I", maxSpaceFuel: 350, cost: 18000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 500, cost: 56000000, family: "spacery", req: "walle_owned" },
-    { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 850, cost: 362000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 1600, cost: 980000000, family: "lunar", req: "visit:moon" },
-    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 2800, cost: 2400000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Plasma Cell", maxSpaceFuel: 5000, cost: 9200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Pressure Reserve", maxSpaceFuel: 9000, cost: 36000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Interplanetary Bay", maxSpaceFuel: 16000, cost: 145000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 30000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 56000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 110000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Void Reservoir", maxSpaceFuel: 220000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Antimatter Core", maxSpaceFuel: 450000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Built-In CO₂ Canister", maxSpaceFuel: 20, cost: 0, family: "starter" },
+    { name: "Spacery Pressurized Tank I", maxSpaceFuel: 80, cost: 18000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 320, cost: 56000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 1280, cost: 362000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 2800, cost: 980000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 5600, cost: 2400000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Plasma Cell", maxSpaceFuel: 11000, cost: 9200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Pressure Reserve", maxSpaceFuel: 22000, cost: 36000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Interplanetary Bay", maxSpaceFuel: 44000, cost: 145000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 88000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 175000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 350000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Void Reservoir", maxSpaceFuel: 700000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Antimatter Core", maxSpaceFuel: 1400000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
   ];
 
   // Pure thermal/radiation shielding tiers (Heat Radiator stays 6 levels on Earth!)

@@ -770,17 +770,21 @@
                 : "";
             const walleHint =
               tr.id === "walleFlight"
-                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 8.0s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 20 sF / 0.5s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
                 : "";
-            const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 25;
+            const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 40;
             const earthG = (Space && Space.GRAVITY_UNIT) || 6.0;
+            const curLift = Math.max(0, (cur.thrust || 0) - earthG);
+            const nextLift = next ? Math.max(0, (next.thrust || 0) - earthG) : 0;
+            const eMultTxt = next && curLift > 0.001 ? ` (${(nextLift / curLift).toFixed(1)}×)` : "";
             const spEngHint =
               tr.id === "spaceEngine"
-                ? `<br/><span style="color:#fb923c">Thrust: ${(cur.thrust || 0).toFixed(2)} blk/s² (Earth net: +${Math.max(0, (cur.thrust || 0) - earthG).toFixed(2)})${next ? ` → ${(next.thrust || 0).toFixed(2)} blk/s² (+${Math.max(0, (next.thrust || 0) - earthG).toFixed(2)})` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#fb923c">Earth Lift Power: +${curLift.toFixed(2)} blk/s²${next ? ` → +${nextLift.toFixed(2)} blk/s²${eMultTxt}` : " (MAX)"}${lv >= 3 ? ` · Total Thrust: ${(cur.thrust || 0).toFixed(2)}` : ""}</span>`
                 : "";
+            const fMultTxt = next && cur.maxSpaceFuel > 0 ? ` · ${(next.maxSpaceFuel / cur.maxSpaceFuel).toFixed(1)}×` : "";
             const spFuelHint =
               tr.id === "spaceFuel"
-                ? `<br/><span style="color:#00e5a0">Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF (${(cur.maxSpaceFuel / burnRate).toFixed(1)}s burn)${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF (${(next.maxSpaceFuel / burnRate).toFixed(1)}s burn)` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#00e5a0">Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF (${(cur.maxSpaceFuel / burnRate).toFixed(1)}s burn)${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF (${(next.maxSpaceFuel / burnRate).toFixed(1)}s burn${fMultTxt})` : " (MAX)"}</span>`
                 : "";
             const mapHint =
               tr.id === "mapRange"
@@ -827,7 +831,7 @@
             st.money -= next.cost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
-            if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, 200);
+            if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, Space ? (Space.SPACE_FUEL_TIERS[0]?.maxSpaceFuel || 20) : 20);
             if (tid === "spaceFuel") st.spaceFuel = next.maxSpaceFuel;
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();

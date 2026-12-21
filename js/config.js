@@ -26,6 +26,7 @@
         : Math.max(1, Math.min(GRID_COLS - 2, Number(new URLSearchParams(window.location.search).get("col")) || 20)))
     : 20;
   const TEST_MAX_GEAR = IS_TEST_MODE && new URLSearchParams(window.location.search).get("max") === "1";
+  const TEST_EARTH_MAX = IS_TEST_MODE && new URLSearchParams(window.location.search).get("earthmax") === "1";
   const TEST_FAST_CORE = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastcore") === "1";
   const TEST_FAST_SECRET = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastsecret") === "1";
   const TEST_BODY = IS_TEST_MODE ? (new URLSearchParams(window.location.search).get("body") || "") : "";
@@ -953,6 +954,7 @@
     TEST_START_ROW,
     TEST_START_COL,
     TEST_MAX_GEAR,
+    TEST_EARTH_MAX,
     TEST_FAST_CORE,
     TEST_FAST_SECRET,
     TEST_SPACE_UNLOCKED,
