@@ -5,6 +5,7 @@
   const sound = window.MinerApp.soundEngine;
   const World = window.MinerApp.World;
   const Ach = window.MinerApp.Achievements;
+  const Space = window.MinerApp.Space;
 
   const {
     TILE,
@@ -22,12 +23,16 @@
     TEST_START_COL,
     TEST_MAX_GEAR,
     TEST_FAST_CORE,
+    TEST_FAST_SECRET,
+    TEST_SPACE_UNLOCKED,
+    TEST_BODY,
     MINERALS,
     MINERAL_RGB,
     RELICS,
     SURFACE_BUILDINGS,
     TELEPORT_GATES,
     STRATA,
+    UPGRADE_FAMILIES,
     UPGRADE_TRACKS,
     CONSUMABLES,
     MISSIONS,
@@ -117,6 +122,28 @@
 
       this.camX = 0;
       this.camY = 0;
+      this.antipodeIdleTimer = 0;
+      this.levitateActive = false;
+      this.levitateHeight = 0;
+      this.spaceFall = { active: false, vy: 0 };
+      this.flight = {
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        warpIdx: 0,
+        thrusting: false,
+        thrustAngle: -Math.PI / 2,
+        crashWarn: null,
+        coronaWarn: false,
+      };
+      this.spaceStars = Array.from({ length: 140 }, (_, i) => ({
+        x: ((i * 197 + 31) % 1600) / 1600,
+        y: ((i * 313 + 73) % 900) / 900,
+        s: i % 5 === 0 ? 3 : i % 2 === 0 ? 2 : 1,
+        ph: i * 0.87,
+      }));
 
       this.particles = [];
       this.floatingTexts = [];
@@ -140,16 +167,19 @@
 
     createInitialState() {
       const maxUpg = (id) => Math.max(0, UPGRADE_TRACKS[id].tiers.length - 1);
+      const startBody = TEST_BODY && Space && Space.BODY_BY_ID[TEST_BODY] ? TEST_BODY : "earth";
+      const spUnlocked = !!TEST_SPACE_UNLOCKED || startBody !== "earth";
       const upgrades = TEST_MAX_GEAR
         ? {
-            drill: maxUpg("drill"),
+            drill: spUnlocked ? Math.max(maxUpg("drill"), startBody === "mars" ? 14 : startBody === "jupiter" ? 15 : 11) : maxUpg("drill"),
             fuel: maxUpg("fuel"),
             cargo: maxUpg("cargo"),
             engine: maxUpg("engine"),
             hull: maxUpg("hull"),
-            cooler: maxUpg("cooler"),
+            cooler: spUnlocked ? 7 : maxUpg("cooler"),
             mapRange: maxUpg("mapRange"),
             tpScanner: maxUpg("tpScanner"),
+            spaceFuel: spUnlocked ? 10 : 0,
           }
         : {
             drill: 0,
@@ -157,10 +187,25 @@
             cargo: 0,
             engine: 0,
             hull: 0,
-            cooler: 0,
+            cooler: spUnlocked ? 7 : 0,
             mapRange: 0,
             tpScanner: 0,
+            spaceFuel: spUnlocked ? 10 : 0,
           };
+      const initVisited = ["earth"];
+      if (startBody !== "earth") {
+        initVisited.push("moon");
+        if (!initVisited.includes(startBody)) initVisited.push(startBody);
+      }
+      const initTp = [];
+      if (startBody !== "earth" && Space) {
+        const b = Space.getBody(startBody);
+        initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: -Math.floor(Space.getBody("moon").radius) });
+        if (b && b.id !== "moon") initTp.push({ bodyId: b.id, name: b.name, c: 0, r: -Math.floor(b.radius) });
+      }
+      const spFuelCap = Space ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 0) : 0;
+      const fuelTier = this.getTierDef("fuel", upgrades.fuel);
+      const hullTier = this.getTierDef("hull", upgrades.hull);
       return {
         money: TEST_START_CASH,
         totalEarned: 0,
@@ -170,6 +215,13 @@
         foundHeartRelic: false,
         planetCoreBroken: false,
         coreProximityWarned: false,
+        spaceUnlocked: spUnlocked,
+        currentBodyId: startBody,
+        visitedBodies: initVisited,
+        coredBodies: startBody !== "earth" ? ["moon"] : [],
+        bodyTeleports: initTp,
+        spaceEdits: {},
+        unlockedSpaceAch: [],
         achievementsHex: "",
         maxCashHeld: TEST_START_CASH,
         maxCargoHeld: 0,
@@ -199,10 +251,89 @@
         completedMissions: [],
         cloudSaveCode: null,
         cloudWriteToken: null,
-        fuel: UPGRADE_TRACKS.fuel.tiers[upgrades.fuel].maxFuel,
-        hull: UPGRADE_TRACKS.hull.tiers[upgrades.hull].maxHull,
+        fuel: fuelTier.maxFuel,
+        spaceFuel: spFuelCap,
+        hull: hullTier.maxHull,
         heat: 0,
       };
+    }
+
+    getTierDef(trackId, lv) {
+      const merged = Space ? Space.getMergedTiers(trackId) : (UPGRADE_TRACKS[trackId]?.tiers || []);
+      const idx = Math.max(0, Math.min(merged.length - 1, lv || 0));
+      return merged[idx] || merged[0] || {};
+    }
+
+    getFamilyDef(trackId, lv) {
+      const def = this.getTierDef(trackId, lv);
+      return (def && def.family && UPGRADE_FAMILIES[def.family]) || getUpgradeFamily(trackId, lv);
+    }
+
+    getCargoUsedSlots() {
+      let used = 0;
+      const cargo = this.state.cargo || [];
+      for (let i = 0; i < cargo.length; i++) {
+        used += cargo[i]?.slots || 1;
+      }
+      return used;
+    }
+
+    getActiveBody() {
+      return Space ? Space.getBody(this.state?.currentBodyId || "earth") : { id: "earth", name: "Earth", radius: 1000, collisionRadius: 1000.5, g0: 1.0, sx: 23481000, sy: 0 };
+    }
+
+    isEarthCoreStrip(c, r) {
+      return c >= 0 && c < GRID_COLS && r >= 0 && r < GRID_ROWS;
+    }
+
+    getActiveTile(c, r, bodyId = this.state.currentBodyId) {
+      if (bodyId === "earth" && this.isEarthCoreStrip(c, r)) {
+        return { type: this.world.getType(c, r), sub: this.world.getSub(c, r) };
+      }
+      if (!Space) return { type: TILE.EMPTY, sub: 0 };
+      const body = Space.getBody(bodyId);
+      const edits = this.state.spaceEdits && this.state.spaceEdits[body.id];
+      return Space.getPlanetTile(body, c, r, this.world.seed, edits);
+    }
+
+    setActiveTile(c, r, type, sub = 0, bodyId = this.state.currentBodyId) {
+      if (bodyId === "earth" && this.isEarthCoreStrip(c, r)) {
+        this.world.setCell(c, r, type, sub);
+        return;
+      }
+      if (!this.state.spaceEdits) this.state.spaceEdits = {};
+      if (!this.state.spaceEdits[bodyId]) this.state.spaceEdits[bodyId] = {};
+      this.state.spaceEdits[bodyId][`${c},${r}`] = { type, sub };
+    }
+
+    dissolveEarthSideWalls() {
+      for (let r = 0; r < GRID_ROWS; r++) {
+        const st = getStratumForRow(r);
+        if (this.world.getType(0, r) === TILE.BEDROCK) this.world.setCell(0, r, TILE.DIRT, st.sub || 0);
+        if (this.world.getType(GRID_COLS - 1, r) === TILE.BEDROCK) this.world.setCell(GRID_COLS - 1, r, TILE.DIRT, st.sub || 0);
+      }
+    }
+
+    triggerSpaceSecretUnlock() {
+      if (this.state.spaceUnlocked) return;
+      this.state.spaceUnlocked = true;
+      this.levitateActive = true;
+      this.levitateHeight = 0;
+      this.dissolveEarthSideWalls();
+      sound.playLevitate();
+      this.spawnParticles(this.player.x, this.player.y, "#00e5a0", 28, 170);
+      this.spawnParticles(this.player.x, this.player.y, "#fde047", 20, 140);
+      this.spawnFloatText(this.player.x, this.player.y - 36, "✨ WEIGHTLESS ANOMALY UNLOCKED!", "#00e5a0");
+      this.toast(
+        "🌌 SECRET DISCOVERED: PLANETARY GRAVITY SHIFT!",
+        "Your rig hovers 1 block above Earth's antipode! The globe has expanded into 2D space — inspect Heat Radiator & Space Fuel in the Garage!",
+        "good",
+        9000
+      );
+      this.checkAchievements(false);
+      this.markSaveDirty();
+      this.saveNow(true);
+      this.notifyUI("space_unlock");
     }
 
     invalidateStats() {
@@ -260,23 +391,40 @@
     }
 
     resetPlayerToSurface() {
-      const startRow = IS_TEST_MODE && TEST_START_ROW >= 0 ? TEST_START_ROW : -1;
-      const startCol = IS_TEST_MODE && TEST_START_ROW >= 0 ? TEST_START_COL : 20;
-      if (startRow >= 0 && startRow < GRID_ROWS - 1) {
-        const curT = this.world.getType(startCol, startRow);
-        if (curT !== TILE.TELEPORT && curT !== TILE.CORE) {
-          this.world.setCell(startCol, startRow, TILE.EMPTY, 0);
+      const bodyId = this.state?.currentBodyId || "earth";
+      const body = Space ? Space.getBody(bodyId) : null;
+      this.flight.active = false;
+      this.flight.vx = 0;
+      this.flight.vy = 0;
+      this.flight.warpIdx = 0;
+      this.spaceFall.active = false;
+      this.spaceFall.vy = 0;
+
+      let startRow = -1;
+      let startCol = 20;
+      if (bodyId === "earth") {
+        startRow = IS_TEST_MODE && TEST_START_ROW >= 0 ? TEST_START_ROW : -1;
+        startCol = IS_TEST_MODE && TEST_START_ROW >= 0 ? TEST_START_COL : 20;
+        if (startRow >= 0 && startRow < GRID_ROWS - 1) {
+          const curT = this.world.getType(startCol, startRow);
+          if (curT !== TILE.TELEPORT && curT !== TILE.CORE) {
+            this.world.setCell(startCol, startRow, TILE.EMPTY, 0);
+          }
         }
+      } else if (body) {
+        startCol = 0;
+        startRow = -Math.floor(body.radius) - 1;
       }
+
       this.player = {
         col: startCol,
-        row: startRow, // -1 = highest top level above row 0
+        row: startRow,
         x: (startCol + 0.5) * TILE_SIZE,
         y: (startRow + 1) * TILE_SIZE,
         facing: 1,
-        aimDir: "right", // "left" | "right" | "up" | "down"
+        aimDir: "right",
         treadPhase: 0,
-        step: null, // { startX, startY, endX, endY, targetCol, targetRow, dir, isDig, progress, duration, fuelCost }
+        step: null,
         freshPressDir: null,
         freshPressCol: -999,
         freshPressRow: -999,
@@ -292,8 +440,8 @@
         teleportFlash: 0,
       };
       this.camX = this.player.x - this.canvas.width * 0.5;
-      this.camY = startRow >= 0 ? this.player.y - this.canvas.height * 0.52 : -this.canvas.height * 0.45;
-      this.revealCurrentVision();
+      this.camY = startRow < 0 ? this.player.y - this.canvas.height * 0.48 : this.player.y - this.canvas.height * 0.52;
+      if (bodyId === "earth") this.revealCurrentVision();
     }
 
     cancelCurrentDig(newDir = null) {
@@ -379,20 +527,21 @@
         return this._cachedStats;
       }
       const u = this.state.upgrades;
-      const drill = UPGRADE_TRACKS.drill.tiers[u.drill] || UPGRADE_TRACKS.drill.tiers[0];
-      const fuel = UPGRADE_TRACKS.fuel.tiers[u.fuel] || UPGRADE_TRACKS.fuel.tiers[0];
-      const cargoIdx = Math.min(UPGRADE_TRACKS.cargo.tiers.length - 1, u.cargo || 0);
-      const cargo = UPGRADE_TRACKS.cargo.tiers[cargoIdx] || UPGRADE_TRACKS.cargo.tiers[0];
-      const engine = UPGRADE_TRACKS.engine.tiers[u.engine] || UPGRADE_TRACKS.engine.tiers[0];
-      const hull = UPGRADE_TRACKS.hull.tiers[u.hull] || UPGRADE_TRACKS.hull.tiers[0];
-      const cooler = UPGRADE_TRACKS.cooler.tiers[Math.min(UPGRADE_TRACKS.cooler.tiers.length - 1, u.cooler || 0)] || UPGRADE_TRACKS.cooler.tiers[0];
+      const drill = this.getTierDef("drill", u.drill);
+      const fuel = this.getTierDef("fuel", u.fuel);
+      const cargo = this.getTierDef("cargo", u.cargo);
+      const engine = this.getTierDef("engine", u.engine);
+      const hull = this.getTierDef("hull", u.hull);
+      const cooler = this.getTierDef("cooler", u.cooler);
       const mapRange = UPGRADE_TRACKS.mapRange.tiers[Math.min(UPGRADE_TRACKS.mapRange.tiers.length - 1, u.mapRange || 0)] || UPGRADE_TRACKS.mapRange.tiers[0];
       const tpScanner = UPGRADE_TRACKS.tpScanner.tiers[Math.min(UPGRADE_TRACKS.tpScanner.tiers.length - 1, u.tpScanner || 0)] || UPGRADE_TRACKS.tpScanner.tiers[0];
+      const spFuel = this.getTierDef("spaceFuel", u.spaceFuel || 0);
 
       this._cachedStats = {
         drillSpeed: drill.speed,
         canBreakBoulder: drill.boulder,
         maxFuel: fuel.maxFuel,
+        maxSpaceFuel: spFuel.maxSpaceFuel || 0,
         maxCargo: cargo.capacity,
         moveSpeed: engine.moveSpeed,
         surfaceSpeed: engine.surfaceSpeed || engine.moveSpeed,
@@ -400,6 +549,9 @@
         maxHull: hull.maxHull,
         safeDepth: cooler.safeDepth,
         lavaMult: cooler.lavaMult,
+        canFly: !!cooler.canFly,
+        thrust: cooler.thrust || 0,
+        solarShield: !!cooler.solarShield,
         mapExtraTiles: mapRange.extraTiles,
         tpScanLevel: tpScanner.maxGate,
       };
@@ -434,13 +586,14 @@
       const nodes = [
         {
           id: "surface",
-          name: "Surface Teleport Hub",
+          name: "Earth Surface Teleport Hub",
           depthM: 0,
           coreDepthM: 0,
           col: 2,
           row: -1,
           index: 0,
           isSurface: true,
+          bodyId: "earth",
         },
       ];
       const discovered = Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : [];
@@ -458,8 +611,26 @@
             index: tp.index,
             tier: tp.tier || tp.index,
             isSurface: false,
+            bodyId: "earth",
           });
         }
+      }
+      const bTps = Array.isArray(this.state.bodyTeleports) ? this.state.bodyTeleports : [];
+      for (let i = 0; i < bTps.length; i++) {
+        const bt = bTps[i];
+        if (!bt || bt.bodyId === "earth") continue;
+        nodes.push({
+          id: `body:${bt.bodyId}`,
+          name: `${bt.name} Surface Gate`,
+          depthM: 0,
+          coreDepthM: 0,
+          col: bt.c,
+          row: bt.r,
+          index: 100 + i,
+          isSurface: true,
+          isSpaceGate: true,
+          bodyId: bt.bodyId,
+        });
       }
       return nodes.sort((a, b) => a.index - b.index);
     }
@@ -467,8 +638,25 @@
     warpToTeleportNode(targetId) {
       let destCol = 2;
       let destRow = -1;
-      let destLabel = "Surface Teleport Hub";
-      if (targetId !== "surface") {
+      let destLabel = "Earth Surface Teleport Hub";
+      let destBodyId = "earth";
+
+      if (typeof targetId === "string" && targetId.startsWith("body:")) {
+        destBodyId = targetId.slice(5);
+        const body = Space ? Space.getBody(destBodyId) : null;
+        if (!body) return false;
+        const bt = Array.isArray(this.state.bodyTeleports)
+          ? this.state.bodyTeleports.find((t) => t.bodyId === destBodyId)
+          : null;
+        destCol = bt && typeof bt.c === "number" ? bt.c : 0;
+        destRow = bt && typeof bt.r === "number" ? bt.r : -Math.floor(body.radius) - 1;
+        if (bt && typeof bt.padC === "number") {
+          this.setActiveTile(bt.padC, bt.padR, TILE.TELEPORT, 100 + body.idx, destBodyId);
+        }
+        this.setActiveTile(destCol, destRow, TILE.EMPTY, 0, destBodyId);
+        destLabel = `${body.name} Surface Gate`;
+        this.state.heat = 0;
+      } else if (targetId !== "surface") {
         const gate = this.world.getTeleportById(targetId);
         if (!gate) return false;
         destCol = gate.col;
@@ -478,6 +666,13 @@
       } else {
         this.state.heat = 0;
       }
+
+      this.state.currentBodyId = destBodyId;
+      this.flight.active = false;
+      this.flight.vx = 0;
+      this.flight.vy = 0;
+      this.flight.warpIdx = 0;
+      this.spaceFall.active = false;
 
       this.player.col = destCol;
       this.player.row = destRow;
@@ -489,18 +684,32 @@
       this.clearDigHold();
       this.player.teleportFlash = 0.65;
 
-      const worldW = GRID_COLS * TILE_SIZE;
-      const worldH = GRID_ROWS * TILE_SIZE;
-      const maxCamX = Math.max(0, worldW - this.canvas.width);
-      const maxCamY = Math.max(0, worldH - this.canvas.height);
-      const targetCamX = this.player.x - this.canvas.width * 0.5;
-      const targetCamY = destRow === -1 ? -this.canvas.height * 0.45 : this.player.y - this.canvas.height * 0.52;
-      this.camX = Math.max(0, Math.min(maxCamX, targetCamX));
-      this.camY = Math.max(-320, Math.min(maxCamY, targetCamY));
-      this.revealCurrentVision();
+      if (destBodyId === "earth") {
+        const worldW = GRID_COLS * TILE_SIZE;
+        const worldH = GRID_ROWS * TILE_SIZE;
+        const maxCamX = Math.max(0, worldW - this.canvas.width);
+        const maxCamY = Math.max(0, worldH - this.canvas.height);
+        const targetCamX = this.player.x - this.canvas.width * 0.5;
+        const targetCamY = destRow === -1 ? -this.canvas.height * 0.45 : this.player.y - this.canvas.height * 0.52;
+        this.camX = Math.max(0, Math.min(maxCamX, targetCamX));
+        this.camY = Math.max(-320, Math.min(maxCamY, targetCamY));
+        this.revealCurrentVision();
+      } else {
+        this.camX = this.player.x - this.canvas.width * 0.5;
+        this.camY = this.player.y - this.canvas.height * 0.5;
+      }
 
       let near = null;
-      if (destRow === -1) {
+      if (destBodyId !== "earth") {
+        const body = Space.getBody(destBodyId);
+        near = {
+          id: "teleport",
+          gateId: `body:${destBodyId}`,
+          label: `${body.name.toUpperCase()} TELEPORT GATE`,
+          subtitle: "Cosmic Fast Travel",
+          color: "#e879f9",
+        };
+      } else if (destRow === -1) {
         const rigCol = this.player.col + 0.5;
         for (let i = 0; i < SURFACE_BUILDINGS.length; i++) {
           const b = SURFACE_BUILDINGS[i];
@@ -755,12 +964,36 @@
     }
 
     getDepthMeters() {
-      if (this.player.row < 0 && !this.player.step) return 0;
-      return Math.max(0, Math.round((this.player.y / TILE_SIZE) * METERS_PER_ROW));
+      if (this.flight && this.flight.active) return 0;
+      const body = this.getActiveBody();
+      const c = this.player ? this.player.x / TILE_SIZE - 0.5 : 20;
+      const r = this.player ? this.player.y / TILE_SIZE - 1.0 : -1;
+      if (body.id === "earth" && this.isEarthCoreStrip(Math.round(c), Math.round(Math.max(0, r)))) {
+        if (this.player.row < 0 && !this.player.step) return 0;
+        return Math.max(0, Math.round((this.player.y / TILE_SIZE) * METERS_PER_ROW));
+      }
+      const dc = body.id === "earth" ? c - Space.EARTH_CX : c;
+      const dr = body.id === "earth" ? r - Space.EARTH_CY : r;
+      return Math.max(0, Math.round((body.radius - Math.hypot(dc, dr)) * METERS_PER_ROW));
+    }
+
+    isStandingOnOuterSurface() {
+      if (this.flight && this.flight.active) return true;
+      const body = this.getActiveBody();
+      if (body.id === "earth") {
+        if (this.player.row === -1 || this.player.row === GRID_ROWS - 1) return true;
+        if (this.isEarthCoreStrip(this.player.col, this.player.row)) return false;
+      }
+      const c = this.player.col;
+      const r = this.player.row;
+      const dc = body.id === "earth" ? c - Space.EARTH_CX : c;
+      const dr = body.id === "earth" ? r - Space.EARTH_CY : r;
+      if (Math.hypot(dc, dr) < body.radius - 1.5) return false;
+      return this.getActiveTile(c, r, body.id).type === TILE.EMPTY;
     }
 
     getEstimatedReturnFuel() {
-      if (this.player.row === -1 || this.player.row === GRID_ROWS - 1) return 0;
+      if (this.isStandingOnOuterSurface()) return 0;
       const depthM = this.getDepthMeters();
       const coreDistRows = Math.max(0, Math.round(getCoreDepthMeters(depthM) / METERS_PER_ROW));
       if (coreDistRows <= 0) return 0;
@@ -803,8 +1036,13 @@
         let pCol = 20;
         let pRow = -1;
         if (parsed.player && typeof parsed.player.col === "number") {
-          pCol = Math.max(1, Math.min(GRID_COLS - 2, Math.floor(parsed.player.col)));
-          pRow = Math.max(-1, Math.min(GRID_ROWS - 1, Math.floor(parsed.player.row ?? -1)));
+          const isEarthMain = (!parsed.state.spaceUnlocked) && (!parsed.state.currentBodyId || parsed.state.currentBodyId === "earth");
+          pCol = isEarthMain
+            ? Math.max(1, Math.min(GRID_COLS - 2, Math.floor(parsed.player.col)))
+            : Math.floor(parsed.player.col);
+          pRow = isEarthMain
+            ? Math.max(-1, Math.min(GRID_ROWS - 1, Math.floor(parsed.player.row ?? -1)))
+            : Math.floor(parsed.player.row ?? -1);
         }
         if (!this.world.deserialize(parsed.world, discIds, !!parsed.state.planetCoreBroken, pCol, pRow)) {
           return { ok: false, error: "Incompatible mine grid dimensions." };
@@ -834,7 +1072,20 @@
           completedMissions: Array.isArray(parsed.state.completedMissions) ? parsed.state.completedMissions : [],
           discoveredTeleports: discIds,
           planetCoreBroken: !!parsed.state.planetCoreBroken,
+          spaceUnlocked: !!parsed.state.spaceUnlocked,
+          currentBodyId: parsed.state.currentBodyId || "earth",
+          visitedBodies: Array.isArray(parsed.state.visitedBodies) ? parsed.state.visitedBodies : ["earth"],
+          coredBodies: Array.isArray(parsed.state.coredBodies) ? parsed.state.coredBodies : [],
+          bodyTeleports: Array.isArray(parsed.state.bodyTeleports) ? parsed.state.bodyTeleports : [],
+          spaceEdits: parsed.state.spaceEdits && typeof parsed.state.spaceEdits === "object" ? parsed.state.spaceEdits : {},
+          unlockedSpaceAch: Array.isArray(parsed.state.unlockedSpaceAch) ? parsed.state.unlockedSpaceAch : [],
+          spaceFuel: typeof parsed.state.spaceFuel === "number" ? parsed.state.spaceFuel : base.spaceFuel,
         };
+        if (this.state.spaceUnlocked) this.dissolveEarthSideWalls();
+        if (this.state.currentBodyId !== "earth" && parsed.player && typeof parsed.player.col === "number") {
+          pCol = Math.floor(parsed.player.col);
+          pRow = Math.floor(parsed.player.row ?? -274);
+        }
         this.player.col = pCol;
         this.player.row = pRow;
         this.player.x = (this.player.col + 0.5) * TILE_SIZE;
@@ -1003,36 +1254,42 @@
     }
 
     collectSquareContents(col, row, fromBlast = false) {
-      const type = this.world.getType(col, row);
-      const sub = this.world.getSub(col, row);
+      const activeBody = this.getActiveBody();
+      const isMainEarth = activeBody.id === "earth" && this.isEarthCoreStrip(col, row);
+      const cell = this.getActiveTile(col, row, activeBody.id);
+      const type = cell.type;
+      const sub = cell.sub;
       if (type === TILE.EMPTY || type === TILE.BEDROCK || type === TILE.CONCRETE || type === TILE.TELEPORT) return;
       if (fromBlast && type === TILE.CORE) return;
 
       const wx = (col + 0.5) * TILE_SIZE;
       const wy = (row + 0.5) * TILE_SIZE;
-      const st = getStratumForRow(row);
+      const st = isMainEarth ? getStratumForRow(row) : { fill: activeBody.crustColor || "#64748b", speck: "#cbd5e1" };
       const stats = this.getStats();
 
       if (type === TILE.MINERAL) {
-        const min = getMineralByIndex(sub);
+        const min = Space ? Space.getAnyMineralByIndex(sub) : getMineralByIndex(sub);
         if (min) {
           if (!this.state.mineralsMined) this.state.mineralsMined = {};
           this.state.mineralsMined[min.id] = (this.state.mineralsMined[min.id] || 0) + 1;
           this.spawnParticles(wx, wy, min.color, 12, 140);
-          if (this.state.cargo.length < stats.maxCargo) {
+          const itemSlots = min.slots || 1;
+          if (this.getCargoUsedSlots() + itemSlots <= stats.maxCargo) {
             this.state.cargo.push({
               mineralIndex: min.index,
               id: min.id,
               name: min.name,
               value: min.value,
               color: min.color,
+              slots: itemSlots,
             });
-            sound.playMineralPickup(min.index);
-            this.spawnFloatText(wx, wy - 14, `+${min.name} ($${min.value.toLocaleString()})`, min.shineColor);
+            sound.playMineralPickup(Math.min(20, min.index));
+            const slotNote = itemSlots > 1 ? ` [${itemSlots} slots]` : "";
+            this.spawnFloatText(wx, wy - 14, `+${min.name}${slotNote} ($${min.value.toLocaleString()})`, min.shineColor || "#ffffff");
           } else {
             sound.playDenied();
-            this.spawnFloatText(wx, wy - 14, `CARGO FULL!`, "#f87171");
-            this.toast("Cargo Bay Full!", "Return to the Ore Smelter to sell minerals or upgrade Cargo.", "warn");
+            this.spawnFloatText(wx, wy - 14, `CARGO FULL! (${itemSlots} slots)`, "#f87171");
+            this.toast("Cargo Bay Full!", `Needs ${itemSlots} free slot(s). Sell ores or upgrade Cargo Bay!`, "warn");
           }
         }
       } else if (type === TILE.RELIC) {
@@ -1062,7 +1319,28 @@
           this.damageHull(Math.max(8, Math.round(28 * stats.lavaMult)), "MELTED IN LAVA");
         }
       } else if (type === TILE.CORE) {
-        if (sub === 3) {
+        if (activeBody.id !== "earth") {
+          sound.playExplosion();
+          this.addShake(10, 0.3);
+          const reward = sub === 3 ? (activeBody.coreRewardCash || 500000000) : Math.round((activeBody.coreRewardCash || 100000000) * (sub === 2 ? 0.35 : 0.15));
+          this.state.money += reward;
+          this.state.totalEarned += reward;
+          this.spawnParticles(wx, wy, sub === 3 ? "#ff1f3d" : sub === 2 ? "#ff7300" : "#fde047", 28, 220);
+          this.spawnFloatText(wx, wy - 20, `🌟 ${activeBody.name.toUpperCase()} CORE +$${reward.toLocaleString()}!`, "#fde047");
+          if (sub === 3) {
+            if (!Array.isArray(this.state.coredBodies)) this.state.coredBodies = [];
+            if (!this.state.coredBodies.includes(activeBody.id)) {
+              this.state.coredBodies.push(activeBody.id);
+              sound.playVictory();
+              this.toast(
+                `🌟 ${activeBody.name.toUpperCase()} CORE BREACHED!`,
+                `Reward +$${reward.toLocaleString()}! Check Upgrade Garage for new Space Fuel & Thruster tech!`,
+                "good",
+                8000
+              );
+            }
+          }
+        } else if (sub === 3) {
           this.spawnParticles(wx, wy, "#ff001e", 42, 260);
           this.spawnParticles(wx, wy, "#ffff00", 28, 220);
           this.addShake(16, 0.8);
@@ -1095,7 +1373,7 @@
         sound.playRockBreak();
       }
 
-      this.world.setCell(col, row, TILE.EMPTY, 0);
+      this.setActiveTile(col, row, TILE.EMPTY, 0, activeBody.id);
       this.state.blocksDug++;
       this.checkMissions();
       if (type !== TILE.DIRT || this.time - this.lastAchCheckAt >= 0.5) {
@@ -1106,7 +1384,7 @@
       this.saveNow();
       this.notifyUI("dig");
 
-      if (type === TILE.CORE && sub === 3) {
+      if (activeBody.id === "earth" && type === TILE.CORE && sub === 3) {
         if (window.SteamBridge && typeof window.SteamBridge.unlockAchievement === "function") {
           window.SteamBridge.unlockAchievement("CORE_BREAKER");
         }
@@ -1205,13 +1483,27 @@
         this.state.consumablesUsed = (this.state.consumablesUsed || 0) + 1;
         this.player.teleportFlash = 0.6;
         sound.playTeleport();
-        this.player.col = 20;
-        this.player.row = -1;
-        this.player.x = 20.5 * TILE_SIZE;
-        this.player.y = 0;
+        const curBody = this.getActiveBody();
+        if (curBody.id !== "earth" && Space) {
+          const bt = Array.isArray(this.state.bodyTeleports)
+            ? this.state.bodyTeleports.find((t) => t.bodyId === curBody.id)
+            : null;
+          const tc = bt && typeof bt.c === "number" ? bt.c : 0;
+          const tr = bt && typeof bt.r === "number" ? bt.r : -Math.floor(curBody.radius) - 1;
+          this.player.col = tc;
+          this.player.row = tr;
+          this.player.x = (tc + 0.5) * TILE_SIZE;
+          this.player.y = (tr + 1) * TILE_SIZE;
+          this.toast("Teleported!", `Safely warped to ${curBody.name} Surface Gate!`, "good");
+        } else {
+          this.player.col = 20;
+          this.player.row = -1;
+          this.player.x = 20.5 * TILE_SIZE;
+          this.player.y = 0;
+          this.toast("Teleported!", "Safely warped back to base with all your cargo!", "good");
+        }
         this.player.step = null;
         this.state.heat = 0;
-        this.toast("Teleported!", "Safely warped back to base with all your cargo!", "good");
       }
 
       this.checkAchievements(false);
@@ -1262,8 +1554,10 @@
       else if (dir === "up") tr--;
       else if (dir === "down") tr++;
 
-      // Boundary checks: cols 1..(GRID_COLS - 2)
-      if (tc < 1 || tc > GRID_COLS - 2) {
+      // Boundary checks: cols 1..(GRID_COLS - 2) before Space Secret Unlock; circular planet open afterwards!
+      const activeBody = this.getActiveBody();
+      const isCircularMode = !!this.state.spaceUnlocked || activeBody.id !== "earth";
+      if (!isCircularMode && (tc < 1 || tc > GRID_COLS - 2)) {
         this.clearDigHold();
         return false;
       }
@@ -1274,8 +1568,90 @@
         }
       };
 
-      // Case 1: Driving along the highest top surface (row === -1)
-      if (r === -1) {
+      const isSolidAt = (qc, qr) => {
+        const ct = this.getActiveTile(qc, qr, activeBody.id);
+        return ct.type !== TILE.EMPTY && ct.type !== TILE.TELEPORT;
+      };
+
+      // Case 1: Circular Surface Walking on Non-Earth bodies or Earth outer globe
+      const standingOnOuterEarth =
+        activeBody.id === "earth" && isCircularMode && (c < 0 || c >= GRID_COLS || tc < 0 || tc >= GRID_COLS);
+      if (activeBody.id !== "earth" || standingOnOuterEarth) {
+        const tileHere = this.getActiveTile(c, r, activeBody.id);
+        const surfBelow = isSolidAt(c, r + 1) || this.getActiveTile(c, r + 1, activeBody.id).type === TILE.TELEPORT;
+        const surfHere = tileHere.type === TILE.EMPTY && surfBelow;
+        if (surfHere && (dir === "left" || dir === "right")) {
+          let destC = tc;
+          let destR = r;
+          if (isSolidAt(tc, r)) {
+            if (!isSolidAt(tc, r - 1)) {
+              destR = r - 1;
+            } else {
+              destR = r;
+            }
+          } else {
+            const belowT = this.getActiveTile(tc, r + 1, activeBody.id);
+            const hasFloorNext = belowT.type !== TILE.EMPTY;
+            if (!hasFloorNext) {
+              const floor2 = this.getActiveTile(tc, r + 2, activeBody.id);
+              if (floor2.type !== TILE.EMPTY) {
+                destR = r + 1;
+              } else {
+                let foundDrop = -1;
+                for (let d = 2; d <= 6; d++) {
+                  if (this.getActiveTile(tc, r + d + 1, activeBody.id).type !== TILE.EMPTY) {
+                    foundDrop = r + d;
+                    break;
+                  }
+                }
+                if (foundDrop !== -1) destR = foundDrop;
+                else if (Math.abs(tc - (activeBody.id === "earth" ? Space.EARTH_CX : 0)) > activeBody.radius + 1) {
+                  destR = r + 1;
+                }
+              }
+            }
+            this.clearDigHold();
+            consumeFreshIfMatch();
+            this.player.step = {
+              startX: this.player.x,
+              startY: this.player.y,
+              endX: (destC + 0.5) * TILE_SIZE,
+              endY: (destR + 1) * TILE_SIZE,
+              targetCol: destC,
+              targetRow: destR,
+              dir,
+              isDig: false,
+              progress: 0,
+              duration: Math.max(0.035, 0.085 / stats.surfaceSpeed),
+              fuelCost: 0,
+            };
+            sound.playStepTick(true);
+            return true;
+          }
+          if (destR === r - 1) {
+            this.clearDigHold();
+            consumeFreshIfMatch();
+            this.player.step = {
+              startX: this.player.x,
+              startY: this.player.y,
+              endX: (destC + 0.5) * TILE_SIZE,
+              endY: (destR + 1) * TILE_SIZE,
+              targetCol: destC,
+              targetRow: destR,
+              dir,
+              isDig: false,
+              progress: 0,
+              duration: Math.max(0.035, 0.085 / stats.surfaceSpeed),
+              fuelCost: 0,
+            };
+            sound.playStepTick(true);
+            return true;
+          }
+        }
+      }
+
+      // Case 1: Driving along Earth's central Surface Bridge (row === -1, cols 0..41)
+      if (activeBody.id === "earth" && r === -1 && this.isEarthCoreStrip(c, 0)) {
         if (dir === "up") {
           this.clearDigHold();
           return false;
@@ -1302,8 +1678,8 @@
         // Only go down when user explicitly presses S / ArrowDown!
       }
 
-      // Climbing back onto the top surface from row 0
-      if (tr === -1) {
+      // Climbing back onto Earth's central top surface from row 0
+      if (activeBody.id === "earth" && tr === -1 && this.isEarthCoreStrip(tc, 0)) {
         this.clearDigHold();
         if (!hasFuel) {
           sound.playDenied();
@@ -1328,21 +1704,27 @@
       }
 
       // Case 1B: Driving along the 10,000m reversed Antipode surface (row === GRID_ROWS - 1)
-      if (r === GRID_ROWS - 1) {
-        if (dir === "down") {
+      if (activeBody.id === "earth" && r === GRID_ROWS - 1 && this.isEarthCoreStrip(c, GRID_ROWS - 1)) {
+        if (dir === "down" && !this.state.spaceUnlocked) {
           this.clearDigHold();
           return false;
         }
         if (dir === "left" || dir === "right") {
           this.clearDigHold();
           consumeFreshIfMatch();
+          let destR = GRID_ROWS - 1;
+          if (this.state.spaceUnlocked && !this.isEarthCoreStrip(tc, destR)) {
+            const dc = tc - Space.EARTH_CX;
+            const span = Math.sqrt(Math.max(0, Space.EARTH_COLLISION_R * Space.EARTH_COLLISION_R - dc * dc));
+            destR = Math.floor(Space.EARTH_CY + span);
+          }
           this.player.step = {
             startX: this.player.x,
             startY: this.player.y,
             endX: (tc + 0.5) * TILE_SIZE,
-            endY: this.player.y,
+            endY: (destR + 1) * TILE_SIZE,
             targetCol: tc,
-            targetRow: GRID_ROWS - 1,
+            targetRow: destR,
             dir,
             isDig: false,
             progress: 0,
@@ -1354,7 +1736,7 @@
         }
       }
 
-      if (tr >= GRID_ROWS) {
+      if (activeBody.id === "earth" && !isCircularMode && tr >= GRID_ROWS) {
         this.clearDigHold();
         if (this.player.deniedCooldown <= 0) {
           sound.playDenied();
@@ -1364,12 +1746,29 @@
       }
 
       // Target underground square check
-      const type = this.world.getType(tc, tr);
+      const cell = this.getActiveTile(tc, tr, activeBody.id);
+      const type = cell.type;
 
       // Already-mined ("used") empty square or indestructible Teleport Gate: immediate, faster & much cheaper fuel!
       if (type === TILE.EMPTY || type === TILE.TELEPORT) {
         this.clearDigHold();
-        if (!hasFuel) {
+        // Outside planetary radius: do not tread-walk off into open vacuum unless beside/on solid perimeter
+        const dcTarget = activeBody.id === "earth" ? tc - Space.EARTH_CX : tc;
+        const drTarget = activeBody.id === "earth" ? tr - Space.EARTH_CY : tr;
+        const outsideDisk = Math.hypot(dcTarget, drTarget) > activeBody.collisionRadius;
+        const onOuterSurfaceEmpty =
+          type === TILE.EMPTY &&
+          (isSolidAt(tc, tr + 1) ||
+            this.getActiveTile(tc, tr + 1, activeBody.id).type === TILE.TELEPORT ||
+            (activeBody.id === "earth" && tr === -1 && this.isEarthCoreStrip(tc, 0)));
+        if (outsideDisk && type === TILE.EMPTY && !onOuterSurfaceEmpty) {
+          // Allow hugging steep circular flanks only if adjacent horizontally to solid wall
+          const adjacentWall = isSolidAt(tc - 1, tr) || isSolidAt(tc + 1, tr) || isSolidAt(tc, tr - 1);
+          if (!adjacentWall) {
+            return false;
+          }
+        }
+        if (!hasFuel && !onOuterSurfaceEmpty) {
           sound.playDenied();
           return false;
         }
@@ -1384,10 +1783,10 @@
           dir,
           isDig: false,
           progress: 0,
-          duration: 0.44 / stats.moveSpeed,
-          fuelCost: 0.085 / stats.fuelEff,
+          duration: onOuterSurfaceEmpty ? Math.max(0.035, 0.085 / stats.surfaceSpeed) : 0.44 / stats.moveSpeed,
+          fuelCost: onOuterSurfaceEmpty ? 0 : 0.085 / stats.fuelEff,
         };
-        sound.playStepTick(false);
+        sound.playStepTick(onOuterSurfaceEmpty);
         return true;
       }
 
@@ -1423,6 +1822,46 @@
       this.player.freshPressDir = null;
 
       const canWarn = isFreshOnSameCell || this.player.deniedCooldown <= 0;
+      const drillLv = this.state.upgrades.drill || 0;
+
+      // Non-Earth circular body or Earth outer globe block gating & cosmic drill timings
+      if (activeBody.id !== "earth" || !this.isEarthCoreStrip(tc, tr)) {
+        if (!hasFuel) {
+          if (canWarn) {
+            sound.playDenied();
+            this.player.deniedCooldown = 0.65;
+          }
+          return false;
+        }
+        const bInfo = Space ? Space.getBodyBlockInfo(activeBody, cell, tc - (activeBody.id === "earth" ? Space.EARTH_CX : 0), tr - (activeBody.id === "earth" ? Space.EARTH_CY : 0), this.world.seed) : null;
+        if (bInfo && bInfo.reqDrillLv > drillLv) {
+          if (canWarn) {
+            sound.playLockedClink();
+            this.spawnParticles((tc + 0.5) * TILE_SIZE, (tr + 0.5) * TILE_SIZE, "#c084fc", 8, 95);
+            this.spawnFloatText((tc + 0.5) * TILE_SIZE, tr * TILE_SIZE + 8, `NEED DRILL LV.${bInfo.reqDrillLv}!`, "#f87171");
+            this.toast("Drill Too Weak!", `${bInfo.name} requires Drill Lv.${bInfo.reqDrillLv}!`, "warn");
+            this.player.deniedCooldown = 0.65;
+          }
+          return false;
+        }
+        const baseDur = bInfo ? bInfo.durationBase : 0.45;
+        const speedMult = Math.max(1, (stats.drillSpeed || 1) / Math.max(1, Math.pow(1.9, Math.max(0, (bInfo?.reqDrillLv || 11) - 11)) * 900));
+        const dur = Math.max(0.045, Math.min(8.0, baseDur / speedMult));
+        this.player.step = {
+          startX: this.player.x,
+          startY: this.player.y,
+          endX: (tc + 0.5) * TILE_SIZE,
+          endY: (tr + 1) * TILE_SIZE,
+          targetCol: tc,
+          targetRow: tr,
+          dir,
+          isDig: true,
+          progress: 0,
+          duration: dur,
+          fuelCost: Math.max(0.25, dur * 1.4) / stats.fuelEff,
+        };
+        return true;
+      }
 
       if (type === TILE.BEDROCK) {
         if (canWarn) {
@@ -1449,7 +1888,6 @@
       }
 
       // Solid square drill-level & hardness gating
-      const drillLv = this.state.upgrades.drill || 0;
       const st = getStratumForRow(tr);
       if (st.minDrillLv > drillLv) {
         if (canWarn) {
@@ -1650,6 +2088,64 @@
       }
 
       const stats = this.getStats();
+      if (this.flight.active) {
+        this.updateSpaceFlight(dt, stats);
+        return;
+      }
+
+      // Secret 5-Minute Antipode Levitation Trigger (row === GRID_ROWS - 1 on Earth)
+      const activeBody0 = this.getActiveBody();
+      const anyMoveOrSpace =
+        this.keys["KeyW"] || this.keys["ArrowUp"] ||
+        this.keys["KeyS"] || this.keys["ArrowDown"] ||
+        this.keys["KeyA"] || this.keys["ArrowLeft"] ||
+        this.keys["KeyD"] || this.keys["ArrowRight"] ||
+        this.keys["Space"];
+      if (
+        !this.state.spaceUnlocked &&
+        activeBody0.id === "earth" &&
+        this.player.row === GRID_ROWS - 1 &&
+        !this.player.step &&
+        !this.modalOpen &&
+        !anyMoveOrSpace
+      ) {
+        this.antipodeIdleTimer += dt;
+        const secretWait = TEST_FAST_SECRET ? 1.5 : 300.0;
+        if (this.antipodeIdleTimer >= secretWait) {
+          this.triggerSpaceSecretUnlock();
+        }
+      } else {
+        this.antipodeIdleTimer = 0;
+      }
+
+      if (this.levitateActive && activeBody0.id === "earth" && this.player.row === GRID_ROWS - 1 && !this.player.step && !anyMoveOrSpace) {
+        this.levitateHeight = Math.min(0.85, this.levitateHeight + dt * 1.1);
+      } else {
+        this.levitateHeight = Math.max(0, this.levitateHeight - dt * 2.5);
+      }
+
+      // WALL-E Fire-Extinguisher Liftoff from Surface (hold SPACE)
+      if (this.keys["Space"] && !this.modalOpen && !this.player.step) {
+        if (this.state.spaceUnlocked) {
+          if (!stats.canFly) {
+            if (this.player.deniedCooldown <= 0) {
+              sound.playDenied();
+              this.toast("Flight Locked!", "Buy Heat Radiator Lv.7 (Spacery WALL-E Extinguisher) in Garage!", "warn");
+              this.player.deniedCooldown = 0.7;
+            }
+          } else if ((this.state.spaceFuel || 0) <= 0.1) {
+            if (this.player.deniedCooldown <= 0) {
+              sound.playDenied();
+              this.toast("Empty Space Fuel!", "Buy or Refuel Space Fuel before launching!", "warn");
+              this.player.deniedCooldown = 0.7;
+            }
+          } else {
+            this.launchIntoSpace(stats);
+            return;
+          }
+        }
+      }
+
       const depthM = this.getDepthMeters();
       if (depthM > this.state.maxDepthM) {
         this.state.maxDepthM = depthM;
@@ -1776,9 +2272,10 @@
         }
       }
 
-      // Surface Building & Underground Teleport Gate proximity detection
+      // Surface Building & Teleport Gate proximity detection (Earth + Cosmic Bodies)
       let foundBuilding = null;
-      if (this.player.row === -1 && !this.player.step) {
+      const activeBody = this.getActiveBody();
+      if (activeBody.id === "earth" && this.player.row === -1 && this.isEarthCoreStrip(this.player.col, 0) && !this.player.step) {
         const rigCol = this.player.col + 0.5;
         for (let i = 0; i < SURFACE_BUILDINGS.length; i++) {
           const b = SURFACE_BUILDINGS[i];
@@ -1787,7 +2284,33 @@
             break;
           }
         }
-      } else if (this.player.row >= 0 && !this.player.step && this.world.getType(this.player.col, this.player.row) === TILE.TELEPORT) {
+      } else if (activeBody.id !== "earth" && !this.player.step) {
+        const pc = this.player.col;
+        const pr = this.player.row;
+        const adj = [
+          [pc, pr],
+          [pc, pr + 1],
+          [pc, pr - 1],
+          [pc - 1, pr],
+          [pc + 1, pr],
+        ];
+        let onPad = false;
+        for (let i = 0; i < adj.length; i++) {
+          if (this.getActiveTile(adj[i][0], adj[i][1], activeBody.id).type === TILE.TELEPORT) {
+            onPad = true;
+            break;
+          }
+        }
+        if (onPad) {
+          foundBuilding = {
+            id: "teleport",
+            gateId: `body:${activeBody.id}`,
+            label: `${activeBody.name.toUpperCase()} TELEPORT GATE`,
+            subtitle: "Interplanetary Network",
+            color: "#e879f9",
+          };
+        }
+      } else if (activeBody.id === "earth" && this.player.row >= 0 && this.isEarthCoreStrip(this.player.col, this.player.row) && !this.player.step && this.world.getType(this.player.col, this.player.row) === TILE.TELEPORT) {
         const gate = this.world.getTeleportBySub(this.world.getSub(this.player.col, this.player.row));
         if (gate) {
           foundBuilding = {
@@ -1807,7 +2330,7 @@
       // Fuel return warning & stranded death check
       const estReturn = this.getEstimatedReturnFuel();
       const hasFuel = this.state.fuel > 0.001;
-      const onAnySurface = this.player.row === -1 || this.player.row === GRID_ROWS - 1;
+      const onAnySurface = this.isStandingOnOuterSurface();
       const isLowFuel = !onAnySurface && this.state.fuel <= Math.max(estReturn, stats.maxFuel * 0.22);
       if (isLowFuel && hasFuel) {
         sound.playLowFuelBeep(this.time);
@@ -1824,25 +2347,30 @@
       }
 
       // Free emergency surface fuel if stranded broke at surface
-      if (this.player.row === -1 && this.state.fuel < 1.5 && this.state.money < 3) {
+      if (activeBody.id === "earth" && this.player.row === -1 && this.state.fuel < 1.5 && this.state.money < 3) {
         this.state.fuel = 8;
         this.toast("Emergency Fuel", "Base crew topped up 8 L free fuel!", "info");
       }
 
-      sound.setDepthMood(coreDepthM);
-      sound.setLoops(isDrillingNow, isDrivingFast, stats.drillSpeed);
+      sound.setDepthMood(coreDepthM, activeBody.id !== "earth");
+      sound.setLoops(isDrillingNow, isDrivingFast, stats.drillSpeed, false);
 
-      // Smooth Camera Follow snapped to pixel grid
+      // Smooth Camera Follow snapped to pixel grid (unclamped in circular planet mode)
       const targetCamX = this.player.x - this.canvas.width * 0.5;
       const targetCamY = this.player.y - this.canvas.height * 0.52;
-      const worldW = GRID_COLS * TILE_SIZE;
-      const worldH = GRID_ROWS * TILE_SIZE + 320;
-      const maxCamX = Math.max(0, worldW - this.canvas.width);
-      const maxCamY = Math.max(0, worldH - this.canvas.height);
-
-      this.camX += (Math.max(0, Math.min(maxCamX, targetCamX)) - this.camX) * Math.min(1, dt * 10);
-      this.camY += (Math.max(-320, Math.min(maxCamY, targetCamY)) - this.camY) * Math.min(1, dt * 10);
-      this.revealCurrentVision();
+      if (this.state.spaceUnlocked || activeBody.id !== "earth") {
+        this.camX += (targetCamX - this.camX) * Math.min(1, dt * 10);
+        this.camY += (targetCamY - this.camY) * Math.min(1, dt * 10);
+        if (activeBody.id === "earth") this.revealCurrentVision();
+      } else {
+        const worldW = GRID_COLS * TILE_SIZE;
+        const worldH = GRID_ROWS * TILE_SIZE + 320;
+        const maxCamX = Math.max(0, worldW - this.canvas.width);
+        const maxCamY = Math.max(0, worldH - this.canvas.height);
+        this.camX += (Math.max(0, Math.min(maxCamX, targetCamX)) - this.camX) * Math.min(1, dt * 10);
+        this.camY += (Math.max(-320, Math.min(maxCamY, targetCamY)) - this.camY) * Math.min(1, dt * 10);
+        this.revealCurrentVision();
+      }
 
       // Every-1-second automatic localStorage save (only when state dirty; backup every 10s)
       if (this.saveDirty && this.time - this.lastSaveAt >= 1.0) {
@@ -1856,6 +2384,302 @@
       }
     }
 
+    getGlobalCoordsForTile(col, row, bodyId = this.state.currentBodyId) {
+      const body = Space.getBody(bodyId);
+      const cx = body.id === "earth" ? Space.EARTH_CX : 0;
+      const cy = body.id === "earth" ? Space.EARTH_CY : 0;
+      return { ux: body.sx + (col - cx), uy: body.sy + (row - cy) };
+    }
+
+    launchIntoSpace(stats) {
+      const body = this.getActiveBody();
+      const c = this.player.x / TILE_SIZE - 0.5;
+      const r = this.player.y / TILE_SIZE - 0.5;
+      const pos = this.getGlobalCoordsForTile(c, r, body.id);
+      let dx = pos.ux - body.sx;
+      let dy = pos.uy - body.sy;
+      let d = Math.hypot(dx, dy);
+      if (d < 0.01) { dx = 0; dy = -1; d = 1; }
+      const nx = dx / d;
+      const ny = dy / d;
+      // Start slightly clear above collision surface so initial frame doesn't re-collide
+      const safeDist = Math.max(d, body.collisionRadius + 1.25);
+      this.flight.active = true;
+      this.flight.x = body.sx + nx * safeDist;
+      this.flight.y = body.sy + ny * safeDist;
+      this.flight.vx = nx * 4.5;
+      this.flight.vy = ny * 4.5;
+      this.flight.warpIdx = 0;
+      this.flight.thrusting = true;
+      this.flight.thrustAngle = Math.atan2(ny, nx);
+      this.flight.crashWarn = null;
+      this.flight.coronaWarn = false;
+      this.player.nearBuilding = null;
+      if (this.onBuildingPrompt) this.onBuildingPrompt(null);
+      sound.setDepthMood(0, true);
+      sound.setLoops(false, false, stats.drillSpeed, true);
+      this.notifyUI("flight");
+    }
+
+    adjustSpaceWarp(delta) {
+      if (!this.flight.active || !Space) return;
+      const next = Math.max(0, Math.min(Space.WARP_STEPS.length - 1, this.flight.warpIdx + delta));
+      this.flight.warpIdx = next;
+      this.notifyUI("warp_change");
+    }
+
+    emergencySpaceRescue() {
+      if (!this.flight.active) return;
+      this.flight.active = false;
+      this.state.currentBodyId = "earth";
+      this.triggerDeath("STRANDED WITHOUT SPACE FUEL");
+    }
+
+    landOnBodyFromFlight(body, ux, uy, impactSpd) {
+      this.flight.active = false;
+      this.flight.warpIdx = 0;
+      this.flight.thrusting = false;
+      this.flight.crashWarn = null;
+      this.flight.coronaWarn = false;
+
+      if (impactSpd > Space.FATAL_LANDING_SPEED) {
+        this.state.currentBodyId = body.id;
+        this.triggerDeath(`CRASHED INTO ${body.name.toUpperCase()} (${impactSpd.toFixed(1)} blk/s)`);
+        return;
+      }
+
+      if (impactSpd > Space.SAFE_LANDING_SPEED) {
+        const stats = this.getStats();
+        const dmg = Math.ceil((impactSpd - Space.SAFE_LANDING_SPEED) * stats.maxHull * 0.075);
+        sound.playFallHit();
+        this.damageHull(dmg, `HARD LANDING ON ${body.name.toUpperCase()}`);
+        if (this.paused) return;
+        this.toast("⚠️ HARD LANDING!", `Touched ${body.name} at ${impactSpd.toFixed(1)} blk/s (-${dmg} Hull). Retro-brake next time!`, "warn", 5000);
+      } else {
+        sound.playLandingSafe();
+        this.toast(`🛬 Landed on ${body.name}!`, `Graceful touchdown (${impactSpd.toFixed(1)} blk/s)! Gravity: ${body.g0}g`, "good", 5500);
+      }
+
+      const cx = body.id === "earth" ? Space.EARTH_CX : 0;
+      const cy = body.id === "earth" ? Space.EARTH_CY : 0;
+      let dx = ux - body.sx;
+      let dy = uy - body.sy;
+      const dist = Math.hypot(dx, dy) || 1;
+      // Place rig 1 tile outside the circular perimeter at approach angle (and snap to top pad if Earth North!)
+      let lc = Math.round(cx + (dx / dist) * (body.collisionRadius + 1.1));
+      let lr = Math.round(cy + (dy / dist) * (body.collisionRadius + 1.1));
+      if (body.id === "earth" && lc >= 1 && lc <= GRID_COLS - 2 && lr <= 0) {
+        lr = -1;
+      }
+      // Step outward if landed inside a solid tile
+      for (let k = 0; k < 5; k++) {
+        if (this.getActiveTile(lc, lr, body.id).type === TILE.EMPTY) break;
+        lc = Math.round(lc + dx / dist);
+        lr = Math.round(lr + dy / dist);
+      }
+
+      this.state.currentBodyId = body.id;
+      if (!Array.isArray(this.state.visitedBodies)) this.state.visitedBodies = ["earth"];
+      const firstVisit = !this.state.visitedBodies.includes(body.id);
+      if (firstVisit) this.state.visitedBodies.push(body.id);
+
+      if (body.id !== "earth") {
+        // Deploy a cosmic Surface Teleport Pad on the solid block touching touchdown so no hiking is required!
+        const candidates = [
+          [lc, lr + 1],
+          [lc + 1, lr],
+          [lc - 1, lr],
+          [lc, lr - 1],
+        ].sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
+        let padC = candidates[0][0];
+        let padR = candidates[0][1];
+        for (let i = 0; i < candidates.length; i++) {
+          const ct = this.getActiveTile(candidates[i][0], candidates[i][1], body.id);
+          if (ct.type !== TILE.EMPTY) {
+            padC = candidates[i][0];
+            padR = candidates[i][1];
+            break;
+          }
+        }
+        if (!Array.isArray(this.state.bodyTeleports)) this.state.bodyTeleports = [];
+        let existingTp = this.state.bodyTeleports.find((t) => t.bodyId === body.id);
+        if (!existingTp) {
+          this.setActiveTile(padC, padR, TILE.TELEPORT, 100 + body.idx, body.id);
+          this.state.bodyTeleports.push({
+            bodyId: body.id,
+            name: body.name,
+            c: lc,
+            r: lr,
+            padC,
+            padR,
+          });
+        } else if (typeof existingTp.padC === "number") {
+          this.setActiveTile(existingTp.padC, existingTp.padR, TILE.TELEPORT, 100 + body.idx, body.id);
+        }
+        if (firstVisit) {
+          this.toast(
+            `🔭 ${body.name.toUpperCase()} UNLOCKED!`,
+            `Landing Teleport Pad deployed right below your treads! Press [E/Enter] to warp Earth↔${body.name}!`,
+            "good",
+            7000
+          );
+        }
+      }
+
+      this.player.col = lc;
+      this.player.row = lr;
+      this.player.x = (lc + 0.5) * TILE_SIZE;
+      this.player.y = (lr + 1) * TILE_SIZE;
+      this.player.step = null;
+      this.camX = this.player.x - this.canvas.width * 0.5;
+      this.camY = this.player.y - this.canvas.height * 0.52;
+      if (body.id !== "earth") {
+        const padPrompt = {
+          id: "teleport",
+          gateId: `body:${body.id}`,
+          label: `${body.name.toUpperCase()} TELEPORT GATE`,
+          subtitle: "Interplanetary Network",
+          color: "#e879f9",
+        };
+        this.player.nearBuilding = padPrompt;
+        if (this.onBuildingPrompt) this.onBuildingPrompt(padPrompt);
+      }
+      this.checkAchievements(false);
+      this.markSaveDirty();
+      this.saveNow(true);
+      this.notifyUI("landed");
+    }
+
+    updateSpaceFlight(dt, stats) {
+      const f = this.flight;
+      const thrustAccel = stats.thrust || 19.5;
+      const inUp = !!(this.keys["KeyW"] || this.keys["ArrowUp"]);
+      const inDown = !!(this.keys["KeyS"] || this.keys["ArrowDown"]);
+      const inLeft = !!(this.keys["KeyA"] || this.keys["ArrowLeft"]);
+      const inRight = !!(this.keys["KeyD"] || this.keys["ArrowRight"]);
+      const inSpace = !!this.keys["Space"];
+
+      const gInfo0 = Space.computeSpaceGravity(f.x, f.y);
+      const nearest = gInfo0.nearestBody;
+      const spd = Math.hypot(f.vx, f.vy);
+
+      // Inward radial check to auto-drop Time-Warp cleanly before planetary impact or Sun Corona
+      const ndx = nearest.sx - f.x;
+      const ndy = nearest.sy - f.y;
+      const nDist = Math.hypot(ndx, ndy) || 1;
+      const inwardVel = (f.vx * ndx + f.vy * ndy) / nDist;
+      const approachThresh = Math.max(1800, nearest.radius * 0.45);
+      const distSun = Math.hypot(f.x, f.y);
+      if (f.warpIdx > 0 && ((gInfo0.nearestSurfaceDist < approachThresh && inwardVel > 1.5) || (distSun < 260000 && !stats.solarShield))) {
+        f.warpIdx = 0;
+        this.toast("⏩ WARP DROPPED TO 1×", `Approaching ${distSun < 260000 ? "Solar Corona" : nearest.name}! Ready to brake.`, "warn", 3200);
+      }
+
+      const wantThrust = (inSpace || inUp || inDown || inLeft || inRight) && (this.state.spaceFuel || 0) > 0.01;
+      let tx = 0;
+      let ty = 0;
+      if (wantThrust) {
+        if (inSpace) {
+          // Near a body and falling or stationary: push directly AWAY from body center (classic WALL-E liftoff + braking!)
+          if (gInfo0.nearestSurfaceDist < Math.max(8000, nearest.radius * 4) && (inwardVel > -1.0 || spd < 12)) {
+            tx = -ndx / nDist;
+            ty = -ndy / nDist;
+          } else if (spd > 2.0) {
+            // Deep-space smart retro-brake opposing current velocity vector
+            tx = -f.vx / spd;
+            ty = -f.vy / spd;
+          } else {
+            tx = -ndx / nDist;
+            ty = -ndy / nDist;
+          }
+        }
+        if (inLeft) tx -= 0.72;
+        if (inRight) tx += 0.72;
+        if (inUp) ty -= 0.72;
+        if (inDown) ty += 0.72;
+        const tLen = Math.hypot(tx, ty);
+        if (tLen > 0.001) {
+          tx /= tLen;
+          ty /= tLen;
+          f.thrusting = true;
+          f.thrustAngle = Math.atan2(ty, tx);
+        } else {
+          f.thrusting = false;
+        }
+      } else {
+        f.thrusting = false;
+      }
+
+      const warpMult = Space.WARP_STEPS[f.warpIdx] || 1;
+      const totalSimDt = dt * (f.thrusting ? Math.min(25, warpMult) : warpMult);
+      const substeps = Math.min(28, Math.max(1, Math.ceil(totalSimDt / 0.05)));
+      const subDt = totalSimDt / substeps;
+
+      if (f.thrusting) {
+        // Fuel burns based on real seconds of thruster firing (~24/s gives comfortable Earth<->Moon reserve)
+        const burn = Math.min(this.state.spaceFuel, 24 * dt * (f.warpIdx > 2 ? 2 : 1));
+        this.state.spaceFuel = Math.max(0, this.state.spaceFuel - burn);
+        this.markSaveDirty();
+      }
+
+      let curG = gInfo0;
+      for (let s = 0; s < substeps; s++) {
+        curG = Space.computeSpaceGravity(f.x, f.y);
+        const ax = curG.gx + (f.thrusting ? tx * thrustAccel : 0);
+        const ay = curG.gy + (f.thrusting ? ty * thrustAccel : 0);
+        f.vx += ax * subDt;
+        f.vy += ay * subDt;
+        f.x += f.vx * subDt;
+        f.y += f.vy * subDt;
+
+        // Touchdown collision check inside substep
+        const bd = curG.nearestBody;
+        const rDist = Math.hypot(f.x - bd.sx, f.y - bd.sy);
+        if (rDist <= bd.collisionRadius + 0.75) {
+          const impactSpd = Math.hypot(f.vx, f.vy);
+          this.landOnBodyFromFlight(bd, f.x, f.y, impactSpd);
+          return;
+        }
+      }
+
+      // Retro-brake approach warning & Solar Corona check
+      const spdAfter = Math.hypot(f.vx, f.vy);
+      const bNear = curG.nearestBody;
+      const alt = curG.nearestSurfaceDist;
+      const bdx = bNear.sx - f.x;
+      const bdy = bNear.sy - f.y;
+      const bDist = Math.hypot(bdx, bdy) || 1;
+      const approachSpd = (f.vx * bdx + f.vy * bdy) / bDist;
+      if (approachSpd > Space.SAFE_LANDING_SPEED && alt < Math.max(3500, bNear.radius * 2.2)) {
+        f.crashWarn = { bodyName: bNear.name, speed: spdAfter };
+      } else {
+        f.crashWarn = null;
+      }
+
+      const dSunNow = Math.hypot(f.x, f.y);
+      if (dSunNow <= 225000 && !stats.solarShield) {
+        f.coronaWarn = true;
+        this.state.heat = Math.min(100, this.state.heat + 35 * dt);
+        this.damageHull(65 * dt, "INCINERATED BY SOLAR CORONA");
+        if (this.paused) return;
+      } else {
+        f.coronaWarn = false;
+        if (this.state.heat > 0) this.state.heat = Math.max(0, this.state.heat - 16 * dt);
+      }
+
+      sound.setDepthMood(0, true);
+      sound.setLoops(false, false, stats.drillSpeed, f.thrusting);
+
+      if (this.saveDirty && this.time - this.lastSaveAt >= 1.0) {
+        this.lastSaveAt = this.time;
+        this.saveNow(false);
+      }
+      if (this.time - this.lastHudNotifyAt >= 0.08) {
+        this.lastHudNotifyAt = this.time;
+        this.notifyUI("flight_frame");
+      }
+    }
+
     // =========================================================================
     // 2D RETRO PIXEL-ART RENDERER
     // =========================================================================
@@ -1865,16 +2689,30 @@
 
       const W = this.canvas.width;
       const H = this.canvas.height;
+      const stats = this.getStats();
+      if (this.flight.active && Space) {
+        this.renderSpaceFlight(ctx, W, H, stats);
+        return;
+      }
+
+      const activeBody = this.getActiveBody();
       const sx = this.shakeTimer > 0 ? Math.round(((Math.random() - 0.5) * this.shakeMag * 2) / P) * P : 0;
       const sy = this.shakeTimer > 0 ? Math.round(((Math.random() - 0.5) * this.shakeMag * 2) / P) * P : 0;
       const cx = Math.round((this.camX + sx) / P) * P;
       const cy = Math.round((this.camY + sy) / P) * P;
 
-      // 1. Stepped 2D Pixel Sky Backdrop (full opaque base fill since ctx has alpha:false)
-      if (cy < 48) {
+      // Deep space backdrop & twinkling stars behind non-Earth worlds or outside Earth core shaft
+      ctx.fillStyle = "#04060d";
+      ctx.fillRect(0, 0, W, H);
+      if (activeBody.id !== "earth" || this.state.spaceUnlocked) {
+        this.drawStarfield(ctx, W, H, cx * 0.05, cy * 0.05);
+      }
+
+      // 1. Stepped 2D Pixel Sky Backdrop on Earth
+      if (activeBody.id === "earth" && cy < 48) {
         const skyFillH = Math.min(H, Math.max(0, -cy) + 2);
         if (skyFillH > 0) {
-          ctx.fillStyle = "#1e3a8a";
+          ctx.fillStyle = this.state.spaceUnlocked ? "rgba(30, 58, 138, 0.78)" : "#1e3a8a";
           ctx.fillRect(0, 0, W, skyFillH);
         }
         for (let i = 0; i < SKY_BANDS.length; i++) {
@@ -1914,7 +2752,7 @@
 
       // 1B. Reversed Antipode Sky Backdrop below row 1998 (10,000m, NO buildings)
       const antipodeFloorY = (GRID_ROWS - 1) * TILE_SIZE;
-      if (cy + H > antipodeFloorY) {
+      if (activeBody.id === "earth" && cy + H > antipodeFloorY) {
         const revStart = Math.max(0, antipodeFloorY - cy);
         if (H > revStart) {
           ctx.fillStyle = "#1e3a8a";
@@ -1944,28 +2782,51 @@
         }
       }
 
-      const rockTopScreen = Math.max(0, -cy);
-      const rockBotScreen = Math.min(H, antipodeFloorY - cy);
-      if (rockBotScreen > rockTopScreen) {
-        ctx.fillStyle = "#090a0f";
-        ctx.fillRect(0, rockTopScreen, W, rockBotScreen - rockTopScreen);
+      if (activeBody.id === "earth" && !this.state.spaceUnlocked) {
+        const rockTopScreen = Math.max(0, -cy);
+        const rockBotScreen = Math.min(H, antipodeFloorY - cy);
+        if (rockBotScreen > rockTopScreen) {
+          ctx.fillStyle = "#090a0f";
+          ctx.fillRect(0, rockTopScreen, W, rockBotScreen - rockTopScreen);
+        }
       }
 
       ctx.save();
       ctx.translate(-cx, -cy);
 
-      // 2. Visible 16x16 Pixel Tiles scaled 3x -> 48x48 from single sprite atlas
-      const c0 = Math.max(0, Math.floor(cx / TILE_SIZE));
-      const c1 = Math.min(GRID_COLS - 1, Math.ceil((cx + W) / TILE_SIZE));
-      const r0 = Math.max(0, Math.floor(cy / TILE_SIZE));
-      const r1 = Math.min(GRID_ROWS - 1, Math.ceil((cy + H) / TILE_SIZE));
+      // 2. Visible 16x16 Pixel Tiles (strict strip pre-secret, open circular world post-secret or off-world)
+      const circular = !!this.state.spaceUnlocked || activeBody.id !== "earth";
+      const c0 = circular ? Math.floor(cx / TILE_SIZE) : Math.max(0, Math.floor(cx / TILE_SIZE));
+      const c1 = circular ? Math.ceil((cx + W) / TILE_SIZE) : Math.min(GRID_COLS - 1, Math.ceil((cx + W) / TILE_SIZE));
+      const r0 = circular ? Math.floor(cy / TILE_SIZE) : Math.max(0, Math.floor(cy / TILE_SIZE));
+      const r1 = circular ? Math.ceil((cy + H) / TILE_SIZE) : Math.min(GRID_ROWS - 1, Math.ceil((cy + H) / TILE_SIZE));
       const curDrillLv = this.state.upgrades.drill || 0;
 
       for (let r = r0; r <= r1; r++) {
         const py = r * TILE_SIZE;
         for (let c = c0; c <= c1; c++) {
           const px = c * TILE_SIZE;
-          this.world.drawTile(ctx, c, r, px, py, TILE_SIZE);
+          if (activeBody.id === "earth" && this.isEarthCoreStrip(c, r)) {
+            this.world.drawTile(ctx, c, r, px, py, TILE_SIZE);
+          } else {
+            const tile = this.getActiveTile(c, r, activeBody.id);
+            const dc = activeBody.id === "earth" ? c - Space.EARTH_CX : c;
+            const dr = activeBody.id === "earth" ? r - Space.EARTH_CY : r;
+            if (Math.hypot(dc, dr) <= activeBody.collisionRadius) {
+              Space.drawCosmicTile(ctx, px, py, tile, activeBody, this.time);
+              if (tile.type === TILE.MINERAL) {
+                const m = Space.getAnyMineralByIndex(tile.sub);
+                const req = Math.max(Space.getBodySurfaceDrillLv(activeBody, this.world.seed), m ? m.minDrillLv : 11);
+                if (req > curDrillLv) {
+                  ctx.fillStyle = "#090a0f";
+                  ctx.fillRect(px + TILE_SIZE - P * 4, py + TILE_SIZE - P * 4, P * 3, P * 3);
+                  ctx.fillStyle = "#ef4444";
+                  ctx.fillRect(px + TILE_SIZE - P * 3, py + TILE_SIZE - P * 3, P, P);
+                }
+              }
+            }
+            continue;
+          }
 
           // Draw steel bridge track line across top surface over dug row-0 shafts
           if (r === 0 && this.world.getType(c, 0) === TILE.EMPTY) {
@@ -2049,12 +2910,12 @@
         ctx.fillRect(bx + P * 0.5, by + P * 0.5, Math.max(P, Math.round((bw - P) * frac)), P);
       }
 
-      // 4. Pixel Surface Buildings
-      if (cy < 48) {
+      // 4. Pixel Surface Buildings (Earth strip only)
+      if (activeBody.id === "earth" && cy < 48 && cx < GRID_COLS * TILE_SIZE && cx + W > 0) {
         this.drawSurfaceBuildings(ctx);
       }
 
-      // 5. Pixel Mining Rig (zero jet flames!)
+      // 5. Pixel Mining Rig (plus WALL-E extinguisher & hover levitation when unlocked)
       this.drawRig(ctx);
 
       // 6. Square Pixel Particles & Text
@@ -2079,8 +2940,6 @@
       ctx.globalAlpha = 1;
 
       ctx.restore();
-
-      const stats = this.getStats();
 
       // 7. Underground stepped pixel fog-of-depth border vignette
       if (this.player.row >= 2) {
@@ -2205,21 +3064,206 @@
       }
     }
 
+    drawStarfield(ctx, W, H, offX, offY) {
+      for (let i = 0; i < this.spaceStars.length; i++) {
+        const st = this.spaceStars[i];
+        const sx = ((st.x * W - offX) % W + W) % W;
+        const sy = ((st.y * H - offY) % H + H) % H;
+        const alpha = 0.35 + 0.65 * Math.abs(Math.sin(this.time * 2.1 + st.ph));
+        ctx.fillStyle = i % 7 === 0 ? `rgba(186,230,253,${alpha.toFixed(2)})` : i % 11 === 0 ? `rgba(253,230,138,${alpha.toFixed(2)})` : `rgba(248,250,252,${alpha.toFixed(2)})`;
+        ctx.fillRect(Math.round(sx), Math.round(sy), st.s, st.s);
+      }
+    }
+
+    formatSpaceDist(blocks) {
+      const m = blocks * METERS_PER_ROW;
+      if (blocks >= Space.AU_BLOCKS * 0.15) return `${(blocks / Space.AU_BLOCKS).toFixed(2)} AU`;
+      if (m >= 1000000) return `${(m / 1000000).toFixed(2)}M km`;
+      if (m >= 1000) return `${Math.round(m / 1000).toLocaleString()}k m`;
+      return `${Math.round(m).toLocaleString()} m`;
+    }
+
+    renderSpaceFlight(ctx, W, H, stats) {
+      const f = this.flight;
+      const gInfo = Space.computeSpaceGravity(f.x, f.y);
+      const alt = Math.max(0, gInfo.nearestSurfaceDist);
+      const pxPerBlk = Math.max(0.00025, Math.min(TILE_SIZE, TILE_SIZE / (1 + alt / 16)));
+
+      ctx.fillStyle = "#03050c";
+      ctx.fillRect(0, 0, W, H);
+      this.drawStarfield(ctx, W, H, f.x * 0.002, f.y * 0.002);
+
+      const midX = W * 0.5;
+      const midY = H * 0.5;
+
+      // Render visible Solar System bodies scaled dynamically
+      for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
+        const b = Space.SOLAR_BODIES[i];
+        const rx = midX + (b.sx - f.x) * pxPerBlk;
+        const ry = midY + (b.sy - f.y) * pxPerBlk;
+        const pr = b.radius * pxPerBlk;
+        if (rx + pr + 120 < 0 || rx - pr - 120 > W || ry + pr + 120 < 0 || ry - pr - 120 > H) continue;
+
+        // Solar Corona radiation halo
+        if (b.radRadius) {
+          const radPx = b.radRadius * pxPerBlk;
+          ctx.beginPath();
+          ctx.arc(rx, ry, radPx, 0, Math.PI * 2);
+          ctx.strokeStyle = stats.solarShield ? "rgba(251, 191, 36, 0.3)" : "rgba(239, 68, 68, 0.65)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Planetary rings (Saturn / Uranus)
+        if (b.hasRings) {
+          ctx.beginPath();
+          ctx.ellipse(rx, ry, b.ringOuter * pxPerBlk, b.ringOuter * pxPerBlk * 0.28, -0.22, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(233, 196, 106, 0.45)";
+          ctx.lineWidth = Math.max(2, (b.ringOuter - b.ringInner) * pxPerBlk * 0.35);
+          ctx.stroke();
+        }
+
+        if (pr < 2.2) {
+          ctx.fillStyle = b.color;
+          ctx.fillRect(Math.round(rx) - 2, Math.round(ry) - 2, 4, 4);
+        } else {
+          if (b.atmoColor) {
+            ctx.beginPath();
+            ctx.arc(rx, ry, pr + Math.max(4, pr * 0.08), 0, Math.PI * 2);
+            ctx.fillStyle = b.atmoColor;
+            ctx.fill();
+          }
+          ctx.beginPath();
+          ctx.arc(rx, ry, pr, 0, Math.PI * 2);
+          ctx.fillStyle = b.crustColor || b.color;
+          ctx.fill();
+          ctx.strokeStyle = b.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        ctx.font = 'bold 11px "Courier New", monospace';
+        ctx.textAlign = "center";
+        ctx.fillStyle = b.parentId && b.id !== "moon" ? "#c084fc" : "#e2e8f0";
+        ctx.fillText(b.name, rx, ry - Math.max(8, pr + 6));
+      }
+
+      // Draw Rig + WALL-E CO2 Plume centered in Space
+      ctx.save();
+      ctx.translate(midX, midY);
+      const rigScale = Math.max(0.55, Math.min(1.0, pxPerBlk / 18 + 0.55));
+      ctx.scale(rigScale, rigScale);
+      if (f.thrusting) {
+        const jx = -Math.cos(f.thrustAngle) * 32;
+        const jy = -Math.sin(f.thrustAngle) * 32;
+        ctx.fillStyle = "rgba(224, 242, 254, 0.85)";
+        for (let k = 0; k < 5; k++) {
+          const jitter = Math.sin(this.time * 40 + k * 2.1) * 5;
+          ctx.fillRect(jx * (0.4 + k * 0.28) + jitter, jy * (0.4 + k * 0.28) + jitter, 8 - k, 8 - k);
+        }
+      }
+      ctx.translate(-8 * P, -8 * P);
+      const hullFam = this.getFamilyDef("hull", this.state.upgrades.hull);
+      const coolerFam = this.getFamilyDef("cooler", this.state.upgrades.cooler);
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(P * 3, P * 3, P * 10, P * 10);
+      ctx.fillStyle = hullFam.color;
+      ctx.fillRect(P * 4, P * 4, P * 8, P * 8);
+      ctx.fillStyle = hullFam.windowColor;
+      ctx.fillRect(P * 7, P * 5, P * 4, P * 4);
+      ctx.fillStyle = coolerFam.color;
+      ctx.fillRect(P * 1, P * 6, P * 3, P * 6);
+      ctx.restore();
+
+      // Space Navigation Edge Arrows (clear of top HUD/space-hud >=152px; Moon pre-core; Planets+Sun post-core; lavender Moons within ~2x diameter)
+      const targets = Space.getSpaceNavTargets(f.x, f.y, this.state);
+      const padX = 82;
+      const padTop = 152;
+      const padBot = 62;
+      for (let i = 0; i < targets.length; i++) {
+        const tgt = targets[i];
+        const b = tgt.body;
+        const dx = b.sx - f.x;
+        const dy = b.sy - f.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < b.radius * 1.15) continue;
+        const ang = Math.atan2(dy, dx);
+        const rx = midX + dx * pxPerBlk;
+        const ry = midY + dy * pxPerBlk;
+        if (rx > padX && rx < W - padX && ry > padTop && ry < H - padBot) continue;
+
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const tX = Math.abs(cosA) > 0.001 ? (W * 0.5 - padX) / Math.abs(cosA) : 1e9;
+        const tY = sinA < -0.001
+          ? (midY - padTop) / (-sinA)
+          : sinA > 0.001
+          ? (H - padBot - midY) / sinA
+          : 1e9;
+        const tEdge = Math.min(tX, tY);
+        const ax = midX + cosA * tEdge;
+        const ay = midY + sinA * tEdge;
+
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.fillStyle = "#090a0f";
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.rotate(ang);
+        ctx.fillStyle = tgt.color;
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(-5, -6);
+        ctx.lineTo(-5, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.font = 'bold 10px "Courier New", monospace';
+        ctx.textAlign = cosA > 0.25 ? "right" : cosA < -0.25 ? "left" : "center";
+        ctx.fillStyle = tgt.color;
+        const labelX = ax + (cosA > 0.25 ? -14 : cosA < -0.25 ? 14 : 0);
+        const labelY = ay + (sinA > 0.25 ? -14 : 18);
+        ctx.fillText(`${b.name} (${this.formatSpaceDist(dist - b.radius)})`, labelX, labelY);
+      }
+    }
+
     drawRig(ctx) {
       const p = this.player;
       const u = this.state.upgrades;
-      const drillFam = getUpgradeFamily("drill", u.drill);
-      const fuelFam = getUpgradeFamily("fuel", u.fuel);
-      const cargoFam = getUpgradeFamily("cargo", u.cargo);
-      const engineFam = getUpgradeFamily("engine", u.engine);
-      const hullFam = getUpgradeFamily("hull", u.hull);
+      const stats = this.getStats();
+      const drillFam = this.getFamilyDef("drill", u.drill);
+      const fuelFam = this.getFamilyDef("fuel", u.fuel);
+      const cargoFam = this.getFamilyDef("cargo", u.cargo);
+      const engineFam = this.getFamilyDef("engine", u.engine);
+      const hullFam = this.getFamilyDef("hull", u.hull);
+      const coolerFam = this.getFamilyDef("cooler", u.cooler);
 
+      const bobPx = this.levitateHeight > 0.02 ? Math.round((this.levitateHeight * TILE_SIZE + Math.sin(this.time * 3.2) * 5) / P) * P : 0;
       const rx = Math.round((p.x - 8 * P) / P) * P;
-      const ry = Math.round((p.y - 16 * P) / P) * P;
+      const ry = Math.round((p.y - 16 * P) / P) * P - bobPx;
       const shakeX = p.step && p.step.isDig && Math.floor(this.time * 30) % 2 === 0 ? P : 0;
+
+      if (bobPx > 2) {
+        const pulse = 0.4 + 0.35 * Math.sin(this.time * 5);
+        ctx.fillStyle = `rgba(0, 229, 160, ${pulse.toFixed(2)})`;
+        ctx.fillRect(rx + P * 2, Math.round(p.y / P) * P - P * 2, P * 12, P * 2);
+      }
 
       ctx.save();
       ctx.translate(rx + shakeX, ry);
+
+      // Optional WALL-E Fire-Extinguisher canister when Heat Radiator >= Lv.7
+      if (stats.canFly) {
+        const exX = p.facing > 0 ? 0 : P * 13;
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(exX, P * 5, P * 3, P * 7);
+        ctx.fillStyle = coolerFam.color;
+        ctx.fillRect(exX + P * 0.5, P * 6, P * 2, P * 5);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(exX + P, P * 4, P, P * 2);
+      }
 
       // 1. Drive Engine Treads (vertical bars match Drive Engine upgrade family color)
       ctx.fillStyle = "#09090b";
@@ -2691,7 +3735,84 @@
       ctx.fillText(distText, Math.round(lx) + 3, Math.round(ly) + 9);
     }
 
+    drawCosmicCornerMinimap(ctx, W, H, stats) {
+      const body = this.getActiveBody();
+      const isMedium = this.mapMode === 1;
+      const cellPx = isMedium ? 4 : 3;
+      const visCols = isMedium ? 54 : 42;
+      const visRows = isMedium ? 54 : 42;
+      const halfC = Math.floor(visCols * 0.5);
+      const halfR = Math.floor(visRows * 0.5);
+      const startC = this.player.col - halfC;
+      const startR = this.player.row - halfR;
+      const gridW = visCols * cellPx;
+      const gridH = visRows * cellPx;
+      const headerH = 18;
+      const padX = 6;
+      const mw = gridW + padX * 2;
+      const mh = headerH + gridH + 6;
+      const mx = Math.round((W - mw - 12) / P) * P;
+      const my = W <= 780 ? 116 : 56;
+      const gx = mx + padX;
+      const gy = my + headerH;
+
+      ctx.save();
+      ctx.fillStyle = "#090d18";
+      ctx.fillRect(mx - P, my - P, mw + P * 2, mh + P * 2);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = P;
+      ctx.strokeRect(mx, my, mw, mh);
+
+      const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
+      const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
+      for (let ry = 0; ry < visRows; ry++) {
+        const r = startR + ry;
+        const py = gy + ry * cellPx;
+        for (let cx = 0; cx < visCols; cx++) {
+          const c = startC + cx;
+          const px = gx + cx * cellPx;
+          if (Math.hypot(c - cxB, r - cyB) > body.collisionRadius) {
+            ctx.fillStyle = "#04060d";
+            ctx.fillRect(px, py, cellPx, cellPx);
+            continue;
+          }
+          const t = this.getActiveTile(c, r, body.id);
+          if (t.type === TILE.EMPTY) ctx.fillStyle = "#0b1120";
+          else if (t.type === TILE.TELEPORT) ctx.fillStyle = "#e879f9";
+          else if (t.type === TILE.CORE) ctx.fillStyle = t.sub === 3 ? "#ff0022" : t.sub === 2 ? "#ff7300" : "#fde047";
+          else if (t.type === TILE.MINERAL) {
+            const m = Space.getAnyMineralByIndex(t.sub);
+            ctx.fillStyle = (Math.sin(this.time * 6 + c + r) > 0.2 ? m?.shineColor : m?.color) || "#fde047";
+          } else {
+            ctx.fillStyle = t.sub >= 10 ? "#18182a" : t.sub >= 5 ? (body.mantleColor || "#334155") : (body.crustColor || "#64748b");
+          }
+          ctx.fillRect(px, py, cellPx, cellPx);
+        }
+      }
+
+      const rigPx = gx + halfC * cellPx;
+      const rigPy = gy + halfR * cellPx;
+      ctx.fillStyle = "#090a0f";
+      ctx.fillRect(rigPx - 1, rigPy - 1, cellPx + 2, cellPx + 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(rigPx, rigPy, cellPx, cellPx);
+
+      ctx.font = 'bold 10px "Courier New", monospace';
+      ctx.fillStyle = "#7dd3fc";
+      ctx.textAlign = "left";
+      ctx.fillText(body.name.toUpperCase().slice(0, 12), mx + 6, my + 13);
+      ctx.fillStyle = "#94a3b8";
+      ctx.textAlign = "right";
+      ctx.fillText(`${this.getDepthMeters()}m`, mx + mw - 6, my + 13);
+      ctx.restore();
+    }
+
     drawCornerMinimap(ctx, W, H, cx = this.camX, cy = this.camY, stats = this.getStats()) {
+      const activeBody = this.getActiveBody();
+      if (activeBody.id !== "earth" || !this.isEarthCoreStrip(this.player.col, Math.max(0, this.player.row))) {
+        this.drawCosmicCornerMinimap(ctx, W, H, stats);
+        return;
+      }
       const b = this.getMapBounds(cx, cy, W, H, stats);
       const isMedium = this.mapMode === 1;
       const accCols = Math.max(1, b.visC1 - b.visC0 + 1);
@@ -2818,6 +3939,10 @@
     }
 
     drawFullScreenMap(ctx, W, H, cx = this.camX, cy = this.camY, stats = this.getStats()) {
+      if (this.getActiveBody().id !== "earth") {
+        this.drawCosmicCornerMinimap(ctx, W, H, stats);
+        return;
+      }
       const b = this.getMapBounds(cx, cy, W, H, stats);
       const dim = this.getFullMapVisibleRows(W, H, b);
       const cellPx = dim.cellPx;

@@ -37,6 +37,19 @@
     76, null, 79, null, 71, null, null, null,
   ];
 
+  const SPACE_CHORDS = [
+    { bass: 45, notes: [57, 64, 67, 71, 76] }, // Am11 cosmic
+    { bass: 48, notes: [60, 64, 67, 71, 74] }, // Cmaj9
+    { bass: 43, notes: [55, 59, 62, 66, 71] }, // Gmaj7
+    { bass: 41, notes: [53, 60, 64, 67, 72] }, // Fmaj9
+  ];
+  const SPACE_MELODY = [
+    83, null, null, null, 79, null, 76, null,
+    null, null, 79, null, 84, null, null, null,
+    81, null, null, 76, null, null, 74, null,
+    72, null, null, 71, 69, null, null, null,
+  ];
+
   class SoundEngine {
     constructor() {
       this.ctx = null;
@@ -54,6 +67,8 @@
       this.drillOsc = null;
       this.driveGain = null;
       this.driveOsc = null;
+      this.thrusterGain = null;
+      this.thrusterSrc = null;
 
       this.musicTimer = null;
       this.musicStep = 0;
@@ -61,6 +76,7 @@
       this.lastStepTick = 0;
       this._prevDrillActive = false;
       this._prevDriveActive = false;
+      this._prevThrustActive = false;
       this._prevDrillFreq = 0;
       this._lastDriveModAt = 0;
       this._wasUnlocked = false;
@@ -180,6 +196,21 @@
         driveFilter.connect(this.driveGain);
         this.driveGain.connect(this.sfxBus);
         this.driveOsc.start();
+
+        // WALL-E CO2 fire-extinguisher thruster hiss loop
+        this.thrusterSrc = this.ctx.createBufferSource();
+        this.thrusterSrc.buffer = this.noiseBuf;
+        this.thrusterSrc.loop = true;
+        const thrustBP = this.ctx.createBiquadFilter();
+        thrustBP.type = "bandpass";
+        thrustBP.frequency.value = 680;
+        thrustBP.Q.value = 0.85;
+        this.thrusterGain = this.ctx.createGain();
+        this.thrusterGain.gain.value = 0;
+        this.thrusterSrc.connect(thrustBP);
+        thrustBP.connect(this.thrusterGain);
+        this.thrusterGain.connect(this.sfxBus);
+        this.thrusterSrc.start();
       }
       return true;
     }
@@ -215,9 +246,11 @@
       if (hidden) {
         this._prevDrillActive = false;
         this._prevDriveActive = false;
+        this._prevThrustActive = false;
         try {
           if (this.drillGain) this.drillGain.gain.setValueAtTime(0, this.ctx.currentTime);
           if (this.driveGain) this.driveGain.gain.setValueAtTime(0, this.ctx.currentTime);
+          if (this.thrusterGain) this.thrusterGain.gain.setValueAtTime(0, this.ctx.currentTime);
         } catch {}
         if (this.ctx.state === "running") {
           this.ctx.suspend().catch(() => {});
@@ -227,8 +260,8 @@
       }
     }
 
-    setDepthMood(depthM) {
-      this.depthMood = depthM > 0 ? "cave" : "surface";
+    setDepthMood(depthM, inSpace = false) {
+      this.depthMood = inSpace ? "space" : depthM > 0 ? "cave" : "surface";
     }
 
     setMuted(muted) {
@@ -308,8 +341,8 @@
       const beatInBar = step % 8;
       this.musicStep++;
 
-      const chords = this.depthMood === "cave" ? CAVE_CHORDS : SURFACE_CHORDS;
-      const melody = this.depthMood === "cave" ? CAVE_MELODY : SURFACE_MELODY;
+      const chords = this.depthMood === "space" ? SPACE_CHORDS : this.depthMood === "cave" ? CAVE_CHORDS : SURFACE_CHORDS;
+      const melody = this.depthMood === "space" ? SPACE_MELODY : this.depthMood === "cave" ? CAVE_MELODY : SURFACE_MELODY;
       const chord = chords[bar];
 
       // Warm sub-bass root on downbeats
@@ -334,7 +367,7 @@
       }
     }
 
-    setLoops(isDrilling, isDrivingFast, drillSpeedRatio = 1) {
+    setLoops(isDrilling, isDrivingFast, drillSpeedRatio = 1, isThrusting = false) {
       if (!this.ctx || this.ctx.state !== "running") return;
       const now = this.ctx.currentTime;
       const dFreq = Math.round(58 + Math.min(80, drillSpeedRatio * 8));
@@ -347,6 +380,10 @@
       if (isDrivingFast !== this._prevDriveActive) {
         this._prevDriveActive = isDrivingFast;
         this.driveGain.gain.setTargetAtTime(isDrivingFast ? 0.04 : 0, now, 0.04);
+      }
+      if (isThrusting !== this._prevThrustActive && this.thrusterGain) {
+        this._prevThrustActive = isThrusting;
+        this.thrusterGain.gain.setTargetAtTime(isThrusting ? 0.14 : 0, now, 0.05);
       }
       if (isDrivingFast && now - this._lastDriveModAt >= 0.1) {
         this._lastDriveModAt = now;
@@ -512,6 +549,17 @@
 
     playDenied() {
       this.playTone(180, 0.12, "triangle", 0.14, 125);
+    }
+
+    playLevitate() {
+      [440, 554, 659, 880, 1108].forEach((f, i) => {
+        setTimeout(() => this.playTone(f, 0.34, "sine", 0.17), i * 90);
+      });
+    }
+
+    playLandingSafe() {
+      this.playTone(160, 0.14, "triangle", 0.18, 95);
+      setTimeout(() => this.playTone(523, 0.18, "sine", 0.14, 784), 80);
     }
   }
 

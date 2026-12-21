@@ -551,7 +551,33 @@
         newlyUnlocked.push(ach);
       }
     }
+    // Evaluate Earth 1000 achievements + Space achievements (returned cleanly for toast alerts)
+    const Space = window.MinerApp.Space;
+    if (Space && typeof Space.evaluateSpaceAchievements === "function") {
+      const spNew = Space.evaluateSpaceAchievements(state);
+      for (let i = 0; i < spNew.length; i++) newlyUnlocked.push(spNew[i]);
+    }
     return newlyUnlocked;
+  }
+
+  function getCombinedCounts(state, bytes) {
+    const earthUnlocked = countUnlocked(bytes);
+    const Space = window.MinerApp.Space;
+    if (!state || !state.spaceUnlocked || !Space || typeof Space.getVisibleSpaceAchievements !== "function") {
+      return { unlocked: earthUnlocked, total: TOTAL_ACHIEVEMENTS, spaceUnlocked: 0, spaceTotal: 0 };
+    }
+    const vis = Space.getVisibleSpaceAchievements(state);
+    const unlockedSet = new Set(state.unlockedSpaceAch || []);
+    let spDone = 0;
+    for (let i = 0; i < vis.length; i++) {
+      if (unlockedSet.has(vis[i].id)) spDone++;
+    }
+    return {
+      unlocked: earthUnlocked + spDone,
+      total: TOTAL_ACHIEVEMENTS + vis.length,
+      spaceUnlocked: spDone,
+      spaceTotal: vis.length,
+    };
   }
 
   function getProgress(state, idx, aggCached) {
@@ -578,6 +604,7 @@
     countUnlocked,
     computeAggregates,
     evaluateAll,
+    getCombinedCounts,
     getProgress,
   };
 })();

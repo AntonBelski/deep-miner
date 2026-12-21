@@ -5,6 +5,7 @@
   const sound = window.MinerApp.soundEngine;
   const MinerGame = window.MinerApp.MinerGame;
   const Ach = window.MinerApp.Achievements;
+  const Space = window.MinerApp.Space;
 
   const {
     TILE_SIZE,
@@ -65,6 +66,18 @@
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
     saveBadge: document.getElementById("hud-save-badge"),
+    spaceHud: document.getElementById("space-hud"),
+    shBody: document.getElementById("sh-body"),
+    shAlt: document.getElementById("sh-alt"),
+    shSpd: document.getElementById("sh-spd"),
+    shGrav: document.getElementById("sh-grav"),
+    shFuelWrap: document.getElementById("sh-fuel-wrap"),
+    shFuelFill: document.getElementById("sh-fuel-fill"),
+    shFuelTxt: document.getElementById("sh-fuel-txt"),
+    shWarpWrap: document.getElementById("sh-warp-wrap"),
+    shWarp: document.getElementById("sh-warp"),
+    shRescue: document.getElementById("space-rescue"),
+    spaceAlert: document.getElementById("space-alert-banner"),
     qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
   };
   const hudCache = {};
@@ -156,13 +169,21 @@
       HUD.money.textContent = moneyTxt;
     }
 
-    const depthTxt = isAntipode ? `${depthM} m · Antipode Surface` : `${depthM} m · ${stratum.name}`;
+    const body = game.getActiveBody();
+    const depthTxt = game.flight.active
+      ? `IN FLIGHT · SPACE`
+      : body.id !== "earth"
+      ? `${depthM.toLocaleString()} m · ${body.name}`
+      : isAntipode
+      ? `${depthM} m · Antipode Surface`
+      : `${depthM} m · ${stratum.name}`;
     if (hudCache.depth !== depthTxt) {
       hudCache.depth = depthTxt;
       HUD.depth.textContent = depthTxt;
     }
 
-    const cargoTxt = `${st.cargo.length} / ${stats.maxCargo}`;
+    const usedSlots = game.getCargoUsedSlots();
+    const cargoTxt = `${usedSlots} / ${stats.maxCargo}`;
     if (hudCache.cargo !== cargoTxt) {
       hudCache.cargo = cargoTxt;
       HUD.cargo.textContent = cargoTxt;
@@ -263,10 +284,49 @@
     }
 
     if (HUD.achCount) {
-      const achTxt = `${game.achUnlockedCount}/1000`;
+      const counts = Ach.getCombinedCounts ? Ach.getCombinedCounts(st, game.achBits) : { unlocked: game.achUnlockedCount, total: Ach.ACHIEVEMENTS.length };
+      const achTxt = `${counts.unlocked}/${counts.total}`;
       if (hudCache.achTxt !== achTxt) {
         hudCache.achTxt = achTxt;
         HUD.achCount.textContent = achTxt;
+      }
+    }
+
+    if (HUD.spaceHud && Space) {
+      const showSpaceHud =
+        !!st.spaceUnlocked &&
+        (game.flight.active || st.currentBodyId !== "earth" || stats.canFly || stats.maxSpaceFuel > 0);
+      HUD.spaceHud.classList.toggle("hidden", !showSpaceHud);
+      if (showSpaceHud) {
+        const gInfo = game.flight.active
+          ? Space.computeSpaceGravity(game.flight.x, game.flight.y)
+          : null;
+        const body = game.flight.active ? gInfo.nearestBody : game.getActiveBody();
+        const altM = game.flight.active ? game.formatSpaceDist(Math.max(0, gInfo.nearestSurfaceDist)) : "Surface";
+        const spd = game.flight.active ? Math.hypot(game.flight.vx, game.flight.vy) : 0;
+        const gravG = game.flight.active ? (gInfo.gMag / Space.GRAVITY_UNIT) : body.g0;
+        HUD.shBody.textContent = `🪐 ${body.name}`;
+        HUD.shAlt.textContent = game.flight.active ? `Alt: ${altM}` : `Grav: ${body.g0}g`;
+        HUD.shSpd.textContent = `Spd: ${spd.toFixed(1)} blk/s`;
+        HUD.shGrav.textContent = `Pull: ${gravG.toFixed(2)}g`;
+
+        const sfMax = Math.max(0, stats.maxSpaceFuel || 0);
+        const sfCur = Math.max(0, Math.min(sfMax || 999999, st.spaceFuel || 0));
+        HUD.shFuelFill.style.width = `${sfMax > 0 ? Math.min(100, (sfCur / sfMax) * 100).toFixed(1) : 0}%`;
+        HUD.shFuelTxt.textContent = `${Math.round(sfCur)} / ${sfMax} sF`;
+        HUD.shWarpWrap.classList.toggle("hidden", !game.flight.active);
+        if (game.flight.active) {
+          HUD.shWarp.textContent = `${(Space.WARP_STEPS[game.flight.warpIdx] || 1).toLocaleString()}× WARP`;
+          HUD.shRescue.classList.toggle("hidden", (st.spaceFuel || 0) > 0.1);
+        }
+        let alertTxt = "";
+        if (game.flight.coronaWarn) {
+          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD (LV.16) OR RETREAT!";
+        } else if (game.flight.crashWarn) {
+          alertTxt = `⚠️ APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
+        }
+        HUD.spaceAlert.classList.toggle("hidden", !alertTxt);
+        if (alertTxt) HUD.spaceAlert.textContent = alertTxt;
       }
     }
 
@@ -298,17 +358,25 @@
       return;
     }
     if (b.id === "teleport") {
+      if (game.state.currentBodyId !== "earth") {
+        el.textContent = `🌀 [E / ENTER] ${b.label} — Fast Travel Network (ENTER → Earth Surface)`;
+        el.classList.remove("hidden");
+        return;
+      }
       if (game.player.row >= 0) {
         el.textContent = `🌀 [E / ENTER] ${b.label} — Warp to Upper Top Base (0m)`;
         el.classList.remove("hidden");
         return;
       }
-      const underground = game
-        .getAvailableTeleportNodes()
+      const nodes = game.getAvailableTeleportNodes();
+      const moonGate = nodes.find((n) => n.id === "body:moon");
+      const underground = nodes
         .filter((n) => !n.isSurface)
         .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
       let hint = "Fast Travel Network (0 Underground Gates Found)";
-      if (underground.length === 1) {
+      if (moonGate) {
+        hint = `Warp Hub (ENTER → ${moonGate.name})`;
+      } else if (underground.length === 1) {
         hint = `Instant Warp → ${underground[0].name}`;
       } else if (underground.length >= 2) {
         hint = `Warp Hub (ENTER → Deepest: ${underground[0].name})`;
@@ -321,20 +389,43 @@
     el.classList.remove("hidden");
   }
 
+  const SPACE_FUEL_PRICE_PER_UNIT = 25;
+
   function performRefuelAction() {
     const st = game.state;
     const stats = game.getStats();
     const missing = Math.max(0, stats.maxFuel - st.fuel);
-    if (missing < 0.2) return false;
-    const fullCost = Math.ceil(missing * FUEL_PRICE_PER_LITER);
-    if (st.money >= fullCost) {
-      st.money -= fullCost;
-      st.fuel = stats.maxFuel;
-    } else if (st.money >= 1) {
-      const liters = Math.min(missing, st.money / FUEL_PRICE_PER_LITER);
-      st.fuel = Math.min(stats.maxFuel, st.fuel + liters);
-      st.money = 0;
-    } else {
+    const spMissing = st.spaceUnlocked && stats.maxSpaceFuel > 0 ? Math.max(0, stats.maxSpaceFuel - (st.spaceFuel || 0)) : 0;
+    if (missing < 0.2 && spMissing < 0.5) return false;
+    let didAny = false;
+
+    if (missing >= 0.2) {
+      const fullCost = Math.ceil(missing * FUEL_PRICE_PER_LITER);
+      if (st.money >= fullCost) {
+        st.money -= fullCost;
+        st.fuel = stats.maxFuel;
+        didAny = true;
+      } else if (st.money >= 1) {
+        const liters = Math.min(missing, st.money / FUEL_PRICE_PER_LITER);
+        st.fuel = Math.min(stats.maxFuel, st.fuel + liters);
+        st.money = 0;
+        didAny = true;
+      }
+    }
+    if (spMissing >= 0.5 && st.money >= SPACE_FUEL_PRICE_PER_UNIT) {
+      const spCost = Math.ceil(spMissing * SPACE_FUEL_PRICE_PER_UNIT);
+      if (st.money >= spCost) {
+        st.money -= spCost;
+        st.spaceFuel = stats.maxSpaceFuel;
+      } else {
+        const units = Math.floor(st.money / SPACE_FUEL_PRICE_PER_UNIT);
+        st.spaceFuel = Math.min(stats.maxSpaceFuel, (st.spaceFuel || 0) + units);
+        st.money -= units * SPACE_FUEL_PRICE_PER_UNIT;
+      }
+      didAny = true;
+    }
+
+    if (!didAny) {
       sound.playDenied();
       showToast("Not Enough Cash", "Sell minerals at the Ore Smelter to buy fuel!", "warn");
       return false;
@@ -399,21 +490,25 @@
 
   function openBuilding(id) {
     if (id === "teleport") {
-      if (game.player.row >= 0) {
+      const allNodes = game.getAvailableTeleportNodes();
+      const hasBodyGates = allNodes.some((n) => n.isSpaceGate);
+      if (game.state.currentBodyId !== "earth") {
+        // On Moon/Planets: always open the Teleport modal so Earth<->Moon<->Planet selection is visible
+      } else if (game.player.row >= 0) {
         game.warpToTeleportNode("surface");
         refreshHUD();
         wakeLoop();
         return;
-      }
-      const underground = game
-        .getAvailableTeleportNodes()
-        .filter((n) => !n.isSurface)
-        .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
-      if (underground.length === 1) {
-        game.warpToTeleportNode(underground[0].id);
-        refreshHUD();
-        wakeLoop();
-        return;
+      } else if (!hasBodyGates) {
+        const underground = allNodes
+          .filter((n) => !n.isSurface)
+          .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
+        if (underground.length === 1) {
+          game.warpToTeleportNode(underground[0].id);
+          refreshHUD();
+          wakeLoop();
+          return;
+        }
       }
     }
     currentBuildingId = id;
@@ -458,6 +553,18 @@
       const can10 = Math.min(missing, 10);
       const cost10 = Math.ceil(can10 * FUEL_PRICE_PER_LITER);
 
+      const spMissing = st.spaceUnlocked && stats.maxSpaceFuel > 0 ? Math.max(0, stats.maxSpaceFuel - (st.spaceFuel || 0)) : 0;
+      const spCost = Math.ceil(spMissing * SPACE_FUEL_PRICE_PER_UNIT);
+      const spRow = st.spaceUnlocked && stats.maxSpaceFuel > 0
+        ? `<div class="row-card" style="border-color:#00e5a0;">
+            <div class="row-card-info">
+              <h4>🚀 Space Fuel Reserve: ${Math.round(st.spaceFuel || 0)} / ${stats.maxSpaceFuel} sF</h4>
+              <p>Propellant Price: $${SPACE_FUEL_PRICE_PER_UNIT} per unit · Refilled on <strong>ENTER</strong></p>
+            </div>
+            <button class="cta-btn primary" id="act-spfuel-full" ${spMissing < 0.5 || st.money < SPACE_FUEL_PRICE_PER_UNIT ? "disabled" : ""}>FILL SPACE ($${spCost.toLocaleString()})</button>
+          </div>`
+        : "";
+
       bldBody.innerHTML = `
         <div class="row-card">
           <div class="row-card-info">
@@ -469,7 +576,11 @@
             <button class="cta-btn primary" id="act-fuel-full" ${missing < 0.2 || st.money < 1 ? "disabled" : ""}>${st.money >= fullCost ? `FILL FULL ($${fullCost})` : `TOP UP ($${st.money})`} [ENTER]</button>
           </div>
         </div>
+        ${spRow}
       `;
+
+      const bSpFull = document.getElementById("act-spfuel-full");
+      if (bSpFull) bSpFull.onclick = () => performRefuelAction();
 
       const b10 = document.getElementById("act-fuel-10");
       if (b10) b10.onclick = () => {
@@ -501,7 +612,7 @@
       bldBody.innerHTML = `
         <div class="row-card">
           <div class="row-card-info">
-            <h4>Cargo Bay: ${st.cargo.length} / ${stats.maxCargo} ores</h4>
+            <h4>Cargo Bay: ${game.getCargoUsedSlots()} / ${stats.maxCargo} slots (${st.cargo.length} ores)</h4>
             <p>Total Shipment Value: <strong style="color:#facc15">$${totalVal.toLocaleString()}</strong> · Press <strong>ENTER</strong> to sell</p>
           </div>
           <button class="cta-btn primary" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}>💰 SELL ALL ($${totalVal.toLocaleString()}) [ENTER]</button>
@@ -514,7 +625,7 @@
                   (g) => `
                 <div class="row-card">
                   <div class="row-card-info">
-                    <h4><span class="ore-swatch" style="background:${g.color}"></span>${g.name} × ${g.count}</h4>
+                    <h4><span class="ore-swatch" style="background:${g.color}"></span>${g.name} × ${g.count}${(g.slots || 1) > 1 ? ` <span class="slot-badge">${g.slots} slots ea</span>` : ""}</h4>
                     <p>$${g.value.toLocaleString()} each</p>
                   </div>
                   <strong style="color:#facc15">$${g.total.toLocaleString()}</strong>
@@ -546,17 +657,29 @@
 
       const listEl = document.getElementById("shop-list");
       if (activeShopTab === "upgrades") {
-        const tracks = Object.values(UPGRADE_TRACKS);
+        const tracks = Object.values(UPGRADE_TRACKS).slice();
+        if (st.spaceUnlocked && Space) {
+          tracks.push({
+            id: "spaceFuel",
+            name: "Space Fuel Tank",
+            icon: "🚀",
+            desc: "Stores orbital propellant for WALL-E space flight and planetary landings.",
+          });
+        }
         listEl.innerHTML = tracks
           .map((tr) => {
+            const tiers = Space ? Space.getMergedTiers(tr.id) : tr.tiers;
             const lv = st.upgrades[tr.id] || 0;
-            const cur = tr.tiers[lv];
-            const next = tr.tiers[lv + 1];
-            const curFam = getUpgradeFamily(tr.id, lv);
-            const nextFam = next ? getUpgradeFamily(tr.id, lv + 1) : null;
-            const pips = tr.tiers
-              .slice(1)
-              .map((_, idx) => `<span class="pip ${idx < lv ? "filled" : ""}" style="${idx < lv ? `background:${curFam.color}` : ""}"></span>`)
+            const cur = tiers[lv] || tiers[0];
+            const rawNext = tiers[lv + 1];
+            const next = rawNext && (!Space || Space.isTierUnlocked(rawNext, st, lv, lv + 1)) ? rawNext : null;
+            const curFam = game.getFamilyDef(tr.id, lv);
+            const nextFam = next ? game.getFamilyDef(tr.id, lv + 1) : null;
+            const visTiers = tiers
+              .map((t, idx) => ({ t, idx }))
+              .filter(({ t, idx }) => idx > 0 && (idx <= lv || !Space || Space.isTierUnlocked(t, st, lv, idx)));
+            const pips = visTiers
+              .map(({ idx }) => `<span class="pip ${idx <= lv ? "filled" : ""}" style="${idx <= lv ? `background:${curFam.color}` : ""}"></span>`)
               .join("");
 
             const unlockHint =
@@ -565,15 +688,23 @@
                 : "";
             const fuelHint =
               tr.id === "fuel"
-                ? `<br/><span style="color:#fb923c">Tank Capacity: ${cur.maxFuel} L${next ? ` → ${next.maxFuel} L` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#fb923c">Tank Capacity: ${cur.maxFuel.toLocaleString()} L${next ? ` → ${next.maxFuel.toLocaleString()} L` : " (MAX)"}</span>`
                 : "";
             const cargoHint =
               tr.id === "cargo"
-                ? `<br/><span style="color:#fbbf24">Cargo Capacity: ${cur.capacity} slots${next ? ` → ${next.capacity} slots` : " (MAX 100)"}</span>`
+                ? `<br/><span style="color:#fbbf24">Cargo Capacity: ${cur.capacity} slots${next ? ` → ${next.capacity} slots` : " (MAX)"}</span>`
                 : "";
             const engineHint =
               tr.id === "engine"
                 ? `<br/><span style="color:#4ade80">Underground Speed: ${cur.moveSpeed.toFixed(2)}×${next ? ` → ${next.moveSpeed.toFixed(2)}×` : " (MAX)"} · Fuel Eff: ${cur.fuelEff.toFixed(2)}×</span>`
+                : "";
+            const coolerHint =
+              tr.id === "cooler" && (cur.canFly || (next && next.canFly))
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? `Thruster: ${cur.thrust} blk/s²` : "Unlocks [SPACE] Extinguisher Flight"}${next ? ` → ${next.thrust} blk/s²` : ""}${next?.solarShield ? " · Includes Solar Corona Shield!" : ""}</span>`
+                : "";
+            const spFuelHint =
+              tr.id === "spaceFuel"
+                ? `<br/><span style="color:#00e5a0">Space Fuel Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF` : " (MAX)"}</span>`
                 : "";
             const mapHint =
               tr.id === "mapRange"
@@ -588,7 +719,7 @@
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${mapHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${spFuelHint}${mapHint}${tpHint}</p>
                   <div class="pip-bar">${pips}</div>
                 </div>
                 ${
@@ -604,16 +735,18 @@
         listEl.querySelectorAll("[data-upg]").forEach((btn) => {
           btn.onclick = () => {
             const tid = btn.dataset.upg;
-            const tr = UPGRADE_TRACKS[tid];
+            const tr = UPGRADE_TRACKS[tid] || { name: "Space Fuel Tank" };
+            const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
             const lv = st.upgrades[tid] || 0;
-            const next = tr.tiers[lv + 1];
-            if (!next || st.money < next.cost) {
+            const next = tiers[lv + 1];
+            if (!next || (Space && !Space.isTierUnlocked(next, st, lv, lv + 1)) || st.money < next.cost) {
               sound.playDenied();
               return;
             }
             st.money -= next.cost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
+            if (tid === "spaceFuel") st.spaceFuel = next.maxSpaceFuel;
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();
             sound.playUpgrade();
@@ -746,11 +879,12 @@
 
         <strong style="font-size:13px;color:#cbd5e1;">MINERAL VALUE &amp; DRILL GUIDE</strong>
         <div class="mineral-guide">
-          ${MINERALS.map((m) => {
+          ${[...MINERALS, ...(Space ? Space.SPACE_MINERALS.filter((m) => Space.isCosmicMineralUnlocked(m, st)) : [])].map((m) => {
             const mined = (st.mineralsMined && st.mineralsMined[m.id]) || 0;
+            const slotBadge = (m.slots || 1) > 1 ? ` <span class="slot-badge">${m.slots}s</span>` : "";
             return `<div class="mineral-chip">
               <div class="mineral-chip-top">
-                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> ($${m.value.toLocaleString()})</span>
+                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> ($${m.value.toLocaleString()})${slotBadge}</span>
                 <span style="color:${drillLv >= m.minDrillLv ? "#4ade80" : "#f87171"}">Lv.${m.minDrillLv}</span>
               </div>
               <div class="mineral-chip-mined">Mined: <strong style="color:${mined > 0 ? "#facc15" : "#64748b"}">${mined.toLocaleString()}</strong></div>
@@ -976,24 +1110,36 @@
         }
       };
     } else if (currentBuildingId === "teleport") {
-      const curId = game.player.row === -1 ? "surface" : (game.player.nearBuilding?.gateId || "surface");
+      const curId = game.player.nearBuilding?.gateId || (game.state.currentBodyId !== "earth" ? `body:${game.state.currentBodyId}` : game.player.row === -1 ? "surface" : "surface");
       const nodes = game.getAvailableTeleportNodes();
       const curNode = nodes.find((n) => n.id === curId) || nodes[0];
       const others = nodes
         .filter((n) => n.id !== curId)
-        .sort((a, b) => (b.depthM - a.depthM) || (b.index - a.index));
+        .sort((a, b) => ((b.isSpaceGate ? 1 : 0) - (a.isSpaceGate ? 1 : 0)) || (b.depthM - a.depthM) || (b.index - a.index));
       const pr = Math.max(0, game.player.row);
       const pc = game.player.col;
 
       bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
 
       let defaultIdx = 0;
-      for (let i = 1; i < others.length; i++) {
-        const cur = others[i];
-        const best = others[defaultIdx];
-        if ((cur.coreDepthM || 0) > (best.coreDepthM || 0) || ((cur.coreDepthM || 0) === (best.coreDepthM || 0) && cur.index < best.index)) {
-          defaultIdx = i;
+      if (curId === "surface") {
+        const moonIdx = others.findIndex((n) => n.id === "body:moon");
+        if (moonIdx !== -1) defaultIdx = moonIdx;
+        else {
+          for (let i = 1; i < others.length; i++) {
+            const cur = others[i];
+            const best = others[defaultIdx];
+            if ((cur.coreDepthM || 0) > (best.coreDepthM || 0) || ((cur.coreDepthM || 0) === (best.coreDepthM || 0) && cur.index < best.index)) {
+              defaultIdx = i;
+            }
+          }
         }
+      } else if (curId.startsWith("body:")) {
+        const earthIdx = others.findIndex((n) => n.id === "surface");
+        defaultIdx = earthIdx !== -1 ? earthIdx : 0;
+      } else {
+        const surfIdx = others.findIndex((n) => n.id === "surface");
+        defaultIdx = surfIdx !== -1 ? surfIdx : 0;
       }
       if (tpSelectedIdx < 0 || tpSelectedIdx >= others.length) tpSelectedIdx = defaultIdx;
 
@@ -1007,17 +1153,22 @@
              </div>`
           : others
               .map((d, idx) => {
-                const distM = d.isSurface
+                const distM = d.isSpaceGate
+                  ? 0
+                  : d.isSurface
                   ? game.getDepthMeters()
                   : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
                 const isSel = idx === tpSelectedIdx;
                 const keyBadge = isSel ? " [ENTER]" : idx < 4 ? ` [${idx + 1}]` : "";
-                const deepestTag = idx === defaultIdx && others.length >= 2 ? ` <span style="color:#e879f9;font-size:11px;">★ DEEPEST</span>` : "";
+                const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">★ DEFAULT</span>` : "";
+                const subline = d.isSpaceGate
+                  ? `Interplanetary Surface Teleport Pad`
+                  : `Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - (d.coreDepthM || 0)).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m`;
                 return `
                   <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                     <div class="row-card-info">
-                      <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${deepestTag}</h4>
-                      <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - (d.coreDepthM || 0)).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
+                      <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSpaceGate ? "🪐" : d.isSurface ? "🏔️" : "🌀"} ${d.name}${defaultTag}</h4>
+                      <p>${subline}</p>
                     </div>
                     <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
                   </div>
@@ -1094,17 +1245,34 @@
       });
     } else if (currentBuildingId === "achievements") {
       game.checkAchievements(true);
-      const totalAch = Ach.ACHIEVEMENTS.length;
-      const doneAch = game.achUnlockedCount;
+      const counts = Ach.getCombinedCounts ? Ach.getCombinedCounts(st, game.achBits) : { unlocked: game.achUnlockedCount, total: Ach.ACHIEVEMENTS.length };
+      const totalAch = counts.total;
+      const doneAch = counts.unlocked;
       bldTitle.textContent = `🏆 ACHIEVEMENTS (${doneAch} / ${totalAch})`;
 
       const agg = Ach.computeAggregates(st);
+      const spaceVis = st.spaceUnlocked && Space ? Space.getVisibleSpaceAchievements(st) : [];
+      const unlockedSp = new Set(st.unlockedSpaceAch || []);
+      const combined = Ach.ACHIEVEMENTS.map((a) => ({ ...a, isSpace: false, done: Ach.isUnlocked(game.achBits, a.idx) }));
+      spaceVis.forEach((sa, si) => {
+        combined.push({
+          idx: Ach.ACHIEVEMENTS.length + si,
+          id: sa.id,
+          cat: "space",
+          tier: sa.tier,
+          name: sa.name,
+          desc: sa.desc,
+          target: 1,
+          isSpace: true,
+          done: unlockedSp.has(sa.id),
+        });
+      });
+
       const filtered = [];
-      for (let i = 0; i < Ach.ACHIEVEMENTS.length; i++) {
-        const a = Ach.ACHIEVEMENTS[i];
-        const unlocked = Ach.isUnlocked(game.achBits, a.idx);
-        if (achFilterStatus === "done" && !unlocked) continue;
-        if (achFilterStatus === "locked" && unlocked) continue;
+      for (let i = 0; i < combined.length; i++) {
+        const a = combined[i];
+        if (achFilterStatus === "done" && !a.done) continue;
+        if (achFilterStatus === "locked" && a.done) continue;
         if (achFilterCat !== "all" && a.cat !== achFilterCat) continue;
         if (achFilterTier !== "all" && String(a.tier) !== achFilterTier) continue;
         filtered.push(a);
@@ -1123,11 +1291,15 @@
 
       const squaresHtml = filtered
         .map((a) => {
-          const done = Ach.isUnlocked(game.achBits, a.idx);
           const sel = a.idx === achSelectedIdx ? " selected" : "";
-          return `<div class="ach-sq${done ? ` done t${a.tier}` : ""}${sel}" data-ach="${a.idx}" title="#${a.idx + 1}: ${a.name}"></div>`;
+          return `<div class="ach-sq${a.done ? ` done t${a.tier}` : ""}${sel}" data-ach="${a.idx}" title="#${a.idx + 1}: ${a.name}"></div>`;
         })
         .join("");
+
+      const cats = Ach.ACH_CATEGORIES.slice();
+      if (st.spaceUnlocked && spaceVis.length > 0) {
+        cats.push({ id: "space", label: `Cosmos (${spaceVis.length})` });
+      }
 
       bldBody.innerHTML = `
         <div class="ach-summary">
@@ -1144,7 +1316,7 @@
             <option value="locked"${achFilterStatus === "locked" ? " selected" : ""}>Locked (${totalAch - doneAch})</option>
           </select>
           <select id="ach-filter-cat" class="ach-select">
-            ${Ach.ACH_CATEGORIES.map((c) => `<option value="${c.id}"${achFilterCat === c.id ? " selected" : ""}>${c.label}</option>`).join("")}
+            ${cats.map((c) => `<option value="${c.id}"${achFilterCat === c.id ? " selected" : ""}>${c.label}</option>`).join("")}
           </select>
           <select id="ach-filter-tier" class="ach-select">
             <option value="all"${achFilterTier === "all" ? " selected" : ""}>All Complexities</option>
@@ -1159,14 +1331,14 @@
 
       const detailEl = document.getElementById("ach-detail");
       const updateDetail = (idx) => {
-        const a = Ach.ACHIEVEMENTS[idx];
+        const a = combined[idx];
         if (!a) {
           detailEl.innerHTML = `<div class="ach-detail-desc">Hover or click any square below to inspect achievement details.</div>`;
           return;
         }
-        const done = Ach.isUnlocked(game.achBits, idx);
+        const done = a.done;
         const ti = Ach.ACH_TIERS[a.tier];
-        const prog = Ach.getProgress(st, idx, agg);
+        const prog = a.isSpace ? { cur: done ? 1 : 0, target: 1 } : Ach.getProgress(st, idx, agg);
         detailEl.style.borderColor = done ? ti.color : "#475569";
         detailEl.innerHTML = `
           <div class="ach-detail-top">
@@ -1330,6 +1502,10 @@
     if (game.paused) return;
 
     if (e.code === "KeyM" && !e.repeat) {
+      if (game.flight.active) {
+        showToast("Space Navigation", "Follow Edge Arrows (Lavender = Moons) & use [ / ] to Time-Warp!", "info", 3200);
+        return;
+      }
       game.cycleMapMode();
       wakeLoop();
       return;
@@ -1388,6 +1564,8 @@
       }
       return;
     }
+    if (e.code === "BracketLeft") { game.adjustSpaceWarp(-1); wakeLoop(); return; }
+    if (e.code === "BracketRight") { game.adjustSpaceWarp(1); wakeLoop(); return; }
     if (e.code === "Digit1") return game.useConsumable("reserve_fuel");
     if (e.code === "Digit2") return game.useConsumable("repair_kit");
     if (e.code === "Digit3") return game.useConsumable("dynamite");
@@ -1404,6 +1582,7 @@
     }
     if (!game.suppressedKeys || !game.suppressedKeys[e.code]) {
       game.keys[e.code] = true;
+      if (e.code === "Space") wakeLoop();
     }
   });
 
@@ -1501,6 +1680,18 @@
   };
   document.getElementById("fm-close").onclick = () => {
     game.setMapMode(0);
+    wakeLoop();
+  };
+  document.getElementById("space-warp-dec").onclick = () => {
+    game.adjustSpaceWarp(-1);
+    wakeLoop();
+  };
+  document.getElementById("space-warp-inc").onclick = () => {
+    game.adjustSpaceWarp(1);
+    wakeLoop();
+  };
+  document.getElementById("space-rescue").onclick = () => {
+    game.emergencySpaceRescue();
     wakeLoop();
   };
 
@@ -1647,6 +1838,8 @@
     game,
     getState: () => game.state,
     getStats: () => game.getStats(),
+    getFlight: () => game.flight,
+    getSpace: () => Space,
     getMapBounds: () => game.getMapBounds(),
     getTeleports: () => game.world.teleports,
     getClosestTrackedTeleport: () => game.getClosestTrackedTeleport(),

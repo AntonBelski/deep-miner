@@ -21,6 +21,9 @@
     : 20;
   const TEST_MAX_GEAR = IS_TEST_MODE && new URLSearchParams(window.location.search).get("max") === "1";
   const TEST_FAST_CORE = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastcore") === "1";
+  const TEST_FAST_SECRET = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastsecret") === "1";
+  const TEST_SPACE_UNLOCKED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("space") === "1";
+  const TEST_BODY = IS_TEST_MODE ? (new URLSearchParams(window.location.search).get("body") || "") : "";
 
   const TILE = {
     EMPTY: 0,
@@ -590,6 +593,17 @@
     neutron: { id: "neutron", label: "Neutron", color: "#fb7185", windowColor: "#9f1239", shineColor: "#ffe4e6" },
     singularity: { id: "singularity", label: "Singularity", color: "#ec4899", windowColor: "#831843", shineColor: "#fce7f3" },
     planetary: { id: "planetary", label: "Planetary", color: "#ffffff", windowColor: "#475569", shineColor: "#bae6fd" },
+    spacery: { id: "spacery", label: "Spacery", color: "#00e5a0", windowColor: "#064e3b", shineColor: "#a7f3d0" },
+    lunar: { id: "lunar", label: "Lunar", color: "#cbd5e1", windowColor: "#1e293b", shineColor: "#f8fafc" },
+    mercurian: { id: "mercurian", label: "Mercurian", color: "#d4d4d8", windowColor: "#3f3f46", shineColor: "#fafafa" },
+    venusian: { id: "venusian", label: "Venusian", color: "#fde047", windowColor: "#713f12", shineColor: "#fef9c3" },
+    martian: { id: "martian", label: "Martian", color: "#fb923c", windowColor: "#7c2d12", shineColor: "#ffedd5" },
+    jovian: { id: "jovian", label: "Jovian", color: "#fb7185", windowColor: "#881337", shineColor: "#ffe4e6" },
+    saturnian: { id: "saturnian", label: "Saturnian", color: "#facc15", windowColor: "#422006", shineColor: "#fef08a" },
+    uranian: { id: "uranian", label: "Uranian", color: "#22d3ee", windowColor: "#164e63", shineColor: "#cffafe" },
+    neptunian: { id: "neptunian", label: "Neptunian", color: "#60a5fa", windowColor: "#172554", shineColor: "#dbeafe" },
+    plutonian: { id: "plutonian", label: "Plutonian", color: "#c084fc", windowColor: "#3b0764", shineColor: "#f3e8ff" },
+    helios: { id: "helios", label: "Helios", color: "#ff7a00", windowColor: "#431407", shineColor: "#fef08a" },
   };
 
   const UPGRADE_TRACKS = {
@@ -914,6 +928,9 @@
     TEST_START_COL,
     TEST_MAX_GEAR,
     TEST_FAST_CORE,
+    TEST_FAST_SECRET,
+    TEST_SPACE_UNLOCKED,
+    TEST_BODY,
     TILE,
     TELEPORT_GATES,
     STRATA,
