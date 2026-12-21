@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space6" />
+  <link rel="stylesheet" href="./styles.css?v=space7" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -60,6 +60,27 @@
           <span class="gauge-val" id="hud-heat">0% HEAT</span>
         </div>
 
+        <div id="space-hud" class="space-hud hidden">
+          <div class="space-hud-row">
+            <span class="space-pill" id="sh-body">🌍 Earth</span>
+            <span class="space-pill" id="sh-alt">Alt: 0 m</span>
+            <span class="space-pill" id="sh-spd">Spd: 0.0 blk/s</span>
+            <span class="space-pill" id="sh-grav">Grav: 1.00g</span>
+            <div class="space-fuel-wrap" id="sh-fuel-wrap">
+              <span style="font-size:11px;font-weight:900;color:#00e5a0;">🚀</span>
+              <div class="gauge-track space-track"><div class="gauge-fill space-fuel" id="sh-fuel-fill" style="width:100%"></div></div>
+              <span class="space-fuel-txt" id="sh-fuel-txt">0 / 0</span>
+            </div>
+            <div class="space-warp-wrap hidden" id="sh-warp-wrap">
+              <button class="hud-btn fm-btn" id="space-warp-dec" title="Slower Warp ([)">−</button>
+              <span class="space-pill warp-pill" id="sh-warp">1× WARP</span>
+              <button class="hud-btn fm-btn" id="space-warp-inc" title="Faster Warp (])">+</button>
+              <button class="hud-btn fm-btn hidden" id="space-rescue" style="border-color:#ef4444;color:#fca5a5;">🆘 TOW EARTH</button>
+            </div>
+          </div>
+          <div id="space-alert-banner" class="alert-banner hidden"></div>
+        </div>
+
         <div id="low-fuel-banner" class="alert-banner hidden">⚠️ LOW FUEL — RETURN TO SURFACE TO REFUEL!</div>
       </div>
 
@@ -82,27 +103,6 @@
         <button class="hud-btn fm-btn" id="fm-jump-core" title="Jump to Deepest / Core (End)">⬇️ Deepest</button>
         <button class="hud-btn fm-btn fm-close" id="fm-close" title="Close Map (M / Esc)">✕ CLOSE [M / ESC]</button>
       </div>
-    </div>
-
-    <div id="space-hud" class="space-hud hidden">
-      <div class="space-hud-row">
-        <span class="space-pill" id="sh-body">🌍 Earth</span>
-        <span class="space-pill" id="sh-alt">Alt: 0 m</span>
-        <span class="space-pill" id="sh-spd">Spd: 0.0 blk/s</span>
-        <span class="space-pill" id="sh-grav">Grav: 1.00g</span>
-        <div class="space-fuel-wrap" id="sh-fuel-wrap">
-          <span style="font-size:11px;font-weight:900;color:#00e5a0;">🚀</span>
-          <div class="gauge-track space-track"><div class="gauge-fill space-fuel" id="sh-fuel-fill" style="width:100%"></div></div>
-          <span class="space-fuel-txt" id="sh-fuel-txt">0 / 0</span>
-        </div>
-        <div class="space-warp-wrap hidden" id="sh-warp-wrap">
-          <button class="hud-btn fm-btn" id="space-warp-dec" title="Slower Warp ([)">−</button>
-          <span class="space-pill warp-pill" id="sh-warp">1× WARP</span>
-          <button class="hud-btn fm-btn" id="space-warp-inc" title="Faster Warp (])">+</button>
-          <button class="hud-btn fm-btn hidden" id="space-rescue" style="border-color:#ef4444;color:#fca5a5;">🆘 TOW EARTH</button>
-        </div>
-      </div>
-      <div id="space-alert-banner" class="alert-banner hidden"></div>
     </div>
 
     <div class="hud-bottom">
@@ -195,12 +195,12 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space6"></script>
-  <script src="./js/space.js?v=space6"></script>
-  <script src="./js/achievements.js?v=space6"></script>
-  <script src="./js/audio.js?v=space6"></script>
-  <script src="./js/world.js?v=space6"></script>
-  <script src="./js/game.js?v=space6"></script>
-  <script src="./js/ui.js?v=space6"></script>
+  <script src="./js/config.js?v=space7"></script>
+  <script src="./js/space.js?v=space7"></script>
+  <script src="./js/achievements.js?v=space7"></script>
+  <script src="./js/audio.js?v=space7"></script>
+  <script src="./js/world.js?v=space7"></script>
+  <script src="./js/game.js?v=space7"></script>
+  <script src="./js/ui.js?v=space7"></script>
 </body>
 </html>

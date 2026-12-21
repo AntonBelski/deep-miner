@@ -29,6 +29,7 @@
   const TEST_FAST_CORE = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastcore") === "1";
   const TEST_FAST_SECRET = IS_TEST_MODE && new URLSearchParams(window.location.search).get("fastsecret") === "1";
   const TEST_BODY = IS_TEST_MODE ? (new URLSearchParams(window.location.search).get("body") || "") : "";
+  const TEST_LOW_FUEL = IS_TEST_MODE && new URLSearchParams(window.location.search).get("lowfuel") === "1";
 
   const TILE = {
     EMPTY: 0,
@@ -957,6 +958,7 @@
     TEST_SPACE_UNLOCKED,
     TEST_WALLE_USED,
     TEST_BODY,
+    TEST_LOW_FUEL,
     TILE,
     TELEPORT_GATES,
     STRATA,

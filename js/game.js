@@ -27,6 +27,7 @@
     TEST_SPACE_UNLOCKED,
     TEST_WALLE_USED,
     TEST_BODY,
+    TEST_LOW_FUEL,
     MINERALS,
     MINERAL_RGB,
     RELICS,
@@ -72,7 +73,8 @@
   ];
 
   const WIDTH_ZOOM_MAP = { 1: 48 / 48, 3: 38 / 48, 5: 30 / 48, 7: 25 / 48, 9: 21 / 48, 11: 18 / 48, 13: 16 / 48, 15: 14 / 48 };
-  const DIG_BRACE_SEC = 1.0;
+  const LOW_FUEL_BRACE_SEC = 0.5;
+  const DIG_BRACE_SEC = LOW_FUEL_BRACE_SEC;
   const EARTH_SURFACE_SKY = "#60a5fa";
   const ANTIPODE_DIALOGUES = [
     { atSec: 10, text: "Space. It seems to go on and on forever. But then you get to the end and the gorilla starts throwing barrels at you." },
@@ -174,6 +176,9 @@
         crashWarn: null,
         coronaWarn: false,
         autoBraking: false,
+        maxAlt: 0,
+        liftoffGrace: 0,
+        facing: 1,
       };
       this.spaceStars = Array.from({ length: 180 }, (_, i) => {
         let h1 = Math.imul(i + 1, 0x9e3779b1) >>> 0;
@@ -306,7 +311,7 @@
         completedMissions: [],
         cloudSaveCode: null,
         cloudWriteToken: null,
-        fuel: fuelTier.maxFuel,
+        fuel: TEST_LOW_FUEL ? Math.max(2, fuelTier.maxFuel * 0.05) : fuelTier.maxFuel,
         spaceFuel: spFuelCap,
         hull: hullTier.maxHull,
         heat: 0,
@@ -470,7 +475,6 @@
     }
 
     getTargetWorldZoom() {
-      if (this.flight && this.flight.active) return 1.0;
       const effW = this.getEffectiveDrillWidth();
       return WIDTH_ZOOM_MAP[effW] || Math.max(0.28, 1.0 / (1 + (effW - 1) * 0.16));
     }
@@ -688,8 +692,8 @@
         clearedOnPath: false,
         digHoldDir: null,
         digHoldTimer: 0,
-        digHoldTargetCol: -1,
-        digHoldTargetRow: -1,
+        digHoldTargetCol: null,
+        digHoldTargetRow: null,
         deniedCooldown: 0,
         fuelOutTimer: 0,
         nearBuilding: null,
@@ -770,8 +774,8 @@
     clearDigHold() {
       this.player.digHoldDir = null;
       this.player.digHoldTimer = 0;
-      this.player.digHoldTargetCol = -1;
-      this.player.digHoldTargetRow = -1;
+      this.player.digHoldTargetCol = null;
+      this.player.digHoldTargetRow = null;
     }
 
     clearPathState() {
@@ -1461,8 +1465,8 @@
       const absY = Math.min(240, Math.abs(normY));
 
       if (this.state.spaceUnlocked || this.flight.active || this.getActiveBody().id !== "earth") {
-        // Continuous zoom on circular planet / space full-screen map
-        const factor = Math.pow(0.84, dir * Math.max(0.35, Math.min(2.2, absY / 90)));
+        // Slower, smoother continuous zoom on circular planet / space full-screen map
+        const factor = Math.pow(0.94, dir * Math.max(0.2, Math.min(1.4, absY / 120)));
         const minZ = this.getMinFullMapZoom();
         this.fullMapZoomPx = Math.max(minZ, Math.min(20, this.fullMapZoomPx * factor));
         return;
@@ -1511,7 +1515,7 @@
 
     adjustFullMapZoom(delta) {
       if (this.state.spaceUnlocked || this.flight.active || this.getActiveBody().id !== "earth") {
-        const factor = delta > 0 ? 1.45 : 1 / 1.45;
+        const factor = delta > 0 ? 1.16 : 1 / 1.16;
         const minZ = this.getMinFullMapZoom();
         this.fullMapZoomPx = Math.max(minZ, Math.min(20, this.fullMapZoomPx * factor));
         return;
@@ -2414,14 +2418,16 @@
       }
 
       // Non-empty solid square:
-      // Global rule: if player went > 2.0s without breaking/digging any block, wait 1.0s before breaking ANY block anywhere.
-      // When continuously digging or immediately changing direction with 1x/3x/5x+ drills, start instantly (0s delay).
+      // Simple fuel-aware protection:
+      //   Fuel > 10%  -> ZERO delay, dig immediately everywhere!
+      //   Fuel <= 10% -> Short 0.5s animated hold on new solid blocks (tunnels & surface stay instant)
       const isFreshOnSameCell =
         this.player.freshPressDir === dir &&
         this.player.freshPressCol === c &&
         this.player.freshPressRow === r;
-      const recentlyDug = (this.time - this.lastDigAt) < 2.0;
-      const canDigImmediately = recentlyDug;
+      const isLowFuelGuard = this.state.fuel <= stats.maxFuel * 0.10;
+      const recentlyDug = (this.time - this.lastDigAt) < 1.5;
+      const canDigImmediately = !isLowFuelGuard || recentlyDug;
 
       if (!canDigImmediately) {
         if (
@@ -2436,7 +2442,7 @@
           sound.playBraceClick();
         }
         this.player.digHoldTimer += dt;
-        if (this.player.digHoldTimer < DIG_BRACE_SEC) {
+        if (this.player.digHoldTimer < LOW_FUEL_BRACE_SEC) {
           return false;
         }
       }
@@ -3193,20 +3199,23 @@
       if (d < 0.01) { dx = 0; dy = -1; d = 1; }
       const nx = dx / d;
       const ny = dy / d;
-      // Start slightly clear above collision surface so initial frame doesn't re-collide
-      const safeDist = Math.max(d, body.collisionRadius + 1.25);
+      // Start seamlessly right from exact current rig coordinates (no jarring jump pop!)
+      const safeDist = Math.max(d + 0.08, body.collisionRadius + 0.2);
       this.flight.active = true;
       this.state.usedWalleFlight = true;
       this.markSaveDirty();
       this.flight.x = body.sx + nx * safeDist;
       this.flight.y = body.sy + ny * safeDist;
-      this.flight.vx = nx * 4.5;
-      this.flight.vy = ny * 4.5;
+      this.flight.vx = nx * 6.5;
+      this.flight.vy = ny * 6.5;
       this.flight.warpIdx = 0;
       this.flight.thrusting = true;
       this.flight.thrustAngle = Math.atan2(ny, nx);
       this.flight.crashWarn = null;
       this.flight.coronaWarn = false;
+      this.flight.maxAlt = 0;
+      this.flight.liftoffGrace = 0.14;
+      this.flight.facing = this.player.facing || 1;
       this.player.nearBuilding = null;
       if (this.onBuildingPrompt) this.onBuildingPrompt(null);
       sound.setDepthMood(0, true);
@@ -3229,12 +3238,16 @@
     }
 
     landOnBodyFromFlight(body, ux, uy, impactSpd) {
+      const prevBodyId = this.state.currentBodyId;
+      const peakAlt = this.flight.maxAlt || 0;
       this.flight.active = false;
       this.flight.warpIdx = 0;
       this.flight.thrusting = false;
       this.flight.crashWarn = null;
       this.flight.coronaWarn = false;
       this.flight.autoBraking = false;
+      this.flight.maxAlt = 0;
+      this.flight.liftoffGrace = 0;
 
       const stats = this.getStats();
       this.state.maxSpaceReach = Math.max(
@@ -3243,22 +3256,14 @@
       );
       this.expandSpaceVisitedBounds(body.sx, body.sy, Math.max(1200, body.radius * 1.35));
 
-      if (impactSpd > Space.SAFE_LANDING_SPEED && stats.autoLand && stats.canFly) {
-        sound.playLandingSafe();
-        this.toast(`🛡️ Auto-Lander Engaged!`, `WALL-E AI cushioned touchdown on ${body.name} (0 hull damage)!`, "good", 5500);
-      } else if (impactSpd > Space.FATAL_LANDING_SPEED) {
-        this.state.currentBodyId = body.id;
-        this.triggerDeath(`CRASHED INTO ${body.name.toUpperCase()} (${impactSpd.toFixed(1)} blk/s)`);
-        return;
-      } else if (impactSpd > Space.SAFE_LANDING_SPEED) {
-        const dmg = Math.ceil((impactSpd - Space.SAFE_LANDING_SPEED) * stats.maxHull * 0.075);
-        sound.playFallHit();
-        this.damageHull(dmg, `HARD LANDING ON ${body.name.toUpperCase()}`);
-        if (this.paused) return;
-        this.toast("⚠️ HARD LANDING!", `Touched ${body.name} at ${impactSpd.toFixed(1)} blk/s (-${dmg} Hull). Retro-brake next time!`, "warn", 5000);
-      } else {
-        sound.playLandingSafe();
-        this.toast(`🛬 Landed on ${body.name}!`, `Graceful touchdown (${impactSpd.toFixed(1)} blk/s)! Gravity: ${body.g0}g`, "good", 5500);
+      // Fall / hard-landing damage disabled for now — always land safely with 0 hull damage
+      sound.playLandingSafe();
+      if (body.id !== prevBodyId || peakAlt >= 25) {
+        if (impactSpd > Space.SAFE_LANDING_SPEED && stats.autoLand && stats.canFly) {
+          this.toast(`🛡️ Auto-Lander Engaged!`, `WALL-E AI cushioned touchdown on ${body.name} (0 hull damage)!`, "good", 5500);
+        } else {
+          this.toast(`🛬 Landed on ${body.name}!`, `Graceful touchdown (${impactSpd.toFixed(1)} blk/s)! Gravity: ${body.g0}g`, "good", 5500);
+        }
       }
 
       const cx = body.id === "earth" ? Space.EARTH_CX : 0;
@@ -3332,8 +3337,11 @@
       this.player.x = (lc + 0.5) * TILE_SIZE;
       this.player.y = (lr + 1) * TILE_SIZE;
       this.player.step = null;
-      this.camX = this.player.x - this.canvas.width * 0.5;
-      this.camY = this.player.y - this.canvas.height * 0.52;
+      this.worldZoom = this.getTargetWorldZoom();
+      const viewW = this.canvas.width / this.worldZoom;
+      const viewH = this.canvas.height / this.worldZoom;
+      this.camX = this.player.x - viewW * 0.5;
+      this.camY = this.player.y - viewH * 0.52;
       if (body.id !== "earth") {
         const padPrompt = {
           id: "teleport",
@@ -3363,6 +3371,10 @@
       const gInfo0 = Space.computeSpaceGravity(f.x, f.y);
       const nearest = gInfo0.nearestBody;
       const spd = Math.hypot(f.vx, f.vy);
+      f.liftoffGrace = Math.max(0, (f.liftoffGrace || 0) - dt);
+      f.maxAlt = Math.max(f.maxAlt || 0, Math.max(0, gInfo0.nearestSurfaceDist));
+      if (inLeft && !inRight) f.facing = -1;
+      else if (inRight && !inLeft) f.facing = 1;
 
       // Inward radial check to auto-drop Time-Warp cleanly before planetary impact or Sun Corona
       const ndx = nearest.sx - f.x;
@@ -3457,29 +3469,21 @@
         f.x += f.vx * subDt;
         f.y += f.vy * subDt;
 
-        // Touchdown collision check inside substep
+        // Touchdown collision check inside substep (ignore during brief liftoff grace or while climbing outward)
         const bd = curG.nearestBody;
-        const rDist = Math.hypot(f.x - bd.sx, f.y - bd.sy);
-        if (rDist <= bd.collisionRadius + 0.75) {
+        const dxB = f.x - bd.sx;
+        const dyB = f.y - bd.sy;
+        const rDist = Math.hypot(dxB, dyB);
+        const subInward = rDist > 0.001 ? (-f.vx * dxB - f.vy * dyB) / rDist : 0;
+        if (f.liftoffGrace <= 0 && subInward > 0 && rDist <= bd.collisionRadius + 0.65) {
           const impactSpd = Math.hypot(f.vx, f.vy);
           this.landOnBodyFromFlight(bd, f.x, f.y, impactSpd);
           return;
         }
       }
 
-      // Retro-brake approach warning & Solar Corona check
-      const spdAfter = Math.hypot(f.vx, f.vy);
-      const bNear = curG.nearestBody;
-      const alt = curG.nearestSurfaceDist;
-      const bdx = bNear.sx - f.x;
-      const bdy = bNear.sy - f.y;
-      const bDist = Math.hypot(bdx, bdy) || 1;
-      const approachSpd = (f.vx * bdx + f.vy * bdy) / bDist;
-      if (approachSpd > Space.SAFE_LANDING_SPEED && alt < Math.max(3500, bNear.radius * 2.2)) {
-        f.crashWarn = { bodyName: bNear.name, speed: spdAfter };
-      } else {
-        f.crashWarn = null;
-      }
+      // Fall/crash damage disabled for now — suppress misleading crash warning banner
+      f.crashWarn = null;
 
       const dSunNow = Math.hypot(f.x, f.y);
       if (dSunNow <= 225000 && !stats.solarShield) {
@@ -3770,15 +3774,25 @@
             drawCracksAt(dg.sideTargets[i].col, dg.sideTargets[i].row);
           }
         }
-      } else if (!this.player.step && this.player.digHoldTimer > 0.01 && this.player.digHoldTargetCol >= 0) {
-        const bx = this.player.digHoldTargetCol * TILE_SIZE + P * 2;
-        const by = this.player.digHoldTargetRow * TILE_SIZE + P * 2;
-        const bw = TILE_SIZE - P * 4;
-        const frac = Math.min(1, this.player.digHoldTimer / DIG_BRACE_SEC);
+      } else if (!this.player.step && this.player.digHoldTimer > 0.01 && this.player.digHoldTargetCol !== null && this.player.digHoldTargetRow !== null) {
+        const tx = this.player.digHoldTargetCol * TILE_SIZE;
+        const ty = this.player.digHoldTargetRow * TILE_SIZE;
+        const frac = Math.min(1, this.player.digHoldTimer / LOW_FUEL_BRACE_SEC);
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 18);
+        // Pulsing crimson/amber tile tint & border so the low-fuel pause is unmistakable
+        ctx.fillStyle = `rgba(239, 68, 68, ${(0.22 + 0.18 * pulse).toFixed(2)})`;
+        ctx.fillRect(tx, ty, TILE_SIZE, TILE_SIZE);
+        ctx.strokeStyle = pulse > 0.5 ? "#facc15" : "#ef4444";
+        ctx.lineWidth = P;
+        ctx.strokeRect(tx + P * 0.5, ty + P * 0.5, TILE_SIZE - P, TILE_SIZE - P);
+        // Thick filling progress bar across center of target block
+        const bx = tx + P * 1.5;
+        const by = ty + TILE_SIZE * 0.5 - P * 1.5;
+        const bw = TILE_SIZE - P * 3;
         ctx.fillStyle = "#090a0f";
-        ctx.fillRect(bx, by, bw, P * 2);
-        ctx.fillStyle = "#facc15";
-        ctx.fillRect(bx + P * 0.5, by + P * 0.5, Math.max(P, Math.round((bw - P) * frac)), P);
+        ctx.fillRect(bx, by, bw, P * 3);
+        ctx.fillStyle = frac > 0.65 ? "#facc15" : "#ef4444";
+        ctx.fillRect(bx + P * 0.5, by + P * 0.5, Math.max(P, Math.round((bw - P) * frac)), P * 2);
       }
 
       // 4. Pixel Surface Buildings (Earth strip only)
@@ -3788,6 +3802,22 @@
 
       // 5. Pixel Mining Rig (4-quadrant rotated, outward levitation & multi-bit wide drills!)
       this.drawRig(ctx);
+
+      // 5B. Crisp Low-Fuel Hold caption drawn above rig & below downward target block so never obscured
+      if (!this.player.step && this.player.digHoldTimer > 0.01 && this.player.digHoldTargetCol !== null && this.player.digHoldTargetRow !== null) {
+        const tx = this.player.digHoldTargetCol * TILE_SIZE;
+        const ty = this.player.digHoldTargetRow * TILE_SIZE;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 18);
+        ctx.font = 'bold 12px "Courier New", monospace';
+        ctx.textAlign = "center";
+        const lx = tx + TILE_SIZE * 0.5;
+        const ly = this.player.digHoldDir === "down" ? ty + TILE_SIZE + P * 5 : ty - P * 3;
+        ctx.fillStyle = "#090a0f";
+        ctx.fillText("⛽ LOW FUEL — HOLD", lx + 1, ly + 1);
+        ctx.fillText("⛽ LOW FUEL — HOLD", lx - 1, ly + 1);
+        ctx.fillStyle = pulse > 0.5 ? "#fde047" : "#fca5a5";
+        ctx.fillText("⛽ LOW FUEL — HOLD", lx, ly);
+      }
 
       // 6. Square Pixel Particles & Text
       for (let i = 0; i < this.particles.length; i++) {
@@ -3962,19 +3992,37 @@
     renderSpaceFlight(ctx, W, H, stats) {
       const f = this.flight;
       const gInfo = Space.computeSpaceGravity(f.x, f.y);
-      const alt = Math.max(0, gInfo.nearestSurfaceDist);
-      const pxPerBlk = Math.max(0.00025, Math.min(TILE_SIZE, TILE_SIZE / (1 + alt / 16)));
+      const nearest = gInfo.nearestBody;
+      const baseTilePx = Math.max(10, Math.round(this.getTargetWorldZoom() * TILE_SIZE));
+      const nDist = Math.hypot(f.x - nearest.sx, f.y - nearest.sy);
+      const alt = Math.max(0, nDist - (nearest.collisionRadius + 0.2));
+      const hZoom = Math.max(0, alt - 6);
+      // Stay at exact ground tilePx during low hops (alt <= 6 blks), then smoothly zoom out as altitude rises
+      const pxPerBlk = Math.max(0.00025, Math.min(baseTilePx, baseTilePx / (1 + hZoom / 26 + (hZoom * hZoom) / 14000)));
+      const minDim = Math.min(W, H);
+      const tileAlpha = Math.max(0, Math.min(1, (pxPerBlk - 8) / 6));
+      const prNearest = nearest.radius * pxPerBlk;
+      // Rotating 2D pixel Earth fades smoothly in as Earth shrinks from 130% down to ~60% of viewport diameter
+      const earthGlobeFade = nearest.id === "earth"
+        ? Math.max(0, Math.min(1, (minDim * 0.65 - prNearest) / (minDim * 0.33)))
+        : 0;
 
       const earthDist = Math.hypot(f.x - Space.EARTH_SX, f.y - Space.EARTH_SY);
       const earthAlt = Math.max(0, earthDist - Space.EARTH_SOLID_R);
-      const rawSpaceT = Math.max(0, Math.min(1, (earthAlt - 60) / 840));
+      const rawSpaceT = Math.max(0, Math.min(1, (earthAlt - 80) / 870));
       const spaceT = rawSpaceT * rawSpaceT * (3 - 2 * rawSpaceT);
       const lerpRgb = (a, b, t) => [
         Math.round(a[0] + (b[0] - a[0]) * t),
         Math.round(a[1] + (b[1] - a[1]) * t),
         Math.round(a[2] + (b[2] - a[2]) * t),
       ];
-      if (spaceT < 0.995) {
+      if (nearest.id !== "earth" && earthAlt > 1200) {
+        ctx.fillStyle = "#04060d";
+        ctx.fillRect(0, 0, W, H);
+      } else if (earthAlt <= 80) {
+        ctx.fillStyle = EARTH_SURFACE_SKY;
+        ctx.fillRect(0, 0, W, H);
+      } else if (spaceT < 0.995) {
         const nearCol = lerpRgb([96, 165, 250], [3, 5, 12], Math.max(0, Math.min(1, spaceT * 1.05)));
         const farCol = lerpRgb([59, 130, 246], [3, 5, 12], Math.min(1, spaceT + 0.18));
         const gx = earthDist > 0.01 ? (f.x - Space.EARTH_SX) / earthDist : 0;
@@ -3993,7 +4041,7 @@
         ctx.fillStyle = "#03050c";
         ctx.fillRect(0, 0, W, H);
       }
-      const starAlpha = Math.max(0, Math.min(1, (earthAlt - 240) / 600));
+      const starAlpha = nearest.id !== "earth" && earthAlt > 1200 ? 1.0 : Math.max(0, Math.min(1, (earthAlt - 260) / 600));
       if (starAlpha > 0.01) {
         ctx.save();
         ctx.globalAlpha = starAlpha;
@@ -4001,18 +4049,22 @@
         ctx.restore();
       }
 
+      // Anchor rig seamlessly at exact ground camera center (H * 0.52 - 0.5 * tilePx) while near surface
       const midX = W * 0.5;
-      const midY = H * 0.5;
+      const midY = H * (0.5 + 0.02 * tileAlpha) - 0.5 * pxPerBlk * tileAlpha;
 
-      // Render visible Solar System bodies scaled dynamically
+      // 1. Render curved planetary horizons & distant Solar System bodies
       for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
         const b = Space.SOLAR_BODIES[i];
+        const isNearest = b.id === nearest.id;
+        // Skip vector circle for nearest body when fully covered by real pixel tiles
+        if (isNearest && tileAlpha >= 0.99) continue;
+
         const rx = midX + (b.sx - f.x) * pxPerBlk;
         const ry = midY + (b.sy - f.y) * pxPerBlk;
         const pr = b.radius * pxPerBlk;
         if (rx + pr + 120 < 0 || rx - pr - 120 > W || ry + pr + 120 < 0 || ry - pr - 120 > H) continue;
 
-        // Solar Corona radiation halo
         if (b.radRadius) {
           const radPx = b.radRadius * pxPerBlk;
           ctx.beginPath();
@@ -4022,7 +4074,6 @@
           ctx.stroke();
         }
 
-        // Planetary rings (Saturn / Uranus)
         if (b.hasRings) {
           ctx.beginPath();
           ctx.ellipse(rx, ry, b.ringOuter * pxPerBlk, b.ringOuter * pxPerBlk * 0.28, -0.22, 0, Math.PI * 2);
@@ -4034,9 +4085,28 @@
         if (pr < 2.2) {
           ctx.fillStyle = b.color;
           ctx.fillRect(Math.round(rx) - 2, Math.round(ry) - 2, 4, 4);
-        } else if (b.id === "earth" && pr >= 8) {
-          if (this.earthGlobeFirstSeenAt === null) this.earthGlobeFirstSeenAt = this.time;
-          Space.drawRotatingEarthGlobe(ctx, rx, ry, pr, this.time - this.earthGlobeFirstSeenAt, 1.0);
+        } else if (b.id === "earth") {
+          const gAlpha = isNearest ? earthGlobeFade : 1.0;
+          if (gAlpha < 0.99) {
+            ctx.save();
+            ctx.globalAlpha = 1 - gAlpha;
+            ctx.beginPath();
+            ctx.arc(rx, ry, pr + Math.max(6, pr * 0.04), 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(96, 165, 250, 0.32)";
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(rx, ry, pr, 0, Math.PI * 2);
+            ctx.fillStyle = "#5b371b";
+            ctx.fill();
+            ctx.strokeStyle = "#22c55e";
+            ctx.lineWidth = Math.max(2, pxPerBlk * 0.45);
+            ctx.stroke();
+            ctx.restore();
+          }
+          if (gAlpha > 0.01) {
+            if (this.earthGlobeFirstSeenAt === null) this.earthGlobeFirstSeenAt = this.time;
+            Space.drawRotatingEarthGlobe(ctx, rx, ry, pr, this.time - this.earthGlobeFirstSeenAt, gAlpha);
+          }
         } else {
           if (b.atmoColor) {
             ctx.beginPath();
@@ -4053,90 +4123,199 @@
           ctx.stroke();
         }
 
-        ctx.font = 'bold 11px "Courier New", monospace';
-        ctx.textAlign = "center";
-        ctx.fillStyle = b.parentId && b.id !== "moon" ? "#c084fc" : "#e2e8f0";
-        ctx.fillText(b.name, rx, ry - Math.max(8, pr + 6));
-      }
-
-      // Draw Rig + WALL-E CO2 Plume centered in Space
-      ctx.save();
-      ctx.translate(midX, midY);
-      const rigScale = Math.max(0.55, Math.min(1.0, pxPerBlk / 18 + 0.55));
-      ctx.scale(rigScale, rigScale);
-      if (f.thrusting) {
-        const jx = -Math.cos(f.thrustAngle) * 32;
-        const jy = -Math.sin(f.thrustAngle) * 32;
-        ctx.fillStyle = "rgba(224, 242, 254, 0.85)";
-        for (let k = 0; k < 5; k++) {
-          const jitter = Math.sin(this.time * 40 + k * 2.1) * 5;
-          ctx.fillRect(jx * (0.4 + k * 0.28) + jitter, jy * (0.4 + k * 0.28) + jitter, 8 - k, 8 - k);
+        // Only label bodies once small enough to read cleanly from space (never over ground tiles)
+        if (pr <= minDim * 0.45) {
+          ctx.font = 'bold 11px "Courier New", monospace';
+          ctx.textAlign = "center";
+          ctx.fillStyle = b.parentId && b.id !== "moon" ? "#c084fc" : "#e2e8f0";
+          ctx.fillText(b.name, rx, ry - Math.max(8, pr + 6));
         }
       }
-      ctx.translate(-8 * P, -8 * P);
-      const hullFam = this.getFamilyDef("hull", this.state.upgrades.hull);
-      const coolerFam = this.getFamilyDef("cooler", this.state.upgrades.cooler);
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(P * 3, P * 3, P * 10, P * 10);
-      ctx.fillStyle = hullFam.color;
-      ctx.fillRect(P * 4, P * 4, P * 8, P * 8);
-      ctx.fillStyle = hullFam.windowColor;
-      ctx.fillRect(P * 7, P * 5, P * 4, P * 4);
-      ctx.fillStyle = coolerFam.color;
-      ctx.fillRect(P * 1, P * 6, P * 3, P * 6);
-      ctx.restore();
 
-      // Space Navigation Edge Arrows (clear of top HUD/space-hud >=152px; Moon pre-core; Planets+Sun post-core; lavender Moons within ~2x diameter)
-      const targets = Space.getSpaceNavTargets(f.x, f.y, this.state);
-      const padX = 82;
-      const padTop = 152;
-      const padBot = 62;
-      for (let i = 0; i < targets.length; i++) {
-        const tgt = targets[i];
-        const b = tgt.body;
-        const dx = b.sx - f.x;
-        const dy = b.sy - f.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < b.radius * 1.15) continue;
-        const ang = Math.atan2(dy, dx);
-        const rx = midX + dx * pxPerBlk;
-        const ry = midY + dy * pxPerBlk;
-        if (rx > padX && rx < W - padX && ry > padTop && ry < H - padBot) continue;
-
-        const cosA = Math.cos(ang);
-        const sinA = Math.sin(ang);
-        const tX = Math.abs(cosA) > 0.001 ? (W * 0.5 - padX) / Math.abs(cosA) : 1e9;
-        const tY = sinA < -0.001
-          ? (midY - padTop) / (-sinA)
-          : sinA > 0.001
-          ? (H - padBot - midY) / sinA
-          : 1e9;
-        const tEdge = Math.min(tX, tY);
-        const ax = midX + cosA * tEdge;
-        const ay = midY + sinA * tEdge;
+      // 2. Render REAL live tile world, mesas, clouds & buildings smoothly scaled by pxPerBlk
+      if (tileAlpha > 0.01) {
+        const cxB = nearest.id === "earth" ? Space.EARTH_CX : 0;
+        const cyB = nearest.id === "earth" ? Space.EARTH_CY : 0;
+        const rigTileC = cxB + (f.x - nearest.sx);
+        const rigTileR = cyB + (f.y - nearest.sy);
+        const zWorld = pxPerBlk / TILE_SIZE;
+        const drawTileSz = Math.ceil(pxPerBlk);
+        const c0 = Math.floor(rigTileC - (midX / pxPerBlk)) - 1;
+        const c1 = Math.ceil(rigTileC + ((W - midX) / pxPerBlk)) + 1;
+        const r0 = Math.floor(rigTileR - (midY / pxPerBlk)) - 1;
+        const r1 = Math.ceil(rigTileR + ((H - midY) / pxPerBlk)) + 1;
+        const originScrX = midX - (rigTileC + 0.5) * pxPerBlk;
+        const originScrY = midY - rigTileR * pxPerBlk;
 
         ctx.save();
-        ctx.translate(ax, ay);
-        ctx.fillStyle = "#090a0f";
-        ctx.beginPath();
-        ctx.arc(0, 0, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.rotate(ang);
-        ctx.fillStyle = tgt.color;
-        ctx.beginPath();
-        ctx.moveTo(9, 0);
-        ctx.lineTo(-5, -6);
-        ctx.lineTo(-5, 6);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        ctx.globalAlpha = tileAlpha;
+        ctx.imageSmoothingEnabled = false;
 
-        ctx.font = 'bold 10px "Courier New", monospace';
-        ctx.textAlign = cosA > 0.25 ? "right" : cosA < -0.25 ? "left" : "center";
-        ctx.fillStyle = tgt.color;
-        const labelX = ax + (cosA > 0.25 ? -14 : cosA < -0.25 ? 14 : 0);
-        const labelY = ay + (sinA > 0.25 ? -14 : 18);
-        ctx.fillText(`${b.name} (${this.formatSpaceDist(dist - b.radius)})`, labelX, labelY);
+        // Earth surface mesas & drifting clouds in exact world transform
+        if (nearest.id === "earth" && r0 < 12) {
+          ctx.save();
+          ctx.translate(originScrX, originScrY);
+          ctx.scale(zWorld, zWorld);
+          if (c1 >= 0 && c0 < GRID_COLS) {
+            ctx.fillStyle = "#b45309";
+            for (let colM = Math.max(0, c0); colM <= Math.min(GRID_COLS - 1, c1); colM++) {
+              const steps = 2 + Math.abs(Math.floor(Math.sin(colM * 0.9) * 3 + Math.cos(colM * 2.1) * 2));
+              const mh = steps * 12;
+              ctx.fillRect(colM * TILE_SIZE, -mh, TILE_SIZE, mh);
+            }
+            for (let i = 0; i < this.clouds.length; i++) {
+              const cl = this.clouds[i];
+              const px = Math.round(cl.x / P) * P;
+              const py = Math.round(cl.y / P) * P;
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(px + 12, py, cl.w - 24, P * 3);
+              ctx.fillRect(px, py + P * 3, cl.w, P * 4);
+              ctx.fillStyle = "#cbd5e1";
+              ctx.fillRect(px + 6, py + P * 7, cl.w - 12, P * 2);
+            }
+          }
+          ctx.restore();
+        }
+
+        // Visible real tiles
+        const maxDrawCols = 240;
+        const maxDrawRows = 140;
+        if (c1 - c0 <= maxDrawCols && r1 - r0 <= maxDrawRows) {
+          for (let r = r0; r <= r1; r++) {
+            const py = Math.floor(originScrY + r * pxPerBlk);
+            for (let c = c0; c <= c1; c++) {
+              const px = Math.floor(originScrX + c * pxPerBlk);
+              if (nearest.id === "earth" && this.isEarthCoreStrip(c, r)) {
+                this.world.drawTile(ctx, c, r, px, py, drawTileSz);
+                if (r === 0 && this.world.getType(c, r) === TILE.EMPTY) {
+                  const pScr = Math.max(1, Math.round(pxPerBlk / 16));
+                  ctx.fillStyle = "#94a3b8";
+                  ctx.fillRect(px, py, drawTileSz, pScr);
+                  ctx.fillStyle = "#334155";
+                  ctx.fillRect(px, py + pScr, drawTileSz, pScr);
+                }
+              } else if (nearest.id === "earth") {
+                if (!this.isInsideSolidDisk(c, r, nearest)) {
+                  const tile = this.getActiveTile(c, r, "earth");
+                  if (tile.type !== TILE.TELEPORT) continue;
+                  this.world.drawTileDirect(ctx, tile.type, tile.sub, 0, px, py, drawTileSz, 0, false);
+                  continue;
+                }
+                const tile = this.getActiveTile(c, r, "earth");
+                const sIdx = getStratumIndexForEarthCell(c, r);
+                const grassMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, nearest) : 0;
+                this.world.drawTileDirect(ctx, tile.type, tile.sub, sIdx, px, py, drawTileSz, grassMask, false);
+              } else {
+                const tile = this.getActiveTile(c, r, nearest.id);
+                if (!this.isInsideSolidDisk(c, r, nearest) && tile.type !== TILE.TELEPORT) continue;
+                const sMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, nearest) : 0;
+                Space.drawCosmicTile(ctx, px, py, tile, nearest, this.time, c, r, sMask, drawTileSz);
+              }
+            }
+          }
+        }
+
+        // Exact surface buildings on Earth North strip
+        if (nearest.id === "earth" && r0 < 12 && c1 >= 0 && c0 < GRID_COLS) {
+          ctx.save();
+          ctx.translate(originScrX, originScrY);
+          ctx.scale(zWorld, zWorld);
+          this.drawSurfaceBuildings(ctx);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // 3. Draw REAL detailed pixel-art Mining Rig + animated WALL-E CO2 fire-extinguisher plume!
+      const rigScale = Math.max(0.28, pxPerBlk / TILE_SIZE);
+      let rigRot = 0;
+      if (alt < nearest.radius * 0.35) {
+        const cxB = nearest.id === "earth" ? Space.EARTH_CX : 0;
+        const cyB = nearest.id === "earth" ? Space.EARTH_CY : 0;
+        const q = this.getBodyQuadrant(cxB + (f.x - nearest.sx), cyB + (f.y - nearest.sy), nearest);
+        const gravRot = this.getQuadrantGravity(q).rot;
+        if (alt < 12) {
+          rigRot = gravRot;
+        } else {
+          const radAng = Math.atan2(f.y - nearest.sy, f.x - nearest.sx) + Math.PI * 0.5;
+          const blend = Math.max(0, Math.min(1, (alt - 12) / 28));
+          const diff = Math.atan2(Math.sin(radAng - gravRot), Math.cos(radAng - gravRot));
+          rigRot = gravRot + diff * blend;
+        }
+      }
+      ctx.save();
+      ctx.translate(midX, midY);
+      ctx.scale(rigScale, rigScale);
+      if (f.thrusting) {
+        const jx = -Math.cos(f.thrustAngle) * 30;
+        const jy = -Math.sin(f.thrustAngle) * 30;
+        for (let k = 0; k < 6; k++) {
+          const jitter = Math.sin(this.time * 42 + k * 2.1) * 5;
+          const sz = Math.max(3, 9 - k);
+          ctx.fillStyle = k < 2 ? "rgba(255, 255, 255, 0.92)" : "rgba(186, 230, 253, 0.78)";
+          ctx.fillRect(jx * (0.35 + k * 0.25) + jitter - sz * 0.5, jy * (0.35 + k * 0.25) + jitter - sz * 0.5, sz, sz);
+        }
+      }
+      ctx.rotate(rigRot);
+      ctx.translate(-8 * P, -8 * P);
+      const rigFacing = f.facing || this.player.facing || 1;
+      const rigDir = Math.abs(f.vx) > Math.abs(f.vy) ? (f.vx < 0 ? "left" : "right") : (f.vy > 0 ? "down" : "up");
+      this.drawRigSpriteLocal(ctx, rigFacing, rigDir, stats, false);
+      ctx.restore();
+
+      // 4. Space Navigation Edge Arrows (only once above low hop altitude, clear of #space-hud!)
+      if (alt >= 40) {
+        const targets = Space.getSpaceNavTargets(f.x, f.y, this.state);
+        const padX = 82;
+        const padTop = 176;
+        const padBot = 62;
+        for (let i = 0; i < targets.length; i++) {
+          const tgt = targets[i];
+          const b = tgt.body;
+          const dx = b.sx - f.x;
+          const dy = b.sy - f.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < b.radius * 1.15) continue;
+          const ang = Math.atan2(dy, dx);
+          const rx = midX + dx * pxPerBlk;
+          const ry = midY + dy * pxPerBlk;
+          if (rx > padX && rx < W - padX && ry > padTop && ry < H - padBot) continue;
+
+          const cosA = Math.cos(ang);
+          const sinA = Math.sin(ang);
+          const tX = Math.abs(cosA) > 0.001 ? (W * 0.5 - padX) / Math.abs(cosA) : 1e9;
+          const tY = sinA < -0.001
+            ? (midY - padTop) / (-sinA)
+            : sinA > 0.001
+            ? (H - padBot - midY) / sinA
+            : 1e9;
+          const tEdge = Math.min(tX, tY);
+          const ax = midX + cosA * tEdge;
+          const ay = midY + sinA * tEdge;
+
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.fillStyle = "#090a0f";
+          ctx.beginPath();
+          ctx.arc(0, 0, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.rotate(ang);
+          ctx.fillStyle = tgt.color;
+          ctx.beginPath();
+          ctx.moveTo(9, 0);
+          ctx.lineTo(-5, -6);
+          ctx.lineTo(-5, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          ctx.font = 'bold 10px "Courier New", monospace';
+          ctx.textAlign = cosA > 0.25 ? "right" : cosA < -0.25 ? "left" : "center";
+          ctx.fillStyle = tgt.color;
+          const labelX = ax + (cosA > 0.25 ? -14 : cosA < -0.25 ? 14 : 0);
+          const labelY = ay + (sinA > 0.25 ? -14 : 18);
+          ctx.fillText(`${b.name} (${this.formatSpaceDist(dist - b.radius)})`, labelX, labelY);
+        }
       }
     }
 
@@ -4212,12 +4391,8 @@
       ctx.restore();
     }
 
-    drawRig(ctx) {
-      const p = this.player;
+    drawRigSpriteLocal(ctx, localFacing, localDir, stats, isDrilling) {
       const u = this.state.upgrades;
-      const stats = this.getStats();
-      const activeBody = this.getActiveBody();
-      const effW = this.getEffectiveDrillWidth(activeBody);
       const drillFam = this.getFamilyDef("drill", u.drill);
       const fuelFam = this.getFamilyDef("fuel", u.fuel);
       const cargoFam = this.getFamilyDef("cargo", u.cargo);
@@ -4225,13 +4400,108 @@
       const hullFam = this.getFamilyDef("hull", u.hull);
       const coolerFam = this.getFamilyDef("cooler", u.cooler);
 
+      // Optional WALL-E Fire-Extinguisher canister when Heat Radiator >= Lv.7
+      if (stats.canFly) {
+        const exX = localFacing > 0 ? 0 : P * 13;
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(exX, P * 5, P * 3, P * 7);
+        ctx.fillStyle = coolerFam.color;
+        ctx.fillRect(exX + P * 0.5, P * 6, P * 2, P * 5);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(exX + P, P * 4, P, P * 2);
+      }
+
+      // 1. Drive Engine Treads
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(P * 2, P * 12, P * 12, P * 4);
+      ctx.fillStyle = engineFam.windowColor;
+      ctx.fillRect(P * 3, P * 13, P * 10, P * 2);
+      const tOff = Math.floor(this.player.treadPhase || 0) % 2;
+      ctx.fillStyle = engineFam.color;
+      ctx.fillRect(P * (3 + tOff), P * 13, P, P * 2);
+      ctx.fillRect(P * (7 + tOff), P * 13, P, P * 2);
+      ctx.fillRect(P * (11 + tOff), P * 13, P, P * 2);
+
+      // 2. Fuel Tank Canister on back
+      const bx = localFacing > 0 ? P * 2 : P * 11;
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(bx, P * 5, P * 3, P * 7);
+      ctx.fillStyle = fuelFam.color;
+      ctx.fillRect(bx + (localFacing > 0 ? 0 : P), P * 6, P * 2, P * 5);
+
+      // 3. Armored Hull Cab
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(P * 4, P * 4, P * 8, P * 8);
+      ctx.fillStyle = hullFam.color;
+      ctx.fillRect(P * 5, P * 5, P * 6, P * 6);
+
+      // 4. Pixel Cockpit Window
+      const wx = localFacing > 0 ? P * 8 : P * 5;
+      ctx.fillStyle = hullFam.windowColor;
+      ctx.fillRect(wx, P * 6, P * 3, P * 3);
+      ctx.fillStyle = hullFam.shineColor;
+      ctx.fillRect(wx, P * 6, P, P);
+
+      // 5. Roof Cargo Bay Indicator Pixel
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(P * 7, P * 2, P * 2, P * 2);
+      ctx.fillStyle = cargoFam.color;
+      ctx.fillRect(localFacing > 0 ? P * 8 : P * 7, P * 2, P, P);
+
+      // 6. Directional Pixel Drill Cone
+      const dCol = drillFam.color;
+      const spinBit = isDrilling && Math.floor(this.time * 24) % 2 === 0;
+      const spinCol = drillFam.id === "planetary" ? "#bae6fd" : "#ffffff";
+
+      if (localDir === "down") {
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(P * 6, P * 12, P * 4, P * 2);
+        ctx.fillRect(P * 7, P * 14, P * 2, P * 2);
+        ctx.fillStyle = dCol;
+        ctx.fillRect(P * 6.5, P * 12, P * 3, P);
+        ctx.fillRect(P * 7, P * 13, P * 2, P * 2);
+        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 7, P * 13, P, P); }
+      } else if (localDir === "up") {
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(P * 6, P * 2, P * 4, P * 2);
+        ctx.fillRect(P * 7, 0, P * 2, P * 2);
+        ctx.fillStyle = dCol;
+        ctx.fillRect(P * 6.5, P * 3, P * 3, P);
+        ctx.fillRect(P * 7, P, P * 2, P * 2);
+        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 7, P * 2, P, P); }
+      } else if (localDir === "left") {
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(P * 2, P * 7, P * 2, P * 4);
+        ctx.fillRect(0, P * 8, P * 2, P * 2);
+        ctx.fillStyle = dCol;
+        ctx.fillRect(P * 2, P * 8, P * 2, P * 2);
+        ctx.fillRect(P, P * 8.5, P, P);
+        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 2, P * 8, P, P); }
+      } else {
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(P * 12, P * 7, P * 2, P * 4);
+        ctx.fillRect(P * 14, P * 8, P * 2, P * 2);
+        ctx.fillStyle = dCol;
+        ctx.fillRect(P * 12, P * 8, P * 2, P * 2);
+        ctx.fillRect(P * 14, P * 8.5, P, P);
+        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 13, P * 8, P, P); }
+      }
+    }
+
+    drawRig(ctx) {
+      const p = this.player;
+      const stats = this.getStats();
+      const activeBody = this.getActiveBody();
+      const effW = this.getEffectiveDrillWidth(activeBody);
+
       const onOuterSurface = this.isStandingOnOuterSurface();
       const quad = onOuterSurface ? this.getBodyQuadrant(p.col, p.row, activeBody) : "top";
       const grav = onOuterSurface ? this.getQuadrantGravity(quad) : { gx: 0, gy: 1, rot: 0 };
       const bobPx = this.levitateHeight > 0.02
         ? Math.round((this.levitateHeight * TILE_SIZE + Math.sin(this.time * 3.2) * 5) / P) * P
         : 0;
-      const shakeX = p.step && p.step.isDig && Math.floor(this.time * 30) % 2 === 0 ? P : 0;
+      const isBracing = !p.step && p.digHoldTimer > 0.01;
+      const shakeX = ((p.step && p.step.isDig) || isBracing) && Math.floor(this.time * 30) % 2 === 0 ? P : 0;
 
       // Center of tile in world coordinates, shifted outward along sky normal (-grav.gx, -grav.gy) during levitation!
       const centerX = p.x + shakeX;
@@ -4275,93 +4545,7 @@
         else ctx.fillRect(P * 15, 8 * P - halfPx - 12, P * 3, halfPx * 2 + 24);
       }
 
-      // Optional WALL-E Fire-Extinguisher canister when Heat Radiator >= Lv.7
-      if (stats.canFly) {
-        const exX = localFacing > 0 ? 0 : P * 13;
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(exX, P * 5, P * 3, P * 7);
-        ctx.fillStyle = coolerFam.color;
-        ctx.fillRect(exX + P * 0.5, P * 6, P * 2, P * 5);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(exX + P, P * 4, P, P * 2);
-      }
-
-      // 1. Drive Engine Treads
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(P * 2, P * 12, P * 12, P * 4);
-      ctx.fillStyle = engineFam.windowColor;
-      ctx.fillRect(P * 3, P * 13, P * 10, P * 2);
-      const tOff = Math.floor(p.treadPhase) % 2;
-      ctx.fillStyle = engineFam.color;
-      ctx.fillRect(P * (3 + tOff), P * 13, P, P * 2);
-      ctx.fillRect(P * (7 + tOff), P * 13, P, P * 2);
-      ctx.fillRect(P * (11 + tOff), P * 13, P, P * 2);
-
-      // 2. Fuel Tank Canister on back
-      const bx = localFacing > 0 ? P * 2 : P * 11;
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(bx, P * 5, P * 3, P * 7);
-      ctx.fillStyle = fuelFam.color;
-      ctx.fillRect(bx + (localFacing > 0 ? 0 : P), P * 6, P * 2, P * 5);
-
-      // 3. Armored Hull Cab
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(P * 4, P * 4, P * 8, P * 8);
-      ctx.fillStyle = hullFam.color;
-      ctx.fillRect(P * 5, P * 5, P * 6, P * 6);
-
-      // 4. Pixel Cockpit Window
-      const wx = localFacing > 0 ? P * 8 : P * 5;
-      ctx.fillStyle = hullFam.windowColor;
-      ctx.fillRect(wx, P * 6, P * 3, P * 3);
-      ctx.fillStyle = hullFam.shineColor;
-      ctx.fillRect(wx, P * 6, P, P);
-
-      // 5. Roof Cargo Bay Indicator Pixel
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(P * 7, P * 2, P * 2, P * 2);
-      ctx.fillStyle = cargoFam.color;
-      ctx.fillRect(localFacing > 0 ? P * 8 : P * 7, P * 2, P, P);
-
-      // 6. Directional Pixel Drill Cone
-      const dCol = drillFam.color;
-      const spinBit = p.step && p.step.isDig && Math.floor(this.time * 24) % 2 === 0;
-      const spinCol = drillFam.id === "planetary" ? "#bae6fd" : "#ffffff";
-
-      if (localDir === "down") {
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(P * 6, P * 12, P * 4, P * 2);
-        ctx.fillRect(P * 7, P * 14, P * 2, P * 2);
-        ctx.fillStyle = dCol;
-        ctx.fillRect(P * 6.5, P * 12, P * 3, P);
-        ctx.fillRect(P * 7, P * 13, P * 2, P * 2);
-        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 7, P * 13, P, P); }
-      } else if (localDir === "up") {
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(P * 6, P * 2, P * 4, P * 2);
-        ctx.fillRect(P * 7, 0, P * 2, P * 2);
-        ctx.fillStyle = dCol;
-        ctx.fillRect(P * 6.5, P * 3, P * 3, P);
-        ctx.fillRect(P * 7, P, P * 2, P * 2);
-        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 7, P * 2, P, P); }
-      } else if (localDir === "left") {
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(P * 2, P * 7, P * 2, P * 4);
-        ctx.fillRect(0, P * 8, P * 2, P * 2);
-        ctx.fillStyle = dCol;
-        ctx.fillRect(P * 2, P * 8, P * 2, P * 2);
-        ctx.fillRect(P, P * 8.5, P, P);
-        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 2, P * 8, P, P); }
-      } else {
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(P * 12, P * 7, P * 2, P * 4);
-        ctx.fillRect(P * 14, P * 8, P * 2, P * 2);
-        ctx.fillStyle = dCol;
-        ctx.fillRect(P * 12, P * 8, P * 2, P * 2);
-        ctx.fillRect(P * 14, P * 8.5, P, P);
-        if (spinBit) { ctx.fillStyle = spinCol; ctx.fillRect(P * 13, P * 8, P, P); }
-      }
-
+      this.drawRigSpriteLocal(ctx, localFacing, localDir, stats, !!(p.step && p.step.isDig));
       ctx.restore();
     }
 
@@ -5194,7 +5378,7 @@
       } else {
         // Analytic Whole-Planet Geological Layers & Rotating 2D Earth / Solar System View!
         const visitedSet = new Set(this.state.visitedBodies || ["earth"]);
-        const globeAlpha = Math.max(0, Math.min(1, (0.34 - zoom) / (0.34 - 0.26)));
+        const globeAlpha = Math.max(0, Math.min(1, (0.36 - zoom) / (0.36 - 0.30)));
 
         for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
           const b = Space.SOLAR_BODIES[i];
@@ -5226,8 +5410,10 @@
             ctx.lineWidth = 1;
             ctx.strokeRect(Math.round(rx) - dotSz * 0.5, Math.round(ry) - dotSz * 0.5, dotSz, dotSz);
           } else {
-            // Draw crisp OUTSIDE-IN geological concentric layers!
-            if (b.id === "earth" && globeAlpha < 0.98) {
+            // Draw crisp OUTSIDE-IN geological concentric layers (fade cleanly out before orbital Earth globe!)
+            if (b.id === "earth" && globeAlpha < 0.99) {
+              ctx.save();
+              ctx.globalAlpha = 1 - globeAlpha;
               for (let si = 0; si < STRATA.length; si++) {
                 const st = STRATA[si];
                 const rr = Math.max(0, (Space.EARTH_SOLID_R - st.rowStart) * zoom);
@@ -5242,38 +5428,42 @@
                   ctx.stroke();
                 }
               }
-              // Crisp 3-ring Planet Core at center (yellow -> orange -> red)
-              if (pr >= 24) {
-                const coreRadii = [
-                  [Math.max(4, 9 * zoom), "#fde047"],
-                  [Math.max(2.5, 5.5 * zoom), "#ff7300"],
-                  [Math.max(1.5, 2.5 * zoom), "#ff0022"],
-                ];
-                for (let ci = 0; ci < coreRadii.length; ci++) {
-                  ctx.beginPath();
-                  ctx.arc(rx, ry, coreRadii[ci][0], 0, Math.PI * 2);
-                  ctx.fillStyle = coreRadii[ci][1];
-                  ctx.fill();
-                }
-              }
-              ctx.beginPath();
-              ctx.arc(rx, ry, pr, 0, Math.PI * 2);
-              ctx.strokeStyle = "#22c55e";
-              ctx.lineWidth = 2;
-              ctx.stroke();
+              ctx.restore();
 
-              // ONLY draw discovered teleports on Earth (never spoil undiscovered gates!)
-              if (pr >= 28) {
-                const allTp = this.world.teleports.concat(Space.getEarthExtraTeleports(this.world.teleports, this.world.seed));
-                for (let ti = 0; ti < allTp.length; ti++) {
-                  const tp = allTp[ti];
-                  if (!discEarthSet.has(tp.id)) continue;
-                  const tx = rx + (tp.col - Space.EARTH_CX) * zoom;
-                  const ty = ry + (tp.row - Space.EARTH_CY) * zoom;
-                  ctx.fillStyle = "#090a0f";
-                  ctx.fillRect(Math.round(tx) - 3, Math.round(ty) - 3, 7, 7);
-                  ctx.fillStyle = "#e879f9";
-                  ctx.fillRect(Math.round(tx) - 2, Math.round(ty) - 2, 5, 5);
+              // Only draw 3-ring core, bright green surface rim & purple teleport dots in pure geological-layers view!
+              if (globeAlpha < 0.05) {
+                if (pr >= 24) {
+                  const coreRadii = [
+                    [Math.max(4, 9 * zoom), "#fde047"],
+                    [Math.max(2.5, 5.5 * zoom), "#ff7300"],
+                    [Math.max(1.5, 2.5 * zoom), "#ff0022"],
+                  ];
+                  for (let ci = 0; ci < coreRadii.length; ci++) {
+                    ctx.beginPath();
+                    ctx.arc(rx, ry, coreRadii[ci][0], 0, Math.PI * 2);
+                    ctx.fillStyle = coreRadii[ci][1];
+                    ctx.fill();
+                  }
+                }
+                ctx.beginPath();
+                ctx.arc(rx, ry, pr, 0, Math.PI * 2);
+                ctx.strokeStyle = "#22c55e";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // ONLY draw discovered teleports on Earth (never spoil undiscovered gates!)
+                if (pr >= 28) {
+                  const allTp = this.world.teleports.concat(Space.getEarthExtraTeleports(this.world.teleports, this.world.seed));
+                  for (let ti = 0; ti < allTp.length; ti++) {
+                    const tp = allTp[ti];
+                    if (!discEarthSet.has(tp.id)) continue;
+                    const tx = rx + (tp.col - Space.EARTH_CX) * zoom;
+                    const ty = ry + (tp.row - Space.EARTH_CY) * zoom;
+                    ctx.fillStyle = "#090a0f";
+                    ctx.fillRect(Math.round(tx) - 3, Math.round(ty) - 3, 7, 7);
+                    ctx.fillStyle = "#e879f9";
+                    ctx.fillRect(Math.round(tx) - 2, Math.round(ty) - 2, 5, 5);
+                  }
                 }
               }
             } else if (b.id !== "earth") {
@@ -5335,7 +5525,7 @@
       ctx.font = 'bold 11px "Courier New", monospace';
       ctx.textAlign = "left";
       ctx.fillStyle = "#cbd5e1";
-      const viewModeLabel = zoom >= 3.0 ? "1:1 TILE VIEW (FOG)" : zoom >= 0.34 ? "GEOLOGICAL LAYERS" : zoom >= 0.14 ? "ORBITAL GLOBE VIEW" : "SOLAR SYSTEM VIEW";
+      const viewModeLabel = zoom >= 3.0 ? "1:1 TILE VIEW (FOG)" : zoom >= 0.36 ? "GEOLOGICAL LAYERS" : zoom >= 0.14 ? "ORBITAL GLOBE VIEW" : "SOLAR SYSTEM VIEW";
       ctx.fillText(
         `${viewModeLabel} · ${activeBody.name} · X:${coords.x >= 0 ? "+" : ""}${coords.x} Y:${coords.y >= 0 ? "+" : ""}${coords.y} · Depth:${coords.depthM.toLocaleString()}m`,
         frameX + 12,
