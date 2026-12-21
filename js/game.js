@@ -227,10 +227,12 @@
             cargo: maxUpg("cargo"),
             engine: maxUpg("engine"),
             hull: maxUpg("hull"),
-            cooler: spUnlocked ? 7 : maxUpg("cooler"),
+            cooler: spUnlocked ? 6 : maxUpg("cooler"),
             mapRange: maxUpg("mapRange"),
             tpScanner: maxUpg("tpScanner"),
-            spaceFuel: spUnlocked ? 10 : 0,
+            walleFlight: spUnlocked ? 1 : 0,
+            spaceEngine: spUnlocked ? 3 : 0,
+            spaceFuel: spUnlocked ? 3 : 0,
             autoLander: 0,
           }
         : {
@@ -239,10 +241,12 @@
             cargo: 0,
             engine: 0,
             hull: 0,
-            cooler: spUnlocked ? 7 : 0,
+            cooler: spUnlocked ? 6 : 0,
             mapRange: 0,
             tpScanner: 0,
-            spaceFuel: spUnlocked ? 10 : 0,
+            walleFlight: spUnlocked && TEST_WALLE_USED ? 1 : 0,
+            spaceEngine: 0,
+            spaceFuel: 0,
             autoLander: 0,
           };
       const initVisited = ["earth"];
@@ -256,7 +260,7 @@
         initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: -Math.floor(Space.getBody("moon").radius) });
         if (b && b.id !== "moon") initTp.push({ bodyId: b.id, name: b.name, c: 0, r: -Math.floor(b.radius) });
       }
-      const spFuelCap = Space ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 0) : 0;
+      const spFuelCap = Space && upgrades.walleFlight >= 1 ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 450) : 0;
       const fuelTier = this.getTierDef("fuel", upgrades.fuel);
       const hullTier = this.getTierDef("hull", upgrades.hull);
       return {
@@ -579,7 +583,7 @@
       this.spawnFloatText(this.player.x, this.player.y + 36, "✨ WEIGHTLESS ANOMALY UNLOCKED!", "#00e5a0");
       this.toast(
         "🌌 SECRET DISCOVERED: PLANETARY GRAVITY SHIFT!",
-        "Your rig hovers 1 block above Earth's antipode! The globe has expanded into 2D space — inspect WALL-E Extinguisher Flight (Heat Radiator Lv.7) & Space Fuel in the Garage!",
+        "Your rig hovers 1 block above Earth's antipode! The globe has expanded into 2D space — inspect WALL-E Extinguisher Flight in the Garage!",
         "good",
         9000
       );
@@ -797,6 +801,8 @@
       const cooler = this.getTierDef("cooler", u.cooler);
       const mapRange = UPGRADE_TRACKS.mapRange.tiers[Math.min(UPGRADE_TRACKS.mapRange.tiers.length - 1, u.mapRange || 0)] || UPGRADE_TRACKS.mapRange.tiers[0];
       const tpScanner = UPGRADE_TRACKS.tpScanner.tiers[Math.min(UPGRADE_TRACKS.tpScanner.tiers.length - 1, u.tpScanner || 0)] || UPGRADE_TRACKS.tpScanner.tiers[0];
+      const walle = this.getTierDef("walleFlight", u.walleFlight || 0);
+      const spEng = this.getTierDef("spaceEngine", u.spaceEngine || 0);
       const spFuel = this.getTierDef("spaceFuel", u.spaceFuel || 0);
       const autoLander = this.getTierDef("autoLander", u.autoLander || 0);
 
@@ -805,7 +811,7 @@
         drillWidth: drill.digWidth || 1,
         canBreakBoulder: drill.boulder,
         maxFuel: fuel.maxFuel,
-        maxSpaceFuel: spFuel.maxSpaceFuel || 0,
+        maxSpaceFuel: walle.canFly ? (spFuel.maxSpaceFuel || 450) : 0,
         maxCargo: cargo.capacity,
         moveSpeed: engine.moveSpeed,
         surfaceSpeed: engine.surfaceSpeed || engine.moveSpeed,
@@ -813,8 +819,8 @@
         maxHull: hull.maxHull,
         safeDepth: cooler.safeDepth,
         lavaMult: cooler.lavaMult,
-        canFly: !!cooler.canFly,
-        thrust: cooler.thrust || 0,
+        canFly: !!walle.canFly,
+        thrust: walle.canFly ? (spEng.thrust || 13.8) : 0,
         solarShield: !!cooler.solarShield,
         autoLand: !!autoLander.autoLand,
         mapExtraTiles: mapRange.extraTiles,
@@ -1641,6 +1647,7 @@
           usedWalleFlight: !!parsed.state.usedWalleFlight,
           antipodeMonologueDone: !!parsed.state.antipodeMonologueDone,
           monologueRelockAppliedV1: !!parsed.state.monologueRelockAppliedV1,
+          spaceUpgradesMigrationV2: !!parsed.state.spaceUpgradesMigrationV2,
           maxSpaceReach: Math.max(1400, Number(parsed.state.maxSpaceReach) || 1400),
           spaceVisitedBounds: parsed.state.spaceVisitedBounds && typeof parsed.state.spaceVisitedBounds.minX === "number" ? { ...parsed.state.spaceVisitedBounds } : null,
           discoveredCosmicTeleports: parsed.state.discoveredCosmicTeleports && typeof parsed.state.discoveredCosmicTeleports === "object" ? parsed.state.discoveredCosmicTeleports : {},
@@ -1698,6 +1705,26 @@
             this.state.fuel = Math.min(this.state.fuel, newMaxFuel);
             this.state.hull = Math.min(this.state.hull, newMaxHull);
           }
+        }
+
+        // One-time live migration: move WALL-E Extinguisher Flight off Heat Radiator Lv.7 into its own row,
+        // keep Heat Radiator at 6 Earth levels, and reset Space Fuel / Space Engine with old cash refunded.
+        if (!IS_TEST_MODE && !parsed.state.spaceUpgradesMigrationV2) {
+          this.state.spaceUpgradesMigrationV2 = true;
+          forceRelockSave = true;
+          const hadWalle = (this.state.upgrades.cooler || 0) >= 7 || !!this.state.usedWalleFlight || (this.state.upgrades.walleFlight || 0) >= 1;
+          if (hadWalle) {
+            this.state.upgrades.walleFlight = 1;
+            this.state.upgrades.cooler = Math.min(6, this.state.upgrades.cooler || 0);
+          }
+          const oldFuelCosts = [0, 1000, 3000, 7500, 12000, 26000, 45000, 72000, 105000, 245000, 820000];
+          const oldSpLv = Math.min(oldFuelCosts.length - 1, this.state.upgrades.spaceFuel || 0);
+          let spRefund = 0;
+          for (let lv = 1; lv <= oldSpLv; lv++) spRefund += oldFuelCosts[lv] || 0;
+          if (spRefund > 0) this.state.money += spRefund;
+          this.state.upgrades.spaceFuel = 0;
+          this.state.upgrades.spaceEngine = 0;
+          this.state.spaceFuel = (this.state.upgrades.walleFlight || 0) >= 1 ? 450 : 0;
         }
 
         if (this.state.spaceUnlocked) {
@@ -3417,15 +3444,12 @@
             ty = -ndy / nDist;
           }
         } else if (inSpace) {
-          // Near a body and falling or stationary: push directly AWAY from body center (classic WALL-E liftoff + braking!)
-          if (gInfo0.nearestSurfaceDist < Math.max(8000, nearest.radius * 4) && (inwardVel > -1.0 || spd < 12)) {
-            tx = -ndx / nDist;
-            ty = -ndy / nDist;
-          } else if (spd > 2.0) {
-            // Deep-space smart retro-brake opposing current velocity vector
+          if (inwardVel > 1.5 && spd > 2.0) {
+            // Falling inward toward nearest body: smart retro-brake opposing velocity vector
             tx = -f.vx / spd;
             ty = -f.vy / spd;
           } else {
+            // Liftoff / ascent / escape burn: always push directly AWAY from nearest body center (no speed cap!)
             tx = -ndx / nDist;
             ty = -ndy / nDist;
           }
@@ -3452,9 +3476,12 @@
       const substeps = Math.min(28, Math.max(1, Math.ceil(totalSimDt / 0.05)));
       const subDt = totalSimDt / substeps;
 
+      // Warp-consistent Space Fuel burn: fuel strictly equals real thrust burn-seconds regardless of warp!
+      const burnRate = Space.SPACE_FUEL_BURN_RATE || 100;
+      const availSimSec = (this.state.spaceFuel || 0) / burnRate;
+      const thrustSimSec = f.thrusting ? Math.min(totalSimDt, availSimSec) : 0;
       if (f.thrusting) {
-        // Fuel burns based on real seconds of thruster firing (~24/s gives comfortable Earth<->Moon reserve)
-        const burn = Math.min(this.state.spaceFuel, 24 * dt * (f.warpIdx > 2 ? 2 : 1));
+        const burn = Math.min(this.state.spaceFuel, burnRate * thrustSimSec);
         this.state.spaceFuel = Math.max(0, this.state.spaceFuel - burn);
         this.markSaveDirty();
       }
@@ -3462,8 +3489,9 @@
       let curG = gInfo0;
       for (let s = 0; s < substeps; s++) {
         curG = Space.computeSpaceGravity(f.x, f.y);
-        const ax = curG.gx + (f.thrusting ? tx * thrustAccel : 0);
-        const ay = curG.gy + (f.thrusting ? ty * thrustAccel : 0);
+        const stepThrustFrac = f.thrusting ? Math.max(0, Math.min(1, (thrustSimSec - s * subDt) / subDt)) : 0;
+        const ax = curG.gx + tx * thrustAccel * stepThrustFrac;
+        const ay = curG.gy + ty * thrustAccel * stepThrustFrac;
         f.vx += ax * subDt;
         f.vy += ay * subDt;
         f.x += f.vx * subDt;
@@ -3993,45 +4021,85 @@
       const f = this.flight;
       const gInfo = Space.computeSpaceGravity(f.x, f.y);
       const nearest = gInfo.nearestBody;
-      const baseTilePx = Math.max(10, Math.round(this.getTargetWorldZoom() * TILE_SIZE));
-      const nDist = Math.hypot(f.x - nearest.sx, f.y - nearest.sy);
-      const alt = Math.max(0, nDist - (nearest.collisionRadius + 0.2));
-      const hZoom = Math.max(0, alt - 6);
-      // Stay at exact ground tilePx during low hops (alt <= 6 blks), then smoothly zoom out as altitude rises
-      const pxPerBlk = Math.max(0.00025, Math.min(baseTilePx, baseTilePx / (1 + hZoom / 26 + (hZoom * hZoom) / 14000)));
       const minDim = Math.min(W, H);
-      const tileAlpha = Math.max(0, Math.min(1, (pxPerBlk - 8) / 6));
+      const baseTilePx = Math.max(10, Math.round(this.getTargetWorldZoom() * TILE_SIZE));
+      const nDx = f.x - nearest.sx;
+      const nDy = f.y - nearest.sy;
+      const nDist = Math.hypot(nDx, nDy);
+      const uOutX = nDist > 0.001 ? nDx / nDist : 0;
+      const uOutY = nDist > 0.001 ? nDy / nDist : -1;
+      const alt = Math.max(0, nDist - (nearest.collisionRadius + 0.2));
+
+      // Hard maximum zoom-out floor: Earth diameter = 66% of viewport (never shrinks planets to tiny 4px dots!)
+      const earthOrbitalPx = (0.33 * minDim) / Space.EARTH_R;
+      const bodyOrbitalPx = (0.33 * minDim) / Math.max(15, nearest.radius);
+      const lockAlt = 4.0;
+      const startGapPx = lockAlt * baseTilePx;
+      const maxFitGapPx = Math.max(48, (H - 172) - 0.66 * minDim);
+      const endGapPx = Math.min(startGapPx, maxFitGapPx);
+      const altOrbital = endGapPx / bodyOrbitalPx;
+
+      let pxPerBlk = baseTilePx;
+      if (alt > lockAlt && alt <= altOrbital) {
+        // Phase 2: keep the planet anchored right below the rig (~4-block gap) while smoothly zooming out to 66%
+        const u = (alt - lockAlt) / Math.max(1, altOrbital - lockAlt);
+        const desiredGapPx = startGapPx + (endGapPx - startGapPx) * (u * u);
+        pxPerBlk = Math.max(bodyOrbitalPx, Math.min(baseTilePx, desiredGapPx / alt));
+      } else if (alt > altOrbital) {
+        // Phase 3: fly away freely while holding the 66%-Earth maximum zoom-out floor!
+        if (nearest.id === "earth") {
+          pxPerBlk = earthOrbitalPx;
+        } else if (nearest.radius < Space.EARTH_R) {
+          const et = Math.max(0, Math.min(1, (alt - altOrbital) / Math.max(1, nearest.radius * 4)));
+          const sm = et * et * (3 - 2 * et);
+          pxPerBlk = bodyOrbitalPx + (earthOrbitalPx - bodyOrbitalPx) * sm;
+        } else {
+          const gt = Math.max(0, Math.min(1, (alt - (altOrbital + nearest.radius * 3)) / Math.max(1, nearest.radius * 5)));
+          const sm = gt * gt * (3 - 2 * gt);
+          pxPerBlk = bodyOrbitalPx + (earthOrbitalPx - bodyOrbitalPx) * sm;
+        }
+      }
+      pxPerBlk = Math.max(Math.min(earthOrbitalPx, bodyOrbitalPx), Math.min(baseTilePx, pxPerBlk));
+
+      const tileAlpha = Math.max(0, Math.min(1, (pxPerBlk - 8) / 5));
       const prNearest = nearest.radius * pxPerBlk;
-      // Rotating 2D pixel Earth fades smoothly in as Earth shrinks from 130% down to ~60% of viewport diameter
+      // Rotating 2D pixel Earth fades smoothly in before reaching 66% screen diameter
       const earthGlobeFade = nearest.id === "earth"
-        ? Math.max(0, Math.min(1, (minDim * 0.65 - prNearest) / (minDim * 0.33)))
+        ? Math.max(0, Math.min(1, (minDim * 0.65 - prNearest) / (minDim * 0.29)))
         : 0;
 
+      // Rapid multi-stop Earth sky color darkening based strictly on altitude above Earth
       const earthDist = Math.hypot(f.x - Space.EARTH_SX, f.y - Space.EARTH_SY);
       const earthAlt = Math.max(0, earthDist - Space.EARTH_SOLID_R);
-      const rawSpaceT = Math.max(0, Math.min(1, (earthAlt - 80) / 870));
-      const spaceT = rawSpaceT * rawSpaceT * (3 - 2 * rawSpaceT);
       const lerpRgb = (a, b, t) => [
         Math.round(a[0] + (b[0] - a[0]) * t),
         Math.round(a[1] + (b[1] - a[1]) * t),
         Math.round(a[2] + (b[2] - a[2]) * t),
       ];
-      if (nearest.id !== "earth" && earthAlt > 1200) {
+      const getEarthSkyRgb = (a) => {
+        if (a <= 4) return [96, 165, 250];
+        if (a <= 35) return lerpRgb([96, 165, 250], [37, 99, 235], (a - 4) / 31);
+        if (a <= 100) return lerpRgb([37, 99, 235], [15, 29, 78], (a - 35) / 65);
+        if (a <= 200) return lerpRgb([15, 29, 78], [3, 5, 12], (a - 100) / 100);
+        return [3, 5, 12];
+      };
+
+      if (nearest.id !== "earth" && earthAlt > 400) {
         ctx.fillStyle = "#04060d";
         ctx.fillRect(0, 0, W, H);
-      } else if (earthAlt <= 80) {
+      } else if (earthAlt <= 4) {
         ctx.fillStyle = EARTH_SURFACE_SKY;
         ctx.fillRect(0, 0, W, H);
-      } else if (spaceT < 0.995) {
-        const nearCol = lerpRgb([96, 165, 250], [3, 5, 12], Math.max(0, Math.min(1, spaceT * 1.05)));
-        const farCol = lerpRgb([59, 130, 246], [3, 5, 12], Math.min(1, spaceT + 0.18));
+      } else if (earthAlt < 240) {
+        const nearCol = getEarthSkyRgb(earthAlt * 0.78);
+        const farCol = getEarthSkyRgb(earthAlt * 1.35);
         const gx = earthDist > 0.01 ? (f.x - Space.EARTH_SX) / earthDist : 0;
         const gy = earthDist > 0.01 ? (f.y - Space.EARTH_SY) / earthDist : -1;
         const grad = ctx.createLinearGradient(
-          W * 0.5 - gx * W * 0.5,
-          H * 0.5 - gy * H * 0.5,
-          W * 0.5 + gx * W * 0.5,
-          H * 0.5 + gy * H * 0.5
+          W * 0.5 - gx * W * 0.55,
+          H * 0.5 - gy * H * 0.55,
+          W * 0.5 + gx * W * 0.55,
+          H * 0.5 + gy * H * 0.55
         );
         grad.addColorStop(0, `rgb(${nearCol[0]},${nearCol[1]},${nearCol[2]})`);
         grad.addColorStop(1, `rgb(${farCol[0]},${farCol[1]},${farCol[2]})`);
@@ -4041,7 +4109,7 @@
         ctx.fillStyle = "#03050c";
         ctx.fillRect(0, 0, W, H);
       }
-      const starAlpha = nearest.id !== "earth" && earthAlt > 1200 ? 1.0 : Math.max(0, Math.min(1, (earthAlt - 260) / 600));
+      const starAlpha = nearest.id !== "earth" && earthAlt > 400 ? 1.0 : Math.max(0, Math.min(1, (earthAlt - 40) / 130));
       if (starAlpha > 0.01) {
         ctx.save();
         ctx.globalAlpha = starAlpha;
@@ -4049,9 +4117,25 @@
         ctx.restore();
       }
 
-      // Anchor rig seamlessly at exact ground camera center (H * 0.52 - 0.5 * tilePx) while near surface
-      const midX = W * 0.5;
-      const midY = H * (0.5 + 0.02 * tileAlpha) - 0.5 * pxPerBlk * tileAlpha;
+      // Smooth 3-phase rig camera anchor: ground -> 66% planet framing -> centered open-space flight
+      const neutralX = W * 0.5;
+      const neutralY = H * (0.5 + 0.02 * tileAlpha) - 0.5 * pxPerBlk * tileAlpha;
+      const logSpan = Math.max(0.001, Math.log(baseTilePx / bodyOrbitalPx));
+      const zoomTRaw = Math.max(0, Math.min(1, Math.log(baseTilePx / Math.max(bodyOrbitalPx, pxPerBlk)) / logSpan));
+      const zoomT = zoomTRaw * zoomTRaw * (3 - 2 * zoomTRaw);
+      const awayRaw = alt <= altOrbital ? 1.0 : Math.max(0, Math.min(1, 1 - (alt - altOrbital) / Math.max(1, nearest.radius * 1.4)));
+      const awayT = awayRaw * awayRaw * (3 - 2 * awayRaw);
+      const frameW = zoomT * awayT;
+
+      const northPCY = Math.max(H * 0.52, H - 16 - 0.33 * minDim);
+      const southPCY = Math.min(H * 0.48, 150 + 0.33 * minDim);
+      const pCenterX = W * 0.5 - uOutX * Math.min(W * 0.16, 0.12 * minDim);
+      const pCenterY = H * 0.52 + (uOutY < 0 ? (-uOutY) * (northPCY - H * 0.52) : uOutY * (southPCY - H * 0.52));
+      const orbitRigX = Math.max(56, Math.min(W - 56, pCenterX + uOutX * (prNearest + alt * pxPerBlk)));
+      const orbitRigY = Math.max(156, Math.min(H - 86, pCenterY + uOutY * (prNearest + alt * pxPerBlk)));
+
+      const midX = neutralX + (orbitRigX - neutralX) * frameW;
+      const midY = neutralY + (orbitRigY - neutralY) * frameW;
 
       // 1. Render curved planetary horizons & distant Solar System bodies
       for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
@@ -4087,15 +4171,16 @@
           ctx.fillRect(Math.round(rx) - 2, Math.round(ry) - 2, 4, 4);
         } else if (b.id === "earth") {
           const gAlpha = isNearest ? earthGlobeFade : 1.0;
+          const drawR = isNearest ? nearest.collisionRadius * pxPerBlk : pr;
           if (gAlpha < 0.99) {
             ctx.save();
             ctx.globalAlpha = 1 - gAlpha;
             ctx.beginPath();
-            ctx.arc(rx, ry, pr + Math.max(6, pr * 0.04), 0, Math.PI * 2);
+            ctx.arc(rx, ry, drawR + Math.max(6, drawR * 0.04), 0, Math.PI * 2);
             ctx.fillStyle = "rgba(96, 165, 250, 0.32)";
             ctx.fill();
             ctx.beginPath();
-            ctx.arc(rx, ry, pr, 0, Math.PI * 2);
+            ctx.arc(rx, ry, drawR, 0, Math.PI * 2);
             ctx.fillStyle = "#5b371b";
             ctx.fill();
             ctx.strokeStyle = "#22c55e";
@@ -4263,35 +4348,40 @@
       this.drawRigSpriteLocal(ctx, rigFacing, rigDir, stats, false);
       ctx.restore();
 
-      // 4. Space Navigation Edge Arrows (only once above low hop altitude, clear of #space-hud!)
-      if (alt >= 40) {
+      // 4. Space Navigation Edge Arrows: stay visible until at least 1 pixel of the body enters the screen!
+      if (alt >= 20) {
         const targets = Space.getSpaceNavTargets(f.x, f.y, this.state);
-        const padX = 82;
+        const padX = 88;
         const padTop = 176;
-        const padBot = 62;
+        const padBot = 112;
         for (let i = 0; i < targets.length; i++) {
           const tgt = targets[i];
           const b = tgt.body;
           const dx = b.sx - f.x;
           const dy = b.sy - f.y;
           const dist = Math.hypot(dx, dy);
-          if (dist < b.radius * 1.15) continue;
           const ang = Math.atan2(dy, dx);
           const rx = midX + dx * pxPerBlk;
           const ry = midY + dy * pxPerBlk;
-          if (rx > padX && rx < W - padX && ry > padTop && ry < H - padBot) continue;
+          const pr = Math.max(2, b.radius * pxPerBlk);
+          const isOnScreen = (rx + pr >= 1) && (rx - pr <= W - 1) && (ry + pr >= 1) && (ry - pr <= H - 1);
+          if (isOnScreen) continue;
 
           const cosA = Math.cos(ang);
           const sinA = Math.sin(ang);
-          const tX = Math.abs(cosA) > 0.001 ? (W * 0.5 - padX) / Math.abs(cosA) : 1e9;
+          const tX = cosA > 0.001
+            ? (W - padX - midX) / cosA
+            : cosA < -0.001
+            ? (midX - padX) / (-cosA)
+            : 1e9;
           const tY = sinA < -0.001
             ? (midY - padTop) / (-sinA)
             : sinA > 0.001
             ? (H - padBot - midY) / sinA
             : 1e9;
           const tEdge = Math.min(tX, tY);
-          const ax = midX + cosA * tEdge;
-          const ay = midY + sinA * tEdge;
+          const ax = Math.max(padX, Math.min(W - padX, midX + cosA * tEdge));
+          const ay = Math.max(padTop, Math.min(H - padBot, midY + sinA * tEdge));
 
           ctx.save();
           ctx.translate(ax, ay);
@@ -4398,14 +4488,16 @@
       const cargoFam = this.getFamilyDef("cargo", u.cargo);
       const engineFam = this.getFamilyDef("engine", u.engine);
       const hullFam = this.getFamilyDef("hull", u.hull);
-      const coolerFam = this.getFamilyDef("cooler", u.cooler);
+      const walleFam = (u.spaceEngine || 0) > 0
+        ? this.getFamilyDef("spaceEngine", u.spaceEngine)
+        : this.getFamilyDef("walleFlight", u.walleFlight || 1);
 
-      // Optional WALL-E Fire-Extinguisher canister when Heat Radiator >= Lv.7
+      // Optional WALL-E Fire-Extinguisher canister when WALL-E Extinguisher Flight is owned
       if (stats.canFly) {
         const exX = localFacing > 0 ? 0 : P * 13;
         ctx.fillStyle = "#09090b";
         ctx.fillRect(exX, P * 5, P * 3, P * 7);
-        ctx.fillStyle = coolerFam.color;
+        ctx.fillStyle = walleFam.color;
         ctx.fillRect(exX + P * 0.5, P * 6, P * 2, P * 5);
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(exX + P, P * 4, P, P * 2);

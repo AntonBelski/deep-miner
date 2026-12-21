@@ -711,11 +711,25 @@
         const tracks = Object.values(UPGRADE_TRACKS).slice();
         if (st.spaceUnlocked && Space) {
           tracks.push({
-            id: "spaceFuel",
-            name: "Space Fuel Tank",
-            icon: "🚀",
-            desc: "Stores orbital propellant for WALL-E Extinguisher Flight and planetary landings.",
+            id: "walleFlight",
+            name: "WALL-E Extinguisher Flight",
+            icon: "🧯",
+            desc: "Installs pressurized CO₂ flight thrusters [SPACE] and unlocks Space Engine & Space Fuel Tank.",
           });
+          if ((st.upgrades.walleFlight || 0) >= 1) {
+            tracks.push({
+              id: "spaceEngine",
+              name: "Space Engine",
+              icon: "🔥",
+              desc: "Increases orbital thrust acceleration (how fast speed builds when holding [SPACE]).",
+            });
+            tracks.push({
+              id: "spaceFuel",
+              name: "Space Fuel Tank",
+              icon: "🚀",
+              desc: "Increases total [SPACE] thruster burn duration for orbital voyages.",
+            });
+          }
           if (st.usedWalleFlight || (st.upgrades.autoLander || 0) > 0) {
             tracks.push({
               id: "autoLander",
@@ -759,12 +773,21 @@
                 ? `<br/><span style="color:#4ade80">Underground Speed: ${cur.moveSpeed.toFixed(2)}×${next ? ` → ${next.moveSpeed.toFixed(2)}×` : " (MAX)"} · Fuel Eff: ${cur.fuelEff.toFixed(2)}×</span>`
                 : "";
             const coolerHint =
-              tr.id === "cooler" && (cur.canFly || (next && next.canFly))
-                ? `<br/><span style="color:#00e5a0">${cur.canFly ? `Thruster: ${cur.thrust} blk/s²` : "Unlocks [SPACE] WALL-E Extinguisher Flight"}${next ? ` → ${next.thrust} blk/s²` : ""}${next?.solarShield ? " · Includes Solar Corona Shield!" : ""}</span>`
+              tr.id === "cooler"
+                ? `<br/><span style="color:#7dd3fc">Safe Depth: ${cur.safeDepth >= 99999 ? "Unlimited" : `${cur.safeDepth.toLocaleString()}m`}${next ? ` → ${next.safeDepth >= 99999 ? "Unlimited" : `${next.safeDepth.toLocaleString()}m`}` : ""}${cur.solarShield ? " · Solar Corona Shield ACTIVE" : next?.solarShield ? " · Next: Solar Corona Shield!" : ""}</span>`
+                : "";
+            const walleHint =
+              tr.id === "walleFlight"
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 4.5s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
+                : "";
+            const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 100;
+            const spEngHint =
+              tr.id === "spaceEngine"
+                ? `<br/><span style="color:#fb923c">Thrust: ${(cur.thrust || 0).toFixed(1)} blk/s²${next ? ` → ${(next.thrust || 0).toFixed(1)} blk/s²` : " (MAX)"}</span>`
                 : "";
             const spFuelHint =
               tr.id === "spaceFuel"
-                ? `<br/><span style="color:#00e5a0">Space Fuel Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF` : " (MAX)"}</span>`
+                ? `<br/><span style="color:#00e5a0">Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF (${(cur.maxSpaceFuel / burnRate).toFixed(1)}s burn)${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF (${(next.maxSpaceFuel / burnRate).toFixed(1)}s burn)` : " (MAX)"}</span>`
                 : "";
             const autoLandHint =
               tr.id === "autoLander"
@@ -783,7 +806,7 @@
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${spFuelHint}${autoLandHint}${mapHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${autoLandHint}${mapHint}${tpHint}</p>
                   <div class="pip-bar">${pips}</div>
                 </div>
                 ${
@@ -799,7 +822,13 @@
         listEl.querySelectorAll("[data-upg]").forEach((btn) => {
           btn.onclick = () => {
             const tid = btn.dataset.upg;
-            const tr = UPGRADE_TRACKS[tid] || (tid === "autoLander" ? { name: "Auto-Landing AI" } : { name: "Space Fuel Tank" });
+            const trNames = {
+              walleFlight: "WALL-E Extinguisher Flight",
+              spaceEngine: "Space Engine",
+              spaceFuel: "Space Fuel Tank",
+              autoLander: "Auto-Landing AI",
+            };
+            const tr = UPGRADE_TRACKS[tid] || { name: trNames[tid] || tid };
             const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
             const lv = st.upgrades[tid] || 0;
             const next = tiers[lv + 1];
@@ -810,6 +839,7 @@
             st.money -= next.cost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
+            if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, 450);
             if (tid === "spaceFuel") st.spaceFuel = next.maxSpaceFuel;
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();

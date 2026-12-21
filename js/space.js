@@ -505,42 +505,62 @@
     return false;
   }
 
+  const SPACE_FUEL_BURN_RATE = 100; // sF burned per simulated second of thruster firing
+
   // Upgrade Track Extensions (strictly hidden behind state predicates -> ZERO spoilers!)
-  const SPACE_FUEL_TIERS = [
-    { name: "No Space Fuel Tank", maxSpaceFuel: 0, cost: 0, family: "starter", req: "space" },
-    { name: "Spacery Micro Canister I", maxSpaceFuel: 110, cost: 1000, family: "spacery", req: "space" },
-    { name: "Spacery Twin Bottle II", maxSpaceFuel: 170, cost: 3000, family: "spacery", req: "space" },
-    { name: "Spacery CO₂ Pod III", maxSpaceFuel: 250, cost: 7500, family: "spacery", req: "space" },
-    { name: "Spacery High-Bar Cylinder", maxSpaceFuel: 340, cost: 12000, family: "spacery", req: "space" },
-    { name: "Spacery Cryo-Valve Cell", maxSpaceFuel: 460, cost: 26000, family: "spacery", req: "space" },
-    { name: "Spacery Orbital Drum", maxSpaceFuel: 600, cost: 45000, family: "spacery", req: "space" },
-    { name: "Spacery Trans-Alt Tank", maxSpaceFuel: 760, cost: 72000, family: "spacery", req: "space" },
-    { name: "Spacery Vacuum Array", maxSpaceFuel: 920, cost: 105000, family: "spacery", req: "space" },
-    { name: "Spacery Escape Reserve", maxSpaceFuel: 1080, cost: 245000, family: "spacery", req: "space" },
-    { name: "Spacery Trans-Lunar Bay", maxSpaceFuel: 1300, cost: 820000, family: "spacery", req: "space" },
-    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 2500, cost: 16000000, family: "lunar", req: "visit:moon" },
-    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 4200, cost: 48000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Plasma Cell", maxSpaceFuel: 7500, cost: 135000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Pressure Reserve", maxSpaceFuel: 13500, cost: 420000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Interplanetary Bay", maxSpaceFuel: 24000, cost: 1600000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 44000, cost: 9200000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 82000, cost: 44000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 160000, cost: 220000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Void Reservoir", maxSpaceFuel: 320000, cost: 980000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Antimatter Core", maxSpaceFuel: 680000, cost: 4800000000000, family: "plutonian", req: "core:pluto" },
+  const WALLE_FLIGHT_TIERS = [
+    { name: "Grounded Rig", cost: 0, canFly: false, family: "starter" },
+    { name: "WALL-E Extinguisher Flight", cost: 105000000, canFly: true, family: "spacery", req: "space" },
   ];
 
+  // Separate Space Engine track (unlocked ONLY after buying WALL-E Extinguisher Flight)
+  // 2D Earth-Moon ODE verified: only Space Engine Lv.3 + Space Fuel Lv.3 reaches the Moon (~7.5-10 min at 1x)
+  const SPACE_ENGINE_TIERS = [
+    { name: "Starter CO₂ Nozzle", thrust: 13.8, cost: 0, family: "starter" },
+    { name: "Spacery Pressure Valve I", thrust: 15.2, cost: 42000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Twin-Jet Thruster II", thrust: 16.8, cost: 115000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Orbital Escape Drive III", thrust: 20.8, cost: 252000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Booster IV", thrust: 28.0, cost: 950000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Sun-Baffle Jet V", thrust: 38.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Sulfur Thruster VI", thrust: 52.0, cost: 18000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Cryo-Booster VII", thrust: 70.0, cost: 78000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Gravity Lifter VIII", thrust: 98.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring Thruster IX", thrust: 140.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Superconduct Jet X", thrust: 210.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Ablative Drive XI", thrust: 320.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Star-Drive XII", thrust: 560.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
+  ];
+
+  // Separate Space Fuel Tank track (unlocked ONLY after buying WALL-E Extinguisher Flight)
+  // Burn duration = maxSpaceFuel / SPACE_FUEL_BURN_RATE seconds (Lv.3 = 12.6s burn)
+  const SPACE_FUEL_TIERS = [
+    { name: "Built-In CO₂ Canister", maxSpaceFuel: 450, cost: 0, family: "starter" },
+    { name: "Spacery Pressurized Tank I", maxSpaceFuel: 700, cost: 58000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 920, cost: 158000000, family: "spacery", req: "walle_owned" },
+    { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 1260, cost: 362000000, family: "spacery", req: "walle_owned" },
+    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 2400, cost: 980000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 4200, cost: 2400000000, family: "lunar", req: "core:moon" },
+    { name: "Mercurian Plasma Cell", maxSpaceFuel: 7500, cost: 9200000000, family: "mercurian", req: "core:mercury" },
+    { name: "Venusian Pressure Reserve", maxSpaceFuel: 13500, cost: 36000000000, family: "venusian", req: "core:venus" },
+    { name: "Martian Interplanetary Bay", maxSpaceFuel: 24000, cost: 145000000000, family: "martian", req: "core:mars" },
+    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 44000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
+    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 82000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
+    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 160000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
+    { name: "Neptunian Void Reservoir", maxSpaceFuel: 320000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
+    { name: "Plutonian Antimatter Core", maxSpaceFuel: 680000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
+  ];
+
+  // Pure thermal/radiation shielding tiers (Heat Radiator stays 6 levels on Earth!)
   const EXTRA_COOLER_TIERS = [
-    { name: "WALL-E Extinguisher Flight", safeDepth: 10000, lavaMult: 0.08, cost: 105000000, family: "spacery", req: "space", canFly: true, thrust: 19.5 },
-    { name: "Lunar Ion Booster", safeDepth: 12000, lavaMult: 0.05, cost: 42000000, family: "lunar", req: "core:moon", canFly: true, thrust: 24 },
-    { name: "Mercurian Sun-Baffle Jet", safeDepth: 15000, lavaMult: 0.04, cost: 160000000, family: "mercurian", req: "core:mercury", canFly: true, thrust: 30 },
-    { name: "Venusian Sulfur Thruster", safeDepth: 18000, lavaMult: 0.03, cost: 640000000, family: "venusian", req: "core:venus", canFly: true, thrust: 38 },
-    { name: "Martian Cryo-Booster", safeDepth: 22000, lavaMult: 0.025, cost: 2400000000, family: "martian", req: "core:mars", canFly: true, thrust: 48 },
-    { name: "Jovian Gravity Lifter", safeDepth: 30000, lavaMult: 0.02, cost: 14000000000, family: "jovian", req: "core:jupiter", canFly: true, thrust: 65 },
-    { name: "Saturnian Ring Thruster", safeDepth: 40000, lavaMult: 0.015, cost: 68000000000, family: "saturnian", req: "core:saturn", canFly: true, thrust: 92 },
-    { name: "Uranian Superconduct Jet", safeDepth: 55000, lavaMult: 0.01, cost: 320000000000, family: "uranian", req: "core:uranus", canFly: true, thrust: 140 },
-    { name: "Neptunian Ablative Drive", safeDepth: 75000, lavaMult: 0.008, cost: 1600000000000, family: "neptunian", req: "core:neptune", canFly: true, thrust: 230 },
-    { name: "Helios Solar Corona Shield", safeDepth: 999999, lavaMult: 0.001, cost: 14000000000000, family: "helios", req: "core:pluto", canFly: true, thrust: 420, solarShield: true },
+    { name: "Lunar Thermal Baffle", safeDepth: 12000, lavaMult: 0.05, cost: 42000000, family: "lunar", req: "visit:moon" },
+    { name: "Mercurian Sun-Baffle Shield", safeDepth: 15000, lavaMult: 0.04, cost: 160000000, family: "mercurian", req: "visit:mercury" },
+    { name: "Venusian Sulfur Heat-Sink", safeDepth: 18000, lavaMult: 0.03, cost: 640000000, family: "venusian", req: "visit:venus" },
+    { name: "Martian Cryo-Loop Shield", safeDepth: 22000, lavaMult: 0.025, cost: 2400000000, family: "martian", req: "visit:mars" },
+    { name: "Jovian Pressure Sink", safeDepth: 30000, lavaMult: 0.02, cost: 14000000000, family: "jovian", req: "visit:jupiter" },
+    { name: "Saturnian Cryo-Ringsink", safeDepth: 40000, lavaMult: 0.015, cost: 68000000000, family: "saturnian", req: "visit:saturn" },
+    { name: "Uranian Superconduct Sink", safeDepth: 55000, lavaMult: 0.01, cost: 320000000000, family: "uranian", req: "visit:uranus" },
+    { name: "Neptunian Ablative Shell", safeDepth: 75000, lavaMult: 0.008, cost: 1600000000000, family: "neptunian", req: "visit:neptune" },
+    { name: "Helios Solar Corona Shield", safeDepth: 999999, lavaMult: 0.001, cost: 14000000000000, family: "helios", req: "core:pluto", solarShield: true },
   ];
 
   const AUTO_LANDER_TIERS = [
@@ -610,6 +630,8 @@
   ];
 
   const EXTRA_MAP = {
+    walleFlight: WALLE_FLIGHT_TIERS,
+    spaceEngine: SPACE_ENGINE_TIERS,
     spaceFuel: SPACE_FUEL_TIERS,
     autoLander: AUTO_LANDER_TIERS,
     cooler: EXTRA_COOLER_TIERS,
@@ -621,7 +643,8 @@
   };
 
   function getMergedTiers(trackId) {
-    const base = trackId === "spaceFuel" || trackId === "autoLander" ? [] : (C.UPGRADE_TRACKS[trackId]?.tiers || []);
+    const isStandalone = trackId === "walleFlight" || trackId === "spaceEngine" || trackId === "spaceFuel" || trackId === "autoLander";
+    const base = isStandalone ? [] : (C.UPGRADE_TRACKS[trackId]?.tiers || []);
     const extra = EXTRA_MAP[trackId] || [];
     return base.concat(extra);
   }
@@ -645,6 +668,7 @@
   function isRequirementMet(req, state) {
     if (!req) return true;
     if (req === "space") return !!state.spaceUnlocked;
+    if (req === "walle_owned") return !!state.spaceUnlocked && (state.upgrades?.walleFlight || 0) >= 1;
     if (req === "walle_flight") return !!state.usedWalleFlight;
     if (req.startsWith("visit:")) {
       const bid = req.slice(6);
@@ -1167,9 +1191,9 @@
   // Space Achievements (zero spoilers: filtered cleanly by visibility!)
   const SPACE_ACHIEVEMENTS = [
     { id: "space_antipode_float", name: "Quantum Antipode Float", desc: "Stand motionless at 10,000m until Earth lifts you 1 block into weightlessness.", tier: 5, check: (s) => !!s.spaceUnlocked },
-    { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase WALL-E Extinguisher Flight (Heat Radiator Lv.7).", tier: 5, check: (s) => (s.upgrades?.cooler || 0) >= 7 },
+    { id: "space_extinguisher", name: "WALL-E Impulse", desc: "Purchase WALL-E Extinguisher Flight.", tier: 5, check: (s) => (s.upgrades?.walleFlight || 0) >= 1 },
     { id: "space_auto_lander", name: "Feather Touch AI", desc: "Install the Spacery Auto-Land AI for zero-damage landings.", tier: 4, check: (s) => (s.upgrades?.autoLander || 0) >= 1 },
-    { id: "space_moon_fuel", name: "Trans-Lunar Ready", desc: "Upgrade Space Fuel to Lv.10 for the Moon voyage.", tier: 4, check: (s) => (s.upgrades?.spaceFuel || 0) >= 10 },
+    { id: "space_moon_fuel", name: "Trans-Lunar Ready", desc: "Upgrade Space Engine Lv.3 & Space Fuel Lv.3 for the Moon voyage.", tier: 4, check: (s) => (s.upgrades?.spaceFuel || 0) >= 3 && (s.upgrades?.spaceEngine || 0) >= 3 },
     { id: "space_visit_moon", name: "One Small Tread", desc: "Land gracefully on the Moon.", tier: 5, check: (s) => (s.visitedBodies || []).includes("moon") },
     { id: "space_core_moon", name: "Lunar Heartbreaker", desc: "Reach and shatter the Moon's Core.", tier: 5, check: (s) => (s.coredBodies || []).includes("moon") },
     { id: "space_visit_mercury", name: "Sun-Scorched Lander", desc: "Land on Mercury.", tier: 5, check: (s) => (s.visitedBodies || []).includes("mercury") },
@@ -1190,7 +1214,7 @@
     { id: "space_core_neptune", name: "Neptunian Core", desc: "Crack Neptune's Core.", tier: 6, check: (s) => (s.coredBodies || []).includes("neptune") },
     { id: "space_visit_pluto", name: "Edge of the Kuiper Belt", desc: "Reach Pluto at 39.5 AU.", tier: 6, check: (s) => (s.visitedBodies || []).includes("pluto") },
     { id: "space_core_pluto", name: "Kuiper Monarch", desc: "Break Pluto's Core and unlock the Helios Corona Shield.", tier: 6, check: (s) => (s.coredBodies || []).includes("pluto") },
-    { id: "space_helios_shield", name: "Star-Shielded", desc: "Buy the Helios Solar Corona Shield.", tier: 6, check: (s) => (s.upgrades?.cooler || 0) >= 16 },
+    { id: "space_helios_shield", name: "Star-Shielded", desc: "Buy the Helios Solar Corona Shield.", tier: 6, check: (s) => !!getMergedTiers("cooler")[s.upgrades?.cooler || 0]?.solarShield },
     { id: "space_visit_sun", name: "Star-Walker", desc: "Brave the Solar Corona and land on The Sun!", tier: 6, check: (s) => (s.visitedBodies || []).includes("sun") },
     { id: "space_core_sun", name: "SOLAR CONQUEROR", desc: "Shatter the Core of The Sun!", tier: 6, check: (s) => (s.coredBodies || []).includes("sun") },
   ];
@@ -1291,9 +1315,7 @@
       const moon = BODY_BY_ID.moon;
       const earth = BODY_BY_ID.earth;
       targets.push({ body: moon, kind: "priority", color: "#fbbf24" });
-      if (Math.hypot(ux - earth.sx, uy - earth.sy) > earth.radius * 1.4) {
-        targets.push({ body: earth, kind: "home", color: "#38bdf8" });
-      }
+      targets.push({ body: earth, kind: "home", color: "#38bdf8" });
       return targets;
     }
 
@@ -1529,6 +1551,9 @@
     BODY_BY_ID,
     MOONS_BY_PARENT,
     SPACE_MINERALS,
+    SPACE_FUEL_BURN_RATE,
+    WALLE_FLIGHT_TIERS,
+    SPACE_ENGINE_TIERS,
     SPACE_FUEL_TIERS,
     AUTO_LANDER_TIERS,
     EXTRA_MAP,
