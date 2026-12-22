@@ -392,6 +392,7 @@ html, body {
 
 .modal-card.wide { width: min(650px, 95vw); text-align: center; }
 .modal-card.wide-ach { width: min(820px, 96vw); }
+.modal-card.wide-hq { width: min(1080px, 96vw); }
 .modal-card.danger { border-color: #ef4444; text-align: center; width: min(500px, 95vw); }
 
 .title-badge {
@@ -593,22 +594,31 @@ kbd {
 
 .mineral-guide {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  font-size: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 7px;
+  font-size: 11px;
 }
 
 .mineral-chip {
   padding: 5px 8px;
   background: #0f172a;
   border: 2px solid #334155;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .mineral-chip-top {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mineral-chip-top > span:first-child {
+  min-width: 0;
+  word-break: break-word;
 }
 
 .mineral-chip-mined {
@@ -634,6 +644,74 @@ kbd {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  pointer-events: auto;
+}
+
+.drill-width-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #052e16;
+  border: 2px solid #22c55e;
+  box-shadow: 2px 2px 0 #020617;
+  padding: 1px 2px;
+  pointer-events: auto;
+}
+
+.dw-btn {
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  background: #14532d;
+  border: 1px solid #22c55e;
+  color: #86efac;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dw-btn:hover:not(:disabled) {
+  background: #16a34a;
+  color: #020617;
+}
+
+.dw-btn:disabled {
+  background: #1e293b;
+  border-color: #475569;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.dw-val {
+  min-width: 26px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 900;
+  color: #86efac;
+  padding: 0 2px;
+}
+
+.danger-hud-btn {
+  border-color: #ef4444 !important;
+  color: #fca5a5 !important;
+}
+
+.danger-hud-btn:hover {
+  background: #7f1d1d !important;
+  color: #ffffff !important;
+}
+
+.fast-land-btn {
+  border-color: #22c55e !important;
+  color: #86efac !important;
+  background: #052e16 !important;
+}
+
+.fast-land-btn:hover {
+  background: #16a34a !important;
+  color: #020617 !important;
 }
 
 .save-badge.test-mode {

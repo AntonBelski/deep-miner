@@ -24,7 +24,7 @@
   </script>
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space14" />
+  <link rel="stylesheet" href="./styles.css?v=space15" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -52,6 +52,11 @@
         <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
         <div class="save-badge-row">
           <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
+          <div class="drill-width-ctrl hidden" id="drill-width-ctrl" title="Select active Drill Width">
+            <button type="button" class="dw-btn" id="dw-dec" title="Narrower Drill Width">−</button>
+            <span class="dw-val" id="dw-val">3b</span>
+            <button type="button" class="dw-btn" id="dw-inc" title="Wider Drill Width">+</button>
+          </div>
           <button type="button" class="save-badge test-cash-btn hidden" id="btn-test-add-cash" title="Localhost ?test=1 mode: Add $50,000,000">+$50M</button>
         </div>
       </div>
@@ -94,9 +99,7 @@
               <span class="space-fuel-txt" id="sh-fuel-txt">0 / 0</span>
             </div>
             <div class="space-warp-wrap hidden" id="sh-warp-wrap">
-              <button class="hud-btn fm-btn" id="space-warp-dec" title="Slower Warp ([)">−</button>
-              <span class="space-pill warp-pill" id="sh-warp">1× WARP</span>
-              <button class="hud-btn fm-btn" id="space-warp-inc" title="Faster Warp (])">+</button>
+              <button class="hud-btn fm-btn fast-land-btn hidden" id="space-fast-land" title="Skip approach and land immediately [L]">🛬 LAND [L]</button>
               <button class="hud-btn fm-btn hidden" id="space-rescue" style="border-color:#ef4444;color:#fca5a5;">🆘 TOW EARTH</button>
             </div>
           </div>
@@ -108,6 +111,7 @@
 
       <div class="hud-right">
         <button class="hud-btn" id="btn-achievements" title="1,000 Achievements (T)">🏆 <span id="hud-ach-count">0/1000</span></button>
+        <button class="hud-btn danger-hud-btn" id="btn-die-now" title="Emergency Self-Destruct — respawn at last teleport">💀</button>
         <button class="hud-btn" id="btn-map" title="Cycle Map: Small → Medium → Full Screen (M)">🗺️ <kbd>M</kbd></button>
         <button class="hud-btn" id="btn-menu" title="Settings, Sound, Mining HQ &amp; Saves (Esc)">⚙️</button>
       </div>
@@ -217,12 +221,12 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space14"></script>
-  <script src="./js/space.js?v=space14"></script>
-  <script src="./js/achievements.js?v=space14"></script>
-  <script src="./js/audio.js?v=space14"></script>
-  <script src="./js/world.js?v=space14"></script>
-  <script src="./js/game.js?v=space14"></script>
-  <script src="./js/ui.js?v=space14"></script>
+  <script src="./js/config.js?v=space15"></script>
+  <script src="./js/space.js?v=space15"></script>
+  <script src="./js/achievements.js?v=space15"></script>
+  <script src="./js/audio.js?v=space15"></script>
+  <script src="./js/world.js?v=space15"></script>
+  <script src="./js/game.js?v=space15"></script>
+  <script src="./js/ui.js?v=space15"></script>
 </body>
 </html>

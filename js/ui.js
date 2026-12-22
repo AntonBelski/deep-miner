@@ -47,6 +47,20 @@
   let tpCurrentCenter = { col: 20, row: 999 };
   let tpCanZoomOutPlanet = false;
   let tpCanZoomOutSystem = false;
+  let tpMoonPage = 0;
+  let tpMoonPageParent = null;
+  const MOONS_PER_PAGE = 12;
+
+  function formatCashShort(v) {
+    const n = Number(v) || 0;
+    const abs = Math.abs(n);
+    if (abs >= 1e18) return `$${(n / 1e18).toFixed(abs >= 1e19 ? 0 : 1)}Qi`;
+    if (abs >= 1e15) return `$${(n / 1e15).toFixed(abs >= 1e16 ? 0 : 1)}Q`;
+    if (abs >= 1e12) return `$${(n / 1e12).toFixed(abs >= 1e13 ? 0 : 1)}T`;
+    if (abs >= 1e9) return `$${(n / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
+    if (abs >= 1e6) return `$${(n / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
+    return `$${Math.round(n).toLocaleString()}`;
+  }
 
   const hudEl = document.getElementById("hud");
   const fullmapBar = document.getElementById("fullmap-bar");
@@ -81,6 +95,10 @@
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
     saveBadge: document.getElementById("hud-save-badge"),
+    dwCtrl: document.getElementById("drill-width-ctrl"),
+    dwDec: document.getElementById("dw-dec"),
+    dwVal: document.getElementById("dw-val"),
+    dwInc: document.getElementById("dw-inc"),
     testAddCash: document.getElementById("btn-test-add-cash"),
     spaceHud: document.getElementById("space-hud"),
     shBody: document.getElementById("sh-body"),
@@ -91,7 +109,7 @@
     shFuelFill: document.getElementById("sh-fuel-fill"),
     shFuelTxt: document.getElementById("sh-fuel-txt"),
     shWarpWrap: document.getElementById("sh-warp-wrap"),
-    shWarp: document.getElementById("sh-warp"),
+    shFastLand: document.getElementById("space-fast-land"),
     shRescue: document.getElementById("space-rescue"),
     spaceAlert: document.getElementById("space-alert-banner"),
     qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
@@ -360,10 +378,13 @@
         const sfCur = Math.max(0, Math.min(sfMax || 999999, st.spaceFuel || 0));
         HUD.shFuelFill.style.width = `${sfMax > 0 ? Math.min(100, (sfCur / sfMax) * 100).toFixed(1) : 0}%`;
         HUD.shFuelTxt.textContent = `${Math.round(sfCur)} / ${sfMax} sF`;
-        HUD.shWarpWrap.classList.toggle("hidden", !game.flight.active);
-        if (game.flight.active) {
-          HUD.shWarp.textContent = `${(Space.WARP_STEPS[game.flight.warpIdx] || 1).toLocaleString()}× WARP`;
-          HUD.shRescue.classList.toggle("hidden", (st.spaceFuel || 0) > 0.1);
+        const showActionBtns = game.flight.active && (!!game.flight.canInstantLand || (st.spaceFuel || 0) <= 0.1);
+        HUD.shWarpWrap.classList.toggle("hidden", !showActionBtns);
+        if (HUD.shFastLand) {
+          HUD.shFastLand.classList.toggle("hidden", !(game.flight.active && game.flight.canInstantLand));
+        }
+        if (HUD.shRescue) {
+          HUD.shRescue.classList.toggle("hidden", !(game.flight.active && (st.spaceFuel || 0) <= 0.1));
         }
         let alertTxt = "";
         if (game.flight.active && game.flight.coronaWarn && !(stats.solarShield && stats.solarHull)) {
@@ -393,6 +414,24 @@
       if (hudCache.saveBadgeTest !== isTest) {
         hudCache.saveBadgeTest = isTest;
         HUD.saveBadge.classList.toggle("test-mode", isTest);
+      }
+    }
+
+    if (HUD.dwCtrl && game.getMaxAvailableDrillWidth) {
+      const maxW = game.getMaxAvailableDrillWidth(body);
+      const showDw = maxW > 1;
+      if (hudCache.showDw !== showDw) {
+        hudCache.showDw = showDw;
+        HUD.dwCtrl.classList.toggle("hidden", !showDw);
+      }
+      if (showDw) {
+        const dwTxt = `${effW}b`;
+        if (hudCache.dwTxt !== dwTxt) {
+          hudCache.dwTxt = dwTxt;
+          HUD.dwVal.textContent = dwTxt;
+        }
+        if (HUD.dwDec) HUD.dwDec.disabled = effW <= 1;
+        if (HUD.dwInc) HUD.dwInc.disabled = effW >= maxW;
       }
     }
   }
@@ -573,6 +612,7 @@
     game.keys = {};
     game.clearPathState();
     bldCard.classList.toggle("wide-ach", id === "achievements" || (id === "teleport" && !!game.state.spaceUnlocked));
+    bldCard.classList.toggle("wide-hq", id === "hq");
     buildingModal.classList.remove("hidden");
     renderBuildingModal();
     wakeLoop();
@@ -587,6 +627,7 @@
     buildingModal.classList.remove("hidden");
     buildingModal.classList.add("hidden");
     bldCard.classList.remove("wide-ach");
+    bldCard.classList.remove("wide-hq");
     bldBody.innerHTML = "";
     game.modalOpen = false;
     game.paused =
@@ -971,13 +1012,18 @@
 
         <strong style="font-size:13px;color:#cbd5e1;">MINERAL VALUE &amp; DRILL GUIDE</strong>
         <div class="mineral-guide">
-          ${[...MINERALS, ...(Space ? Space.SPACE_MINERALS.filter((m) => Space.isCosmicMineralUnlocked(m, st)) : [])].map((m) => {
+          ${[
+            ...MINERALS,
+            ...(Space ? Space.SPACE_MINERALS.filter((m) => Space.isCosmicMineralUnlocked(m, st)) : []),
+            ...(Space && Space.EXCLUSIVE_MOON_ORES ? Space.EXCLUSIVE_MOON_ORES.filter((m) => Space.isCosmicMineralUnlocked(m, st)) : []),
+          ].map((m) => {
             const mined = (st.mineralsMined && st.mineralsMined[m.id]) || 0;
             const slotBadge = (m.slots || 1) > 1 ? ` <span class="slot-badge">${m.slots}s</span>` : "";
-            return `<div class="mineral-chip">
+            const shortVal = formatCashShort(m.value);
+            return `<div class="mineral-chip" title="${m.name} — $${m.value.toLocaleString()}">
               <div class="mineral-chip-top">
-                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> ($${m.value.toLocaleString()})${slotBadge}</span>
-                <span style="color:${drillLv >= m.minDrillLv ? "#4ade80" : "#f87171"}">Lv.${m.minDrillLv}</span>
+                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> (${shortVal})${slotBadge}</span>
+                <span style="color:${drillLv >= m.minDrillLv ? "#4ade80" : "#f87171"};white-space:nowrap;">Lv.${m.minDrillLv}</span>
               </div>
               <div class="mineral-chip-mined">Mined: <strong style="color:${mined > 0 ? "#facc15" : "#64748b"}">${mined.toLocaleString()}</strong></div>
             </div>`;
@@ -1251,16 +1297,26 @@
           (a.row - b.row) ||
           (a.col - b.col);
 
-        // Bullet #27: Inspecting ANY visited body shows ALL its discovered gates (surface + underground), even from Earth!
+        // Reset moon pagination whenever inspecting a different parent system
+        if (tpMoonPageParent !== inspectedParent.id) {
+          tpMoonPageParent = inspectedParent.id;
+          tpMoonPage = 0;
+        }
+        const totalMoonsCount = (Space.MOONS_BY_PARENT && Space.MOONS_BY_PARENT[inspectedParent.id] ? Space.MOONS_BY_PARENT[inspectedParent.id].length : 0);
+        const totalMoonPages = Math.max(1, Math.ceil(discoveredMoons.length / MOONS_PER_PAGE));
+        if (tpMoonPage >= totalMoonPages) tpMoonPage = totalMoonPages - 1;
+        if (tpMoonPage < 0) tpMoonPage = 0;
+        const pageMoons = discoveredMoons.slice(tpMoonPage * MOONS_PER_PAGE, (tpMoonPage + 1) * MOONS_PER_PAGE);
+
+        // Bullet #13: In 3D Teleport Map, include current gate AND default selection to the current teleport where player stands!
         const isAtNonEarthSurface =
           inspectedBody.id !== "earth" &&
           (curId === `body:${inspectedBody.id}` || (curId.startsWith(`cosmic:${inspectedBody.id}:`) && curId.includes("_surf_")));
         const gateOthers = nodes
           .filter((n) => {
-            if (n.id === curId) return false;
             if (n.isSpaceGate) {
               if (inspectedBody.id === "earth") return curId === "surface" && discoveredBodySet.has(n.bodyId);
-              if (isAtNonEarthSurface && curNode && n.col === curNode.col && n.row === curNode.row) return false;
+              if (isAtNonEarthSurface && curNode && n.id !== curId && n.col === curNode.col && n.row === curNode.row) return false;
               return n.bodyId === inspectedBody.id && discoveredBodySet.has(n.bodyId);
             }
             if (isAtNonEarthSurface && n.id === "surface") {
@@ -1270,30 +1326,16 @@
           })
           .sort(sortVisualTopBottom);
 
-        const planetBodiesList = [inspectedParent, ...discoveredMoons];
+        const planetBodiesList = [inspectedParent, ...pageMoons];
         const activeList = tpMapViewMode === "planet" ? planetBodiesList : tpMapViewMode === "system" ? discoveredPlanets : gateOthers;
         tpCurrentList = activeList;
 
         let defaultIdx = 0;
         if (tpMapViewMode === "gates") {
-          if (inspectedBody.id === "earth" && curId === "surface") {
-            // Bullet #1: ALWAYS default to deepest Earth gate (Core Gate #5), never Moon!
-            let bestIdx = -1;
-            for (let i = 0; i < gateOthers.length; i++) {
-              const cur = gateOthers[i];
-              if (cur.isSpaceGate) continue;
-              if (bestIdx === -1) {
-                bestIdx = i;
-              } else {
-                const best = gateOthers[bestIdx];
-                if ((cur.coreDepthM || 0) > (best.coreDepthM || 0) || ((cur.coreDepthM || 0) === (best.coreDepthM || 0) && cur.index < best.index)) {
-                  bestIdx = i;
-                }
-              }
-            }
-            defaultIdx = bestIdx !== -1 ? bestIdx : 0;
+          const curInListIdx = gateOthers.findIndex((n) => n.id === curId);
+          if (curInListIdx !== -1) {
+            defaultIdx = curInListIdx;
           } else if (isAtNonEarthSurface) {
-            // From non-Earth Surface Gate, default destination is Earth Surface Hub
             const earthIdx = gateOthers.findIndex((n) => n.id === "surface");
             defaultIdx = earthIdx !== -1 ? earthIdx : 0;
           } else {
@@ -1319,18 +1361,21 @@
         let toolbarHint = "";
         if (tpMapViewMode === "gates") {
           toolbarTitle = `🪐 ${inspectedBody.name.toUpperCase()} TELEPORT MAP`;
-          toolbarHint = canZoomOutToPlanet || canZoomOutToSystem
-            ? "Only discovered gates shown · Flickering = YOU · W/S/A/D moves visually"
-            : "Only discovered gates shown · Flickering = YOU · W/S/A/D moves visually";
+          toolbarHint = "Only discovered gates shown · Flickering = YOU · W/S/A/D moves visually";
           if (canZoomOutToPlanet) {
             toolbarButtonsHtml = `<button class="cta-btn" id="tp-view-zoom-out">🪐 Zoom Out: Planet</button>`;
           } else if (canZoomOutToSystem) {
             toolbarButtonsHtml = `<button class="cta-btn" id="tp-view-zoom-out">🌌 Zoom Out: Solar System</button>`;
           }
         } else if (tpMapViewMode === "planet") {
-          toolbarTitle = `🪐 ${inspectedParent.name.toUpperCase()} SYSTEM (${planetBodiesList.length} Worlds)`;
-          toolbarHint = "Choose a planet or moon below to open its gates or warp";
+          toolbarTitle = `🪐 ${inspectedParent.name.toUpperCase()} SYSTEM (${discoveredMoons.length} / ${totalMoonsCount} Moons)`;
+          toolbarHint = totalMoonPages > 1 ? `Page ${tpMoonPage + 1} / ${totalMoonPages} (12 moons/page)` : "Choose a planet or moon below to open its gates or warp";
+          const pageBtns = totalMoonPages > 1
+            ? `<button class="cta-btn" id="tp-moon-prev" ${tpMoonPage <= 0 ? "disabled" : ""}>◀ Prev</button>` +
+              `<button class="cta-btn" id="tp-moon-next" ${tpMoonPage >= totalMoonPages - 1 ? "disabled" : ""}>Next ▶</button>`
+            : "";
           toolbarButtonsHtml =
+            pageBtns +
             `<button class="cta-btn primary" id="tp-view-back">🔭 Back to ${inspectedBody.name}</button>` +
             (canZoomOutToSystem ? `<button class="cta-btn" id="tp-view-zoom-out">🌌 Zoom Out: Solar System</button>` : "");
         } else {
@@ -1339,8 +1384,10 @@
           toolbarButtonsHtml = `<button class="cta-btn primary" id="tp-view-back">🪐 Back to ${inspectedParent.name}</button>`;
         }
 
+        const inspectedBodyMaxDepthM = Math.round((inspectedBody.id === "earth" ? Space.EARTH_R : inspectedBody.radius) * METERS_PER_ROW);
         let listHtml = "";
         if (tpMapViewMode === "gates") {
+          let warpIdx = 0;
           listHtml = gateOthers.length === 0
             ? `<div class="row-card">
                  <div class="row-card-info">
@@ -1350,24 +1397,28 @@
                </div>`
             : gateOthers
                 .map((d, idx) => {
+                  const isHere = d.id === curId;
                   const distM = d.isSpaceGate
                     ? 0
                     : d.isSurface && (d.bodyId || "earth") === activeBody.id
                     ? game.getDepthMeters()
                     : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
                   const isSel = idx === tpSelectedIdx;
-                  const keyBadge = isSel ? " [ENTER]" : idx < 4 ? ` [${idx + 1}]` : "";
+                  const curWarpIdx = isHere ? -1 : warpIdx++;
+                  const keyBadge = isSel ? " [ENTER]" : curWarpIdx >= 0 && curWarpIdx < 4 ? ` [${curWarpIdx + 1}]` : "";
                   const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">★ DEFAULT</span>` : "";
+                  const youTag = isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : "";
+                  const coreDist = Math.max(0, inspectedBodyMaxDepthM - (d.coreDepthM || 0));
                   const subline = d.isSpaceGate
                     ? `Interplanetary Surface Teleport Pad`
-                    : `Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - (d.coreDepthM || 0)).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m`;
+                    : `Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${coreDist.toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m`;
                   return `
                     <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                       <div class="row-card-info">
-                        <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSpaceGate ? "🌙" : d.isSurface ? "🏔️" : "🌀"} ${d.name}${defaultTag}</h4>
+                        <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSpaceGate ? "🌙" : d.isSurface ? "🏔️" : "🌀"} ${d.name}${youTag}${defaultTag}</h4>
                         <p>${subline}</p>
                       </div>
-                      <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
+                      ${isHere ? `<button class="cta-btn" disabled>HERE</button>` : `<button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>`}
                     </div>
                   `;
                 })
@@ -1380,11 +1431,12 @@
               const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
               const role = b.parentId ? "Moon" : "Planet";
               const keyBadge = isSel ? " [ENTER]" : "";
+              const moonsBadge = !b.parentId ? ` · Moons: ${totalMoonsCount}` : "";
               return `
                 <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
                   <div class="row-card-info">
                     <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${b.parentId ? "🌙" : "🪐"} ${b.name} (${role})${isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : ""}</h4>
-                    <p>Gravity: <strong>${b.g0}g</strong> · Radius: ${Math.round(b.radius).toLocaleString()} blks</p>
+                    <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Radius: ${Math.round(b.radius).toLocaleString()} blks${moonsBadge}</p>
                   </div>
                   <div style="display:flex;gap:8px;">
                     <button class="cta-btn" data-tp-open-body="${b.id}">OPEN GATES</button>
@@ -1400,13 +1452,14 @@
               const isSel = idx === tpSelectedIdx;
               const isHere = b.id === activeBody.id || activeBody.parentId === b.id;
               const moonCount = Space.SOLAR_BODIES.filter((m) => m.parentId === b.id && discoveredBodySet.has(m.id)).length;
+              const planetTotalMoons = (Space.MOONS_BY_PARENT && Space.MOONS_BY_PARENT[b.id] ? Space.MOONS_BY_PARENT[b.id].length : 0);
               const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
               const keyBadge = isSel ? " [ENTER]" : "";
               return `
                 <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
                   <div class="row-card-info">
                     <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>🪐 ${b.name}${isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : ""}</h4>
-                    <p>Gravity: <strong>${b.g0}g</strong> · Discovered Moons: ${moonCount}</p>
+                    <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Moons: ${moonCount} / ${planetTotalMoons}</p>
                   </div>
                   <div style="display:flex;gap:8px;">
                     <button class="cta-btn" data-tp-open-planet="${b.id}">OPEN</button>
@@ -1459,6 +1512,28 @@
             renderBuildingModal();
           };
         }
+        const moonPrevBtn = document.getElementById("tp-moon-prev");
+        if (moonPrevBtn) {
+          moonPrevBtn.onclick = () => {
+            if (tpMoonPage > 0) {
+              sound.playUiTick?.(1.1);
+              tpMoonPage--;
+              tpSelectedIdx = -1;
+              renderBuildingModal();
+            }
+          };
+        }
+        const moonNextBtn = document.getElementById("tp-moon-next");
+        if (moonNextBtn) {
+          moonNextBtn.onclick = () => {
+            if (tpMoonPage < totalMoonPages - 1) {
+              sound.playUiTick?.(0.9);
+              tpMoonPage++;
+              tpSelectedIdx = -1;
+              renderBuildingModal();
+            }
+          };
+        }
 
         const tpCvs = document.getElementById("tp-visual-canvas");
         const tpTip = document.getElementById("tp-map-tip");
@@ -1499,12 +1574,19 @@
             const coords = activeList.map((b, idx) => {
               if (count === 1) return { b, x: cx, y: cy, r: 44 };
               if (tpMapViewMode === "planet") {
-                if (idx === 0) return { b, x: cx - 105, y: cy, r: b.id === "earth" ? 44 : 36 };
+                if (idx === 0) return { b, x: 88, y: cy, r: b.id === "earth" ? 40 : 36 };
                 const mIdx = idx - 1;
                 const mCount = Math.max(1, count - 1);
-                if (mCount === 1) return { b, x: cx + 135, y: cy, r: 22 };
-                const ang = -Math.PI * 0.4 + (mIdx / Math.max(1, mCount - 1)) * Math.PI * 0.8;
-                return { b, x: cx - 105 + Math.cos(ang) * 235, y: cy + Math.sin(ang) * 95, r: 18 };
+                if (mCount === 1) return { b, x: cx + 120, y: cy, r: 22 };
+                const cols = Math.min(4, mCount);
+                const rows = Math.ceil(mCount / 4);
+                const col = mIdx % 4;
+                const row = Math.floor(mIdx / 4);
+                const mx = rows === 1 && cols < 4
+                  ? 220 + col * Math.floor(380 / Math.max(1, cols - 1))
+                  : 208 + col * 124;
+                const rowYs = rows === 1 ? [cy] : rows === 2 ? [92, 206] : [58, 148, 238];
+                return { b, x: mx, y: rowYs[row], r: 16 };
               }
               if (count === 2) return { b, x: cx + (idx === 0 ? -130 : 130), y: cy, r: b.id === "earth" ? 40 : 32 };
               const ang = -Math.PI * 0.5 + (idx / count) * Math.PI * 2;
@@ -2113,6 +2195,7 @@
     const cards = bldBody.querySelectorAll(".tp-dest-card");
     if (cards.length === 0) return;
     tpSelectedIdx = (((tpSelectedIdx + delta) % cards.length) + cards.length) % cards.length;
+    let warpIdx = 0;
     cards.forEach((card, i) => {
       const isSel = i === tpSelectedIdx;
       card.classList.toggle("tp-selected", isSel);
@@ -2120,7 +2203,8 @@
       if (cur) cur.textContent = isSel ? "▶ " : "";
       const btn = card.querySelector("[data-tp-dest]");
       if (btn) {
-        const keyBadge = isSel ? " [ENTER]" : tpMapViewMode === "gates" && i < 4 ? ` [${i + 1}]` : "";
+        const curWarpIdx = warpIdx++;
+        const keyBadge = isSel ? " [ENTER]" : tpMapViewMode === "gates" && curWarpIdx < 4 ? ` [${curWarpIdx + 1}]` : "";
         btn.textContent = `WARP${keyBadge}`;
       }
       if (isSel && shouldScroll) card.scrollIntoView({ block: "nearest" });
@@ -2145,6 +2229,7 @@
       <div><strong>Unsold Cargo Lost:</strong> ${info.cargoLost.length} ores (${listHtml}) — worth <strong>$${info.cargoLostValue.toLocaleString()}</strong></div>
       <div><strong>35% Rescue Tow Fee Deducted:</strong> <span style="color:#f87171">-$${info.fee.toLocaleString()}</span></div>
       <div><strong>Remaining Cash:</strong> <span style="color:#facc15">$${info.remainingMoney.toLocaleString()}</span></div>
+      <div><strong>Respawned At:</strong> <span style="color:#22d3ee">${info.respawnLabel || "Earth Surface Teleport Hub"}</span></div>
       <div style="color:#94a3b8;margin-top:6px;">Watch your red return tick on the Fuel Gauge before digging too deep!</div>
     `;
     deathModal.classList.remove("hidden");
@@ -2324,8 +2409,13 @@
       }
       return;
     }
-    if (e.code === "BracketLeft") { game.adjustSpaceWarp(-1); wakeLoop(); return; }
-    if (e.code === "BracketRight") { game.adjustSpaceWarp(1); wakeLoop(); return; }
+    if (e.code === "KeyL" && !e.repeat && game.flight.active && game.flight.canInstantLand) {
+      e.preventDefault();
+      game.instantLandOnNearest();
+      refreshHUD();
+      wakeLoop();
+      return;
+    }
     if (e.code === "Digit1") return game.useConsumable("reserve_fuel");
     if (e.code === "Digit2") return game.useConsumable("repair_kit");
     if (e.code === "Digit3") return game.useConsumable("dynamite");
@@ -2475,14 +2565,42 @@
     game.setMapMode(0);
     wakeLoop();
   };
-  document.getElementById("space-warp-dec").onclick = () => {
-    game.adjustSpaceWarp(-1);
-    wakeLoop();
-  };
-  document.getElementById("space-warp-inc").onclick = () => {
-    game.adjustSpaceWarp(1);
-    wakeLoop();
-  };
+  const btnDieNow = document.getElementById("btn-die-now");
+  if (btnDieNow) {
+    btnDieNow.onclick = () => {
+      sound.unlock();
+      if (game.paused && game.modalOpen && currentBuildingId) closeBuildingModal();
+      if (!welcomeModal.classList.contains("hidden")) return;
+      game.dieNow();
+      wakeLoop();
+    };
+  }
+  if (HUD.dwDec) {
+    HUD.dwDec.onclick = () => {
+      sound.unlock();
+      sound.playUiTick?.(0.95);
+      game.adjustSelectedDrillWidth(-2);
+      refreshHUD();
+      wakeLoop();
+    };
+  }
+  if (HUD.dwInc) {
+    HUD.dwInc.onclick = () => {
+      sound.unlock();
+      sound.playUiTick?.(1.1);
+      game.adjustSelectedDrillWidth(2);
+      refreshHUD();
+      wakeLoop();
+    };
+  }
+  if (HUD.shFastLand) {
+    HUD.shFastLand.onclick = () => {
+      sound.unlock();
+      game.instantLandOnNearest();
+      refreshHUD();
+      wakeLoop();
+    };
+  }
   document.getElementById("space-rescue").onclick = () => {
     game.emergencySpaceRescue();
     wakeLoop();

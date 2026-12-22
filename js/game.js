@@ -16,6 +16,7 @@
     CORE_CENTER,
     SAVE_KEY,
     BACKUP_SAVE_KEY,
+    IS_LOCALHOST,
     IS_TEST_MODE,
     TEST_START_CASH,
     TEST_DISCOVERED_TPS,
@@ -165,11 +166,13 @@
       this._sparseMapPrio = null;
       this._sparseMapKey = "";
       this._sparseMapOres = [];
-      this._chunkListCache = null;
+      this._chunkListCache = new Map();
       this._spaceExploreVersion = 1;
       this._spaceEditsVersion = 1;
       this.earthGlobeFirstSeenAt = null;
       this.lastDigAt = -999;
+      this.selectedDrillWidth = null;
+      this.landingSettleTimer = 0;
 
       this.camX = 0;
       this.camY = 0;
@@ -191,6 +194,8 @@
         maxAlt: 0,
         liftoffGrace: 0,
         facing: 1,
+        canInstantLand: false,
+        landingTargetBody: null,
       };
       this.spaceStars = Array.from({ length: 180 }, (_, i) => {
         let h1 = Math.imul(i + 1, 0x9e3779b1) >>> 0;
@@ -231,10 +236,11 @@
     createInitialState() {
       const maxUpg = (id) => Math.max(0, UPGRADE_TRACKS[id].tiers.length - 1);
       const startBody = TEST_BODY && Space && Space.BODY_BY_ID[TEST_BODY] ? TEST_BODY : "earth";
-      const spUnlocked = !!TEST_SPACE_UNLOCKED || startBody !== "earth";
+      const unlockAllTest = !!(IS_TEST_MODE && IS_LOCALHOST && Space && /[?&]unlockall=1\b/.test(String(window.location.search || "")));
+      const spUnlocked = !!TEST_SPACE_UNLOCKED || startBody !== "earth" || unlockAllTest;
       const upgrades = TEST_MAX_GEAR
         ? {
-            drill: spUnlocked ? Math.max(maxUpg("drill"), startBody === "mars" ? 14 : startBody === "jupiter" ? 15 : 11) : maxUpg("drill"),
+            drill: spUnlocked ? Math.max(maxUpg("drill"), startBody === "mars" ? 14 : startBody === "jupiter" ? 23 : 11) : maxUpg("drill"),
             fuel: maxUpg("fuel"),
             cargo: maxUpg("cargo"),
             engine: maxUpg("engine"),
@@ -281,10 +287,10 @@
       const initTp = [];
       if (startBody !== "earth" && Space) {
         const b = Space.getBody(startBody);
-        const moonR = -Math.floor(Space.getBody("moon").radius) - 1;
+        const moonR = -Math.ceil(Space.getBody("moon").collisionRadius);
         initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: moonR, padC: 0, padR: moonR });
         if (b && b.id !== "moon") {
-          const bR = -Math.floor(b.radius) - 1;
+          const bR = -Math.ceil(b.collisionRadius);
           initTp.push({ bodyId: b.id, name: b.name, c: 0, r: bR, padC: 0, padR: bR });
         }
       }
@@ -304,6 +310,8 @@
         usedWalleFlight: !!TEST_WALLE_USED,
         antipodeMonologueDone: !!TEST_EARTH_MAX,
         monologueRelockAppliedV1: true,
+        spaceBalanceMigrationV6: true,
+        lastTeleportNode: null,
         maxSpaceReach: 1400,
         spaceVisitedBounds: null,
         discoveredCosmicTeleports: {},
@@ -487,6 +495,7 @@
     }
 
     isTileExploredOnBody(bodyId, c, r) {
+      if (IS_TEST_MODE && IS_LOCALHOST) return true;
       if (bodyId === "earth" && this.isEarthCoreStrip(c, r)) {
         return this.world.isExplored(c, r);
       }
@@ -499,11 +508,32 @@
       return ((pair[1] >>> 0) & ((1 << (bit - 32)) >>> 0)) !== 0;
     }
 
-    getEffectiveDrillWidth(body = this.getActiveBody()) {
+    getMaxAvailableDrillWidth(body = this.getActiveBody()) {
       const stats = this.getStats();
       const rawW = stats.drillWidth || 1;
       const cap = body && body.maxDrillWidth ? body.maxDrillWidth : 5;
       return Math.max(1, Math.min(rawW, cap));
+    }
+
+    getEffectiveDrillWidth(body = this.getActiveBody()) {
+      const maxAvail = this.getMaxAvailableDrillWidth(body);
+      if (this.selectedDrillWidth == null) return maxAvail;
+      const odd = Math.max(1, Math.floor((this.selectedDrillWidth - 1) / 2) * 2 + 1);
+      return Math.min(maxAvail, odd);
+    }
+
+    adjustSelectedDrillWidth(delta) {
+      const maxAvail = this.getMaxAvailableDrillWidth();
+      if (maxAvail <= 1) {
+        this.selectedDrillWidth = 1;
+        return 1;
+      }
+      const cur = this.getEffectiveDrillWidth();
+      const next = Math.max(1, Math.min(maxAvail, cur + (delta > 0 ? 2 : -2)));
+      this.selectedDrillWidth = next === maxAvail ? null : next;
+      this.worldZoom = this.getTargetWorldZoom();
+      this.notifyUI("drill_width");
+      return next;
     }
 
     getTargetWorldZoom() {
@@ -527,11 +557,7 @@
     }
 
     getMaxWarpIdx() {
-      if (!Space || !Space.WARP_STEPS) return 0;
-      const cored = Array.isArray(this.state?.coredBodies) ? this.state.coredBodies : [];
-      if (!cored.includes("moon")) return Math.min(5, Space.WARP_STEPS.length - 1);
-      if (!cored.includes("mercury")) return Math.min(8, Space.WARP_STEPS.length - 1);
-      return Space.WARP_STEPS.length - 1;
+      return 0; // Pure 1× real-time flight (WARP abandoned)
     }
 
     getBodyQuadrant(c = this.player?.col ?? 20, r = this.player?.row ?? -1, body = this.getActiveBody()) {
@@ -667,6 +693,37 @@
         this.dissolveEarthSideWalls();
       }
       if (Space) Space.getEarthExtraTeleports(this.world.teleports, this.world.seed);
+      const unlockAllTest = !!(IS_TEST_MODE && IS_LOCALHOST && Space && /[?&]unlockall=1\b/.test(String(window.location.search || "")));
+      if (unlockAllTest) {
+        if (this.world.explored) this.world.explored.fill(1);
+        this.world.maxExploredRow = GRID_ROWS - 1;
+        this.world.version++;
+        const allBodies = Space.SOLAR_BODIES;
+        this.state.visitedBodies = allBodies.map((b) => b.id);
+        this.state.bodyTeleports = allBodies
+          .filter((b) => b.id !== "earth")
+          .map((b) => ({
+            bodyId: b.id,
+            name: b.name,
+            c: 0,
+            r: -Math.ceil(b.collisionRadius),
+            padC: 0,
+            padR: -Math.ceil(b.collisionRadius),
+          }));
+        const discEarth = new Set(TELEPORT_GATES.map((g) => g.id));
+        discEarth.add("tp_antipode_surface");
+        const extras = Space.getEarthExtraTeleports(this.world.teleports, this.world.seed);
+        for (let i = 0; i < extras.length; i++) discEarth.add(extras[i].id);
+        this.state.discoveredTeleports = Array.from(discEarth);
+        const discCosmic = {};
+        for (let i = 0; i < allBodies.length; i++) {
+          const b = allBodies[i];
+          if (b.id === "earth" || b.radius < 200) continue;
+          const axisTps = Space.getBodyAxisTeleports(b, this.world.seed);
+          if (axisTps.length > 0) discCosmic[b.id] = axisTps.map((t) => t.id);
+        }
+        this.state.discoveredCosmicTeleports = discCosmic;
+      }
       this.cancelIdleAndLevitation();
       this.lastDigAt = -999;
       this.resetPlayerToSurface();
@@ -728,7 +785,7 @@
         }
       } else if (body) {
         startCol = 0;
-        startRow = -Math.floor(body.radius) - 1;
+        startRow = -Math.ceil(body.collisionRadius);
       }
 
       this.player = {
@@ -1064,20 +1121,22 @@
           const axisTps = Space.getBodyAxisTeleports(bObj, this.world.seed);
           for (let i = 0; i < axisTps.length; i++) {
             const ct = axisTps[i];
-            if (bodyDisc.includes(ct.id)) {
-              nodes.push({
-                id: `cosmic:${bid}:${ct.id}`,
-                name: ct.name,
-                depthM: ct.depthM,
-                coreDepthM: ct.depthM,
-                col: ct.col,
-                row: ct.row,
-                index: 200 + bObj.idx * 100 + ct.index,
-                tier: ct.tier,
-                isSurface: !!ct.isSurface,
-                bodyId: bid,
-              });
-            }
+            if (!bodyDisc.includes(ct.id)) continue;
+            // Deduplicate co-located body:<bid> landing pad vs cosmic:<bid>:ctp_<bid>_surf_* (fixes Pluto & Moon!)
+            const dupLanding = ct.isSurface && bTps.some((bt) => bt && bt.bodyId === bid && bt.c === ct.col && bt.r === ct.row);
+            if (dupLanding) continue;
+            nodes.push({
+              id: `cosmic:${bid}:${ct.id}`,
+              name: ct.name,
+              depthM: ct.depthM,
+              coreDepthM: ct.depthM,
+              col: ct.col,
+              row: ct.row,
+              index: 200 + bObj.idx * 100 + ct.index,
+              tier: ct.tier,
+              isSurface: !!ct.isSurface,
+              bodyId: bid,
+            });
           }
         }
       }
@@ -1098,7 +1157,7 @@
           ? this.state.bodyTeleports.find((t) => t.bodyId === destBodyId)
           : null;
         destCol = bt && typeof bt.c === "number" ? bt.c : 0;
-        destRow = bt && typeof bt.r === "number" ? bt.r : -Math.floor(body.radius) - 1;
+        destRow = bt && typeof bt.r === "number" ? bt.r : -Math.ceil(body.collisionRadius);
         this.setActiveTile(destCol, destRow, TILE.TELEPORT, 100 + body.idx, destBodyId);
         if (bt) {
           bt.padC = destCol;
@@ -1154,6 +1213,7 @@
       this.player.y = (destRow + 1) * TILE_SIZE;
       this.player.step = null;
       this.player.freshPressDir = null;
+      this.recordLastTeleport(destBodyId, destCol, destRow, destLabel, targetId);
       this.clearPathState();
       this.clearDigHold();
       this.player.teleportFlash = 0.65;
@@ -1448,7 +1508,8 @@
         this._sparseMapPrio = null;
         this._sparseMapKey = "";
         this._sparseMapOres = [];
-        this._chunkListCache = null;
+        if (this._chunkListCache && this._chunkListCache.clear) this._chunkListCache.clear();
+        else this._chunkListCache = new Map();
       }
       if (this.onMapModeChange) this.onMapModeChange(this.mapMode);
     }
@@ -1547,14 +1608,15 @@
       const visitedSet = new Set(this.state.visitedBodies || ["earth"]);
       const orbR = this.getFullMapOrbitalRadius(frameW, frameH);
       const minZ = this.getMinFullMapZoom();
+      const surfaceTilePx = Math.max(10, Math.round(this.getTargetWorldZoom() * TILE_SIZE));
       const foc = this.getFullMapFocusedBody();
       if (foc.nearestVisited && foc.distVisited <= Math.max(foc.nearestVisited.radius * 2.5, 1800)) {
-        return 20;
+        return surfaceTilePx;
       }
       if (foc.nearest && !visitedSet.has(foc.nearest.id)) {
-        return Math.max(minZ, Math.min(2.5, orbR / Math.max(15, foc.nearest.radius)));
+        return Math.max(minZ, Math.min(surfaceTilePx, orbR / Math.max(15, foc.nearest.radius)));
       }
-      return 20;
+      return surfaceTilePx;
     }
 
     getBodyMapLayerState(body, zoom, orbR) {
@@ -1569,30 +1631,31 @@
       const hasLayers = body.id === "earth" || body.radius >= 120;
       const pr = body.radius * zoom;
 
+      // Keep detailed discovered map visible way further out on ALL worlds (Earth, Mars, Jupiter, Uranus, Sun!)
       if (coreReached && hasLayers) {
-        if (pr <= orbR * 1.02) {
+        if (pr <= orbR * 0.35) {
           return { mode: "globe", globeAlpha: 1, layerAlpha: 0, detailAlpha: 0 };
         }
-        if (pr <= orbR * 1.18) {
-          const t = (pr - orbR * 1.02) / Math.max(1, orbR * 0.16);
+        if (pr <= orbR * 0.48) {
+          const t = (pr - orbR * 0.35) / Math.max(1, orbR * 0.13);
           return { mode: "layers", globeAlpha: 1 - t, layerAlpha: 1, detailAlpha: 0 };
         }
-        if (pr <= orbR * 1.48) {
+        if (pr <= orbR * 0.65) {
           return { mode: "layers", globeAlpha: 0, layerAlpha: 1, detailAlpha: 0 };
         }
-        if (pr <= orbR * 1.72) {
-          const t = (pr - orbR * 1.48) / Math.max(1, orbR * 0.24);
+        if (pr <= orbR * 0.85) {
+          const t = (pr - orbR * 0.65) / Math.max(1, orbR * 0.20);
           return { mode: "detail", globeAlpha: 0, layerAlpha: 1 - t, detailAlpha: t };
         }
         return { mode: "detail", globeAlpha: 0, layerAlpha: 0, detailAlpha: 1 };
       }
 
       // Un-cored body or small moon: NEVER reveal internal geological layers!
-      if (pr <= orbR * 1.05) {
+      if (pr <= orbR * 0.40) {
         return { mode: "globe", globeAlpha: 1, layerAlpha: 0, detailAlpha: 0 };
       }
-      if (pr <= orbR * 1.32) {
-        const t = (pr - orbR * 1.05) / Math.max(1, orbR * 0.27);
+      if (pr <= orbR * 0.62) {
+        const t = (pr - orbR * 0.40) / Math.max(1, orbR * 0.22);
         return { mode: "detail", globeAlpha: 1 - t, layerAlpha: 0, detailAlpha: t };
       }
       return { mode: "detail", globeAlpha: 0, layerAlpha: 0, detailAlpha: 1 };
@@ -1839,6 +1902,8 @@
           spaceBalanceMigrationV3: !!parsed.state.spaceBalanceMigrationV3,
           spaceBalanceMigrationV4: !!parsed.state.spaceBalanceMigrationV4,
           spaceBalanceMigrationV5: !!parsed.state.spaceBalanceMigrationV5,
+          spaceBalanceMigrationV6: !!parsed.state.spaceBalanceMigrationV6,
+          lastTeleportNode: parsed.state.lastTeleportNode && typeof parsed.state.lastTeleportNode === "object" ? { ...parsed.state.lastTeleportNode } : null,
           maxSpaceReach: Math.max(1400, Number(parsed.state.maxSpaceReach) || 1400),
           spaceVisitedBounds: parsed.state.spaceVisitedBounds && typeof parsed.state.spaceVisitedBounds.minX === "number" ? { ...parsed.state.spaceVisitedBounds } : null,
           discoveredCosmicTeleports: parsed.state.discoveredCosmicTeleports && typeof parsed.state.discoveredCosmicTeleports === "object" ? parsed.state.discoveredCosmicTeleports : {},
@@ -1964,6 +2029,26 @@
             : 0;
           this.state.spaceFuel = Math.max(0, Math.min(newMaxSpFuel5, this.state.spaceFuel || 0));
         }
+        // One-time live migration V6: strip premature Sun teleport/visit if Pluto core isn't broken yet
+        if (!IS_TEST_MODE && !parsed.state.spaceBalanceMigrationV6) {
+          this.state.spaceBalanceMigrationV6 = true;
+          forceRelockSave = true;
+          const plutoCored = Array.isArray(this.state.coredBodies) && this.state.coredBodies.includes("pluto");
+          if (!plutoCored) {
+            this.state.visitedBodies = (this.state.visitedBodies || ["earth"]).filter((id) => id !== "sun");
+            this.state.coredBodies = (this.state.coredBodies || []).filter((id) => id !== "sun");
+            this.state.bodyTeleports = (this.state.bodyTeleports || []).filter((t) => t && t.bodyId !== "sun");
+            if (this.state.discoveredCosmicTeleports && this.state.discoveredCosmicTeleports.sun) {
+              delete this.state.discoveredCosmicTeleports.sun;
+            }
+            if (this.state.currentBodyId === "sun") {
+              this.state.currentBodyId = "earth";
+              pCol = 2;
+              pRow = -1;
+            }
+            this.state.spaceVisitedBounds = null;
+          }
+        }
 
         if (this.state.spaceUnlocked) {
           this.dissolveEarthSideWalls();
@@ -2080,17 +2165,55 @@
       }
     }
 
-    spawnFloatText(x, y, text, color = "#fef08a") {
-      if (this.floatingTexts.length >= 24) {
+    spawnFloatText(x, y, text, color = "#fef08a", stackAboveRig = false) {
+      if (this.floatingTexts.length >= 40) {
         this.floatingTexts.shift();
       }
+      let tx = x;
+      let ty = y;
+      if (stackAboveRig) {
+        const z = Math.max(0.28, this.worldZoom || 1);
+        const lineGap = Math.max(18, Math.round(18 / z));
+        tx = this.player ? this.player.x : x;
+        const baseY = (this.player ? this.player.y : y) - Math.max(26, Math.round(28 / z));
+        ty = baseY;
+        // Push earlier stacked labels upward so rapid horizontal/vertical mining never overlaps!
+        const stacked = [];
+        for (let i = 0; i < this.floatingTexts.length; i++) {
+          if (this.floatingTexts[i].stackAboveRig) stacked.push(this.floatingTexts[i]);
+        }
+        stacked.sort((a, b) => b.y - a.y);
+        let floorY = ty;
+        for (let i = 0; i < stacked.length; i++) {
+          if (stacked[i].y > floorY - lineGap) {
+            stacked[i].y = floorY - lineGap;
+          }
+          floorY = stacked[i].y;
+        }
+      }
       this.floatingTexts.push({
-        x,
-        y,
+        x: tx,
+        y: ty,
         text,
         color,
-        life: 1.35,
+        life: stackAboveRig ? 1.75 : 1.35,
+        stackAboveRig: !!stackAboveRig,
       });
+    }
+
+    recordLastTeleport(bodyId, col, row, name, gateId = null) {
+      if (!bodyId || typeof col !== "number" || typeof row !== "number") return;
+      this.state.lastTeleportNode = {
+        bodyId,
+        col: Math.floor(col),
+        row: Math.floor(row),
+        name: name || `${bodyId} Gate`,
+        gateId: gateId || null,
+      };
+    }
+
+    dieNow() {
+      this.triggerDeath("EMERGENCY SELF-DESTRUCT");
     }
 
     addShake(mag, dur = 0.2) {
@@ -2132,9 +2255,33 @@
       this.flight.crashWarn = null;
       this.flight.warpIdx = 0;
       this.flight.thrusting = false;
-      this.state.currentBodyId = "earth";
+      this.flight.canInstantLand = false;
+      this.flight.landingTargetBody = null;
 
-      this.resetPlayerToSurface();
+      // Respawn at last teleport passed over (unless unshielded Sun -> safe fallback to Earth Surface Hub)
+      const lt = this.state.lastTeleportNode;
+      const canUseSun = !!(stats.solarShield && stats.solarHull);
+      let respawnLabel = "Earth Surface Teleport Hub";
+      if (lt && lt.bodyId && Space && Space.BODY_BY_ID[lt.bodyId] && (lt.bodyId !== "sun" || canUseSun)) {
+        this.state.currentBodyId = lt.bodyId;
+        this.player.col = lt.col;
+        this.player.row = lt.row;
+        this.player.x = (lt.col + 0.5) * TILE_SIZE;
+        this.player.y = (lt.row + 1) * TILE_SIZE;
+        this.player.step = null;
+        this.player.fuelOutTimer = 0;
+        this.player.teleportFlash = 0.85;
+        this.worldZoom = this.getTargetWorldZoom();
+        const viewW = this.canvas.width / this.worldZoom;
+        const viewH = this.canvas.height / this.worldZoom;
+        this.camX = this.player.x - viewW * 0.5;
+        this.camY = this.player.y - viewH * 0.52;
+        this.revealCurrentVision();
+        respawnLabel = lt.name || `${Space.getBody(lt.bodyId).name} Teleport Gate`;
+      } else {
+        this.state.currentBodyId = "earth";
+        this.resetPlayerToSurface();
+      }
       if (this.onBuildingPrompt) this.onBuildingPrompt(null);
       this.paused = true;
       this.modalOpen = true;
@@ -2149,6 +2296,7 @@
           cargoLost,
           cargoLostValue,
           remainingMoney: this.state.money,
+          respawnLabel,
         });
       }
     }
@@ -2185,10 +2333,10 @@
             });
             sound.playMineralPickup(Math.min(20, min.index));
             const slotNote = itemSlots > 1 ? ` [${itemSlots} slots]` : "";
-            this.spawnFloatText(wx, wy - 14, `+${min.name}${slotNote} ($${min.value.toLocaleString()})`, min.shineColor || "#ffffff");
+            this.spawnFloatText(wx, wy - 14, `+${min.name}${slotNote} ($${min.value.toLocaleString()})`, min.shineColor || "#ffffff", true);
           } else {
             sound.playDenied();
-            this.spawnFloatText(wx, wy - 14, `CARGO FULL! (${itemSlots} slots)`, "#f87171");
+            this.spawnFloatText(wx, wy - 14, `CARGO FULL! (${itemSlots} slots)`, "#f87171", true);
             this.toast("Cargo Bay Full!", `Needs ${itemSlots} free slot(s). Sell ores or upgrade Cargo Bay!`, "warn");
           }
         }
@@ -2200,7 +2348,7 @@
         if (relic.id === "heart_of_earth") this.state.foundHeartRelic = true;
         this.spawnParticles(wx, wy, relic.color, 18, 170);
         sound.playUpgrade();
-        this.spawnFloatText(wx, wy - 16, `★ ${relic.name} +$${relic.value.toLocaleString()}!`, "#fde047");
+        this.spawnFloatText(wx, wy - 16, `★ ${relic.name} +$${relic.value.toLocaleString()}!`, "#fde047", true);
         this.toast(`Relic Found: ${relic.name}!`, `Instant bonus +$${relic.value.toLocaleString()} credited!`, "good");
       } else if (type === TILE.GAS) {
         sound.playExplosion();
@@ -2677,7 +2825,7 @@
           const bInfo = Space ? Space.getBodyBlockInfo(activeBody, qCell, qc, qr, this.world.seed) : null;
           const baseDur = bInfo ? bInfo.durationBase : 0.45;
           const reqLv = bInfo?.reqDrillLv || 11;
-          const speedMult = Math.max(1, (stats.drillSpeed || 1) / Math.max(1, Math.pow(1.9, Math.max(0, reqLv - 11)) * 900));
+          const speedMult = Math.max(1, (stats.drillSpeed || 1) / Math.max(1, Math.pow(1.58, Math.max(0, reqLv - 11)) * 900));
           const dur = Math.max(0.045, Math.min(8.0, baseDur / speedMult));
           const fuel = Math.max(0.35, bInfo?.fuelBase || 48) / stats.fuelEff;
           return { dur, fuel };
@@ -3277,8 +3425,8 @@
         }
       }
 
-      // WALL-E Extinguisher Flight Liftoff from Surface — allow mid-step liftoff carrying tangential running velocity!
-      const canLiftoffNow = !this.player.step || (!this.player.step.isDig && this.isStandingOnOuterSurface());
+      // WALL-E Extinguisher Flight Liftoff STRICTLY from outer planet/moon/Sun surface (never underground!)
+      const canLiftoffNow = this.isStandingOnOuterSurface() && (!this.player.step || !this.player.step.isDig);
       if (this.keys["Space"] && !this.modalOpen && canLiftoffNow) {
         if (this.state.spaceUnlocked && stats.canFly) {
           if ((this.state.spaceFuel || 0) <= 0.1) {
@@ -3524,6 +3672,9 @@
         this.player.nearBuilding = foundBuilding;
         if (this.onBuildingPrompt) this.onBuildingPrompt(foundBuilding);
       }
+      if (foundBuilding && foundBuilding.id === "teleport" && !this.player.step) {
+        this.recordLastTeleport(activeBody.id, this.player.col, this.player.row, foundBuilding.label, foundBuilding.gateId);
+      }
 
       // Fuel return warning & stranded death check
       const estReturn = this.getEstimatedReturnFuel();
@@ -3612,23 +3763,25 @@
       if (d < 0.01) { dx = 0; dy = -1; d = 1; }
       const nx = dx / d;
       const ny = dy / d;
-      // Start seamlessly right from exact current rig coordinates (no jarring jump pop!)
-      const safeDist = Math.max(d + 0.08, body.collisionRadius + 0.2);
+      // Seamless pixel-aligned liftoff right from exact rig position (zero jump/snap!)
+      const safeDist = Math.max(d, body.collisionRadius + 0.05);
       this.flight.active = true;
       this.state.usedWalleFlight = true;
       this.markSaveDirty();
       this.flight.x = body.sx + nx * safeDist;
       this.flight.y = body.sy + ny * safeDist;
-      this.flight.vx = nx * 1.5 + runVx;
-      this.flight.vy = ny * 1.5 + runVy;
+      this.flight.vx = nx * 0.6 + runVx;
+      this.flight.vy = ny * 0.6 + runVy;
       this.flight.warpIdx = 0;
       this.flight.thrusting = true;
       this.flight.thrustAngle = Math.atan2(ny, nx);
       this.flight.crashWarn = null;
       this.flight.coronaWarn = false;
       this.flight.maxAlt = 0;
-      this.flight.liftoffGrace = 0.14;
+      this.flight.liftoffGrace = 0.20;
       this.flight.facing = this.player.facing || 1;
+      this.flight.canInstantLand = false;
+      this.flight.landingTargetBody = null;
       this.player.nearBuilding = null;
       if (this.onBuildingPrompt) this.onBuildingPrompt(null);
       sound.setDepthMood(0, true);
@@ -3636,12 +3789,21 @@
       this.notifyUI("flight");
     }
 
-    adjustSpaceWarp(delta) {
-      if (!this.flight.active || !Space) return;
-      const maxIdx = this.getMaxWarpIdx();
-      const next = Math.max(0, Math.min(maxIdx, this.flight.warpIdx + delta));
-      this.flight.warpIdx = next;
-      this.notifyUI("warp_change");
+    adjustSpaceWarp() {
+      // Pure 1× real-time flight — WARP removed
+      this.flight.warpIdx = 0;
+    }
+
+    instantLandOnNearest() {
+      if (!this.flight.active || !this.flight.canInstantLand || !this.flight.landingTargetBody) return false;
+      const bd = this.flight.landingTargetBody;
+      const dx = this.flight.x - bd.sx;
+      const dy = this.flight.y - bd.sy;
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = dx / d;
+      const ny = dy / d;
+      this.landOnBodyFromFlight(bd, bd.sx + nx * (bd.collisionRadius + 1.1), bd.sy + ny * (bd.collisionRadius + 1.1), 0);
+      return true;
     }
 
     emergencySpaceRescue() {
@@ -3661,15 +3823,15 @@
       this.flight.coronaWarn = false;
       this.flight.maxAlt = 0;
       this.flight.liftoffGrace = 0;
+      this.flight.canInstantLand = false;
+      this.flight.landingTargetBody = null;
 
-      const stats = this.getStats();
       this.state.maxSpaceReach = Math.max(
         this.state.maxSpaceReach || 1400,
         Math.hypot(body.sx - Space.EARTH_SX, body.sy - Space.EARTH_SY) + body.radius * 2
       );
       this.expandSpaceVisitedBounds(body.sx, body.sy, Math.max(1200, body.radius * 1.35));
 
-      // Fall/crash damage disabled for now — always land safely with 0 hull damage
       sound.playLandingSafe();
       if (body.id !== prevBodyId || peakAlt >= 25) {
         this.toast(`🛬 Landed on ${body.name}!`, `Graceful touchdown (${impactSpd.toFixed(1)} blk/s)! Gravity: ${body.g0}g`, "good", 5500);
@@ -3680,13 +3842,11 @@
       let dx = ux - body.sx;
       let dy = uy - body.sy;
       const dist = Math.hypot(dx, dy) || 1;
-      // Place rig 1 tile outside the circular perimeter at approach angle (and snap to top pad if Earth North!)
-      let lc = Math.round(cx + (dx / dist) * (body.collisionRadius + 1.1));
-      let lr = Math.round(cy + (dy / dist) * (body.collisionRadius + 1.1));
+      let lc = Math.round(cx + (dx / dist) * (body.collisionRadius + 0.45));
+      let lr = Math.round(cy + (dy / dist) * (body.collisionRadius + 0.45));
       if (body.id === "earth" && lc >= 1 && lc <= GRID_COLS - 2 && lr <= 0) {
         lr = -1;
       }
-      // Step outward if landed inside a solid tile
       for (let k = 0; k < 5; k++) {
         if (this.getActiveTile(lc, lr, body.id).type === TILE.EMPTY) break;
         lc = Math.round(lc + dx / dist);
@@ -3699,7 +3859,6 @@
       if (firstVisit) this.state.visitedBodies.push(body.id);
 
       if (body.id !== "earth") {
-        // Deploy walkable cosmic Surface Teleport Gate RIGHT ON (lc, lr) so left/right movement passes freely over it!
         if (!Array.isArray(this.state.bodyTeleports)) this.state.bodyTeleports = [];
         let existingTp = this.state.bodyTeleports.find((t) => t.bodyId === body.id);
         if (!existingTp) {
@@ -3720,6 +3879,7 @@
           existingTp.padR = existingTp.r;
           this.setActiveTile(existingTp.c, existingTp.r, TILE.TELEPORT, 100 + body.idx, body.id);
         }
+        this.recordLastTeleport(body.id, existingTp ? existingTp.c : lc, existingTp ? existingTp.r : lr, `${body.name} Surface Gate`, `body:${body.id}`);
         if (firstVisit) {
           this.toast(
             `🔭 ${body.name.toUpperCase()} UNLOCKED!`,
@@ -3730,11 +3890,35 @@
         }
       }
 
+      const prePx = (cx + (ux - body.sx) + 0.5) * TILE_SIZE;
+      const prePy = (cy + (uy - body.sy) + 0.5) * TILE_SIZE;
+      const endPx = (lc + 0.5) * TILE_SIZE;
+      const endPy = (lr + 1) * TILE_SIZE;
       this.player.col = lc;
       this.player.row = lr;
-      this.player.x = (lc + 0.5) * TILE_SIZE;
-      this.player.y = (lr + 1) * TILE_SIZE;
-      this.player.step = null;
+      const settleDist = Math.hypot(endPx - prePx, endPy - prePy);
+      if (impactSpd > 0 && settleDist > 2 && settleDist <= TILE_SIZE * 3) {
+        this.player.x = prePx;
+        this.player.y = prePy;
+        this.player.step = {
+          startX: prePx,
+          startY: prePy,
+          endX: endPx,
+          endY: endPy,
+          targetCol: lc,
+          targetRow: lr,
+          dir: "down",
+          isDig: false,
+          progress: 0,
+          duration: 0.12,
+          fuelCost: 0,
+        };
+      } else {
+        this.player.x = endPx;
+        this.player.y = endPy;
+        this.player.step = null;
+      }
+      this.landingSettleTimer = 0.12;
       this.worldZoom = this.getTargetWorldZoom();
       const viewW = this.canvas.width / this.worldZoom;
       const viewH = this.canvas.height / this.worldZoom;
@@ -3760,7 +3944,8 @@
 
     updateSpaceFlight(dt, stats) {
       const f = this.flight;
-      const thrustAccel = stats.thrust || 19.5;
+      f.warpIdx = 0;
+      const thrustAccel = stats.thrust || 6.04;
       const inUp = !!(this.keys["KeyW"] || this.keys["ArrowUp"]);
       const inDown = !!(this.keys["KeyS"] || this.keys["ArrowDown"]);
       const inLeft = !!(this.keys["KeyA"] || this.keys["ArrowLeft"]);
@@ -3775,24 +3960,14 @@
       if (inLeft && !inRight) f.facing = -1;
       else if (inRight && !inLeft) f.facing = 1;
 
-      // Enforce campaign Warp cap & auto-step-down near planets / Sun Corona
-      const maxWarpAllowed = this.getMaxWarpIdx();
-      if (f.warpIdx > maxWarpAllowed) f.warpIdx = maxWarpAllowed;
       const hasSolarProtection = !!(stats.solarShield && stats.solarHull);
       const ndx = nearest.sx - f.x;
       const ndy = nearest.sy - f.y;
       const nDist = Math.hypot(ndx, ndy) || 1;
       const inwardVel = (f.vx * ndx + f.vy * ndy) / nDist;
-      const approachThresh = Math.max(1800, nearest.radius * 0.45);
-      const distSun = Math.hypot(f.x, f.y);
-      const safeDistCheck = Math.max(100, gInfo0.nearestSurfaceDist);
-      while (f.warpIdx > 0 && (Space.WARP_STEPS[f.warpIdx] || 1) * dt * Math.max(1, spd) > 0.25 * safeDistCheck) {
-        f.warpIdx--;
-      }
-      if (f.warpIdx > 0 && ((gInfo0.nearestSurfaceDist < approachThresh && inwardVel > 1.5) || (distSun < 320000 && !hasSolarProtection))) {
-        f.warpIdx = 0;
-        this.toast("⏩ WARP DROPPED TO 1×", `Approaching ${distSun < 320000 ? "Solar Corona" : nearest.name}! Ready to brake.`, "warn", 3200);
-      }
+      const approachWindow = Math.max(2200, nearest.radius * 1.8);
+      f.canInstantLand = f.liftoffGrace <= 0 && gInfo0.nearestSurfaceDist <= approachWindow && inwardVel >= -0.5;
+      f.landingTargetBody = f.canInstantLand ? nearest : null;
 
       this.state.maxSpaceReach = Math.max(
         this.state.maxSpaceReach || 1400,
@@ -3806,11 +3981,9 @@
       if (wantThrust) {
         if (inSpace) {
           if (inwardVel > 1.5 && spd > 2.0) {
-            // Falling inward toward nearest body: smart retro-brake opposing velocity vector
             tx = -f.vx / spd;
             ty = -f.vy / spd;
           } else {
-            // Liftoff / ascent / escape burn: always push directly AWAY from nearest body center (no speed cap!)
             tx = -ndx / nDist;
             ty = -ndy / nDist;
           }
@@ -3832,12 +4005,17 @@
         f.thrusting = false;
       }
 
-      const warpMult = Space.WARP_STEPS[f.warpIdx] || 1;
-      const totalSimDt = dt * (f.thrusting ? Math.min(25, warpMult) : warpMult);
-      const substeps = Math.min(28, Math.max(1, Math.ceil(totalSimDt / 0.05)));
+      // Smooth altitude throttle for high-thrust interplanetary drives (E4..E7) while keeping E0..E3 untouched!
+      const liftFloor = Math.max(10, gInfo0.gMag * 1.5);
+      const effThrust = thrustAccel > liftFloor
+        ? Math.min(thrustAccel, liftFloor + Math.max(0, gInfo0.nearestSurfaceDist) * 0.12)
+        : thrustAccel;
+
+      // Pure 1× real-time flight simulation
+      const totalSimDt = Math.min(0.05, Math.max(0.001, dt));
+      const substeps = Math.min(12, Math.max(1, Math.ceil(totalSimDt / 0.016)));
       const subDt = totalSimDt / substeps;
 
-      // Warp-consistent Space Fuel burn: fuel strictly equals real thrust burn-seconds regardless of warp!
       const burnRate = Space.SPACE_FUEL_BURN_RATE || 40;
       const availSimSec = (this.state.spaceFuel || 0) / burnRate;
       const thrustSimSec = f.thrusting ? Math.min(totalSimDt, availSimSec) : 0;
@@ -3853,8 +4031,8 @@
       for (let s = 0; s < substeps; s++) {
         curG = Space.computeSpaceGravity(f.x, f.y);
         const stepThrustFrac = f.thrusting ? Math.max(0, Math.min(1, (thrustSimSec - s * subDt) / subDt)) : 0;
-        const ax = curG.gx + tx * thrustAccel * stepThrustFrac;
-        const ay = curG.gy + ty * thrustAccel * stepThrustFrac;
+        const ax = curG.gx + tx * effThrust * stepThrustFrac;
+        const ay = curG.gy + ty * effThrust * stepThrustFrac;
         f.vx += ax * subDt;
         f.vy += ay * subDt;
 
@@ -3867,7 +4045,7 @@
         const aInward = (f.vx * adx + f.vy * ady) / aDist;
         const thrustInward = f.thrusting && ((tx * adx + ty * ady) / aDist) > 0.25;
         if (f.liftoffGrace <= 0 && aAlt < Math.max(600, bd0.radius * 0.8) && aInward > 0 && !thrustInward) {
-          const targetInward = Math.max(10, Math.min(35, aAlt * 0.14));
+          const targetInward = Math.max(8, Math.min(35, aAlt * 0.14));
           if (aInward > targetInward) {
             const damp = (aInward - targetInward) * Math.min(1, subDt * 6.5);
             f.vx -= (adx / aDist) * damp;
@@ -3878,7 +4056,6 @@
         f.x += f.vx * subDt;
         f.y += f.vy * subDt;
 
-        // Touchdown collision check inside substep (ignore during brief liftoff grace or while climbing outward)
         const bd = curG.nearestBody;
         const dxB = f.x - bd.sx;
         const dyB = f.y - bd.sy;
@@ -3891,10 +4068,9 @@
         }
       }
 
-      // Fall/crash damage disabled for now — suppress misleading crash warning banner
       f.crashWarn = null;
 
-      // Swept segment Solar Corona check (prevents tunneling past the Sun at high warp!)
+      // Swept segment Solar Corona check
       const segX = f.x - prevX;
       const segY = f.y - prevY;
       const segLenSq = segX * segX + segY * segY;
@@ -3903,7 +4079,6 @@
       const cY = prevY + segY * tClose;
       const dSunClosest = Math.hypot(cX, cY);
       if (dSunClosest <= 320000 && !hasSolarProtection) {
-        f.warpIdx = 0;
         f.coronaWarn = true;
         if (Math.hypot(f.x, f.y) < 125000) {
           const clDist = Math.max(1, Math.hypot(cX, cY));
@@ -4019,15 +4194,16 @@
           }
         }
       } else if (activeBody.id === "sun") {
-        // Warm fiery solar sky bands starting inside collisionRadius - 2 so there is ZERO dark horizon seam
-        this.drawRadialSkyBands(ctx, 0, 0, activeBody.collisionRadius, cx, cy, viewW, viewH, [
-          { off: -2, thick: 4, col: "#f59e0b" },
+        // Warm fiery solar sky bands starting inside collisionRadius - 3 centered on tile (0.5, 0.5)
+        this.drawRadialSkyBands(ctx, 0.5, 0.5, activeBody.collisionRadius, cx, cy, viewW, viewH, [
+          { off: -3, thick: 5, col: "#f59e0b" },
           { off: 2, thick: 12, col: "rgba(234, 88, 12, 0.72)" },
           { off: 14, thick: 22, col: "rgba(154, 52, 18, 0.36)" },
         ]);
       } else if (activeBody.id !== "earth" && activeBody.atmoColor) {
-        this.drawRadialSkyBands(ctx, 0, 0, activeBody.collisionRadius, cx, cy, viewW, viewH, [
-          { off: 0, thick: Math.max(2, activeBody.radius * 0.04), col: activeBody.atmoColor },
+        // Flush radial atmosphere bands overlapping solid crust (off: -3) -> ZERO dark space strip!
+        this.drawRadialSkyBands(ctx, 0.5, 0.5, activeBody.collisionRadius, cx, cy, viewW, viewH, [
+          { off: -3, thick: Math.max(5, activeBody.radius * 0.04 + 3), col: activeBody.atmoColor },
           { off: Math.max(2, activeBody.radius * 0.04), thick: Math.max(2, activeBody.radius * 0.05), col: activeBody.atmoColor },
         ]);
       } else if (activeBody.id === "earth") {
@@ -4260,7 +4436,8 @@
       }
       ctx.globalAlpha = 1;
 
-      ctx.font = 'bold 14px "Courier New", monospace';
+      const floatFontPx = Math.max(12, Math.min(34, Math.round(13 / Math.max(0.32, z))));
+      ctx.font = `bold ${floatFontPx}px "Courier New", monospace`;
       ctx.textAlign = "center";
       for (let i = 0; i < this.floatingTexts.length; i++) {
         const f = this.floatingTexts[i];
@@ -4434,43 +4611,28 @@
       const uOutY = nDist > 0.001 ? nDy / nDist : -1;
       const alt = Math.max(0, nDist - (nearest.collisionRadius + 0.2));
 
-      // Hard maximum zoom-out floor: Earth diameter = 66% of viewport (never shrinks planets to tiny 4px dots!)
+      // Bullet #23: True monotonic 4-block-gap approach camera on ALL worlds!
+      // Constant deep-space scale until alt <= altLock, then gap stays locked at EXACTLY 4 surface blocks while magnifying to 1:1.
       const earthOrbitalPx = (0.33 * minDim) / Space.EARTH_R;
       const bodyOrbitalPx = (0.33 * minDim) / Math.max(15, nearest.radius);
+      const spacePx = Math.min(earthOrbitalPx, bodyOrbitalPx);
       const lockAlt = 4.0;
-      const startGapPx = lockAlt * baseTilePx;
-      const maxFitGapPx = Math.max(48, (H - 172) - 0.66 * minDim);
-      const endGapPx = Math.min(startGapPx, maxFitGapPx);
-      const altOrbital = endGapPx / bodyOrbitalPx;
+      const altLock = (lockAlt * baseTilePx) / Math.max(1e-6, spacePx);
 
-      let pxPerBlk = baseTilePx;
-      if (alt > lockAlt && alt <= altOrbital) {
-        // Phase 2: keep the planet anchored right below the rig (~4-block gap) while smoothly zooming out to 66%
-        const u = (alt - lockAlt) / Math.max(1, altOrbital - lockAlt);
-        const desiredGapPx = startGapPx + (endGapPx - startGapPx) * (u * u);
-        pxPerBlk = Math.max(bodyOrbitalPx, Math.min(baseTilePx, desiredGapPx / alt));
-      } else if (alt > altOrbital) {
-        // Phase 3: fly away freely while holding the 66%-Earth maximum zoom-out floor!
-        if (nearest.id === "earth") {
-          pxPerBlk = earthOrbitalPx;
-        } else if (nearest.radius < Space.EARTH_R) {
-          const et = Math.max(0, Math.min(1, (alt - altOrbital) / Math.max(1, nearest.radius * 4)));
-          const sm = et * et * (3 - 2 * et);
-          pxPerBlk = bodyOrbitalPx + (earthOrbitalPx - bodyOrbitalPx) * sm;
-        } else {
-          const gt = Math.max(0, Math.min(1, (alt - (altOrbital + nearest.radius * 3)) / Math.max(1, nearest.radius * 5)));
-          const sm = gt * gt * (3 - 2 * gt);
-          pxPerBlk = bodyOrbitalPx + (earthOrbitalPx - bodyOrbitalPx) * sm;
-        }
+      let pxPerBlk = spacePx;
+      if (alt <= lockAlt) {
+        pxPerBlk = baseTilePx;
+      } else if (alt < altLock) {
+        pxPerBlk = Math.max(spacePx, Math.min(baseTilePx, (lockAlt * baseTilePx) / alt));
+      } else {
+        pxPerBlk = spacePx;
       }
-      pxPerBlk = Math.max(Math.min(earthOrbitalPx, bodyOrbitalPx), Math.min(baseTilePx, pxPerBlk));
+      pxPerBlk = Math.max(spacePx, Math.min(baseTilePx, pxPerBlk));
 
       const tileAlpha = Math.max(0, Math.min(1, (pxPerBlk - 8) / 5));
       const prNearest = nearest.radius * pxPerBlk;
-      // Rotating 2D pixel globe fades smoothly in before reaching 66% screen diameter
       const bodyGlobeFade = Math.max(0, Math.min(1, (minDim * 0.65 - prNearest) / (minDim * 0.29)));
 
-      // Rapid multi-stop Earth sky color darkening based strictly on altitude above Earth
       const earthDist = Math.hypot(f.x - Space.EARTH_SX, f.y - Space.EARTH_SY);
       const earthAlt = Math.max(0, earthDist - Space.EARTH_SOLID_R);
       const lerpRgb = (a, b, t) => [
@@ -4519,24 +4681,9 @@
         ctx.restore();
       }
 
-      // Smooth 3-phase rig camera anchor: ground -> 66% planet framing -> centered open-space flight
-      const neutralX = W * 0.5;
-      const neutralY = H * (0.5 + 0.02 * tileAlpha) - 0.5 * pxPerBlk * tileAlpha;
-      const logSpan = Math.max(0.001, Math.log(baseTilePx / bodyOrbitalPx));
-      const zoomTRaw = Math.max(0, Math.min(1, Math.log(baseTilePx / Math.max(bodyOrbitalPx, pxPerBlk)) / logSpan));
-      const zoomT = zoomTRaw * zoomTRaw * (3 - 2 * zoomTRaw);
-      const awayRaw = alt <= altOrbital ? 1.0 : Math.max(0, Math.min(1, 1 - (alt - altOrbital) / Math.max(1, nearest.radius * 1.4)));
-      const awayT = awayRaw * awayRaw * (3 - 2 * awayRaw);
-      const frameW = zoomT * awayT;
-
-      const desiredRigDist = prNearest + alt * pxPerBlk;
-      const pCenterX = W * 0.5 - uOutX * Math.min(desiredRigDist * 0.48, minDim * 0.34);
-      const pCenterY = H * 0.52 + 24 * Math.max(0, -uOutY) - uOutY * Math.min(desiredRigDist * 0.48, minDim * 0.34);
-      const orbitRigX = Math.max(56, Math.min(W - 56, pCenterX + uOutX * desiredRigDist));
-      const orbitRigY = Math.max(156, Math.min(H - 86, pCenterY + uOutY * desiredRigDist));
-
-      const midX = neutralX + (orbitRigX - neutralX) * frameW;
-      const midY = neutralY + (orbitRigY - neutralY) * frameW;
+      // Rig stays steadily anchored matching surface walking camera (zero sudden camera jumps!)
+      const midX = W * 0.5;
+      const midY = H * 0.52 - 0.5 * pxPerBlk;
 
       // 1. Render curved planetary horizons & distant Solar System bodies
       for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
@@ -5707,19 +5854,21 @@
     }
 
     getSparseChunkCache(body) {
+      if (!(this._chunkListCache instanceof Map)) this._chunkListCache = new Map();
       const cacheVer = `${this._spaceExploreVersion}|${this._spaceEditsVersion}`;
-      if (this._chunkListCache && this._chunkListCache.bodyId === body.id && this._chunkListCache.version === cacheVer) {
-        return this._chunkListCache.entries;
+      const existing = this._chunkListCache.get(body.id);
+      if (existing && existing.version === cacheVer) {
+        this._chunkListCache.delete(body.id);
+        this._chunkListCache.set(body.id, existing);
+        return existing.entries;
+      }
+      if (this._chunkListCache.size >= 8) {
+        const oldestKey = this._chunkListCache.keys().next().value;
+        if (oldestKey !== undefined) this._chunkListCache.delete(oldestKey);
       }
       const chunks = this.state.exploredChunks && this.state.exploredChunks[body.id];
       const entries = [];
       if (chunks) {
-        const mantleHex = (body.mantleColor || "#334155").replace("#", "");
-        const crustHex = (body.crustColor || "#64748b").replace("#", "");
-        const mN = parseInt(mantleHex, 16) || 0x334155;
-        const cN = parseInt(crustHex, 16) || 0x64748b;
-        const mRgb = [(mN >> 16) & 255, (mN >> 8) & 255, mN & 255];
-        const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
         const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
         const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
         const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
@@ -5777,12 +5926,11 @@
             } else if (body.id === "earth") {
               const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
               rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2]; pv = 1;
-            } else if (t.sub >= 10) {
-              rr = 24; gg = 24; bb = 42; pv = 1;
-            } else if (t.sub >= 5) {
-              rr = mRgb[0]; gg = mRgb[1]; bb = mRgb[2]; pv = 1;
             } else {
-              rr = cRgb[0]; gg = cRgb[1]; bb = cRgb[2]; pv = 1;
+              const dPct = Math.max(0, Math.min(1, (body.radius - dist) / Math.max(1, body.radius)));
+              const hex = Space.getBodyLayerInfo(body, dPct, this.world.seed).color.replace("#", "");
+              const n = parseInt(hex, 16) || 0x475569;
+              rr = (n >> 16) & 255; gg = (n >> 8) & 255; bb = n & 255; pv = 1;
             }
             const o = bit * 4;
             colors[o] = rr; colors[o + 1] = gg; colors[o + 2] = bb; colors[o + 3] = 255;
@@ -5791,7 +5939,7 @@
           entries.push({ chC, chR, baseC, baseR, lo, hi, colors, prios, ores });
         }
       }
-      this._chunkListCache = { bodyId: body.id, version: cacheVer, entries };
+      this._chunkListCache.set(body.id, { version: cacheVer, entries });
       return entries;
     }
 
@@ -5838,7 +5986,7 @@
         data.fill(0);
         prio.fill(0);
         const ores = [];
-        const sz = zoom >= 1.0 ? Math.ceil(zoom) : 1;
+        const sz = zoom >= 1.0 ? Math.ceil(zoom) : zoom < 0.2 ? 2 : 1;
         const oxBase = midX - frameX;
         const oyBase = midY - frameY;
 
@@ -6325,6 +6473,12 @@
                 const toY = (r) => midY + (r - rCenter) * zoom;
                 this.drawMapSurfaceOverlay(ctx, toX(startC), toY(startR), startC, endC, startR, endR, zoom, true);
               }
+              // Bullet #5: Always keep planet perimeter circle visible even at high zoom (>= 3.0 px/blk)!
+              ctx.beginPath();
+              ctx.arc(rx, ry, Math.max(2, pr), 0, Math.PI * 2);
+              ctx.strokeStyle = b.id === "earth" ? "rgba(34, 197, 94, 0.55)" : "rgba(203, 213, 225, 0.58)";
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
               ctx.restore();
             } else {
               this.renderSparseDiscoveredBodyMap(ctx, b, rx, ry, zoom, frameX, frameY, frameW, frameH, midX, midY, ls.detailAlpha);
@@ -6396,9 +6550,56 @@
         frameX + 12,
         footY
       );
+      this.drawFullMapScaleBar(ctx, frameX + frameW - 14, footY - 22, zoom);
       ctx.textAlign = "right";
       ctx.fillStyle = "#7dd3fc";
       ctx.fillText(`Zoom: ${zoom >= 0.1 ? zoom.toFixed(2) : zoom.toFixed(5)} px/blk · Wheel/+/− Zoom · Drag/WASD Pan`, frameX + frameW - 12, footY);
+      ctx.restore();
+    }
+
+    drawFullMapScaleBar(ctx, rightX, bottomY, pxPerBlk) {
+      if (!pxPerBlk || pxPerBlk <= 0) return;
+      const metersPerPx = METERS_PER_ROW / pxPerBlk;
+      const targetMaxPx = 120;
+      const targetMinPx = 44;
+      const maxMeters = targetMaxPx * metersPerPx;
+      const exp = Math.floor(Math.log10(Math.max(0.01, maxMeters)));
+      let niceM = Math.pow(10, exp);
+      const candidates = [1, 2, 5, 10];
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const val = candidates[i] * Math.pow(10, exp);
+        const px = val / metersPerPx;
+        if (px <= targetMaxPx && px >= targetMinPx * 0.6) {
+          niceM = val;
+          break;
+        }
+      }
+      const barPx = Math.max(24, Math.min(140, Math.round(niceM / metersPerPx)));
+      let label;
+      if (niceM >= 14959787000) label = `${(niceM / 149597871000).toFixed(niceM >= 149597871000 ? 1 : 2)} AU`;
+      else if (niceM >= 1e9) label = `${(niceM / 1e9).toFixed(niceM >= 1e10 ? 0 : 1)}M km`;
+      else if (niceM >= 1e6) label = `${(niceM / 1e6).toFixed(niceM >= 1e7 ? 0 : 1)}k km`;
+      else if (niceM >= 1000) label = `${(niceM / 1000).toFixed(niceM >= 10000 ? 0 : 1)} km`;
+      else label = `${Math.round(niceM)} m`;
+
+      const x0 = Math.round(rightX - barPx);
+      const x1 = Math.round(rightX);
+      const y = Math.round(bottomY);
+      ctx.save();
+      ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
+      ctx.fillRect(x0 - 8, y - 20, barPx + 16, 24);
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x0, y - 5);
+      ctx.lineTo(x0, y);
+      ctx.lineTo(x1, y);
+      ctx.lineTo(x1, y - 5);
+      ctx.stroke();
+      ctx.font = 'bold 10px "Courier New", monospace';
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(label, x1, y - 7);
       ctx.restore();
     }
 
@@ -6628,6 +6829,7 @@
         frameX + 12,
         footY
       );
+      this.drawFullMapScaleBar(ctx, frameX + frameW - 14, footY - 22, cellPx);
       ctx.textAlign = "right";
       ctx.fillStyle = "#7dd3fc";
       ctx.fillText(
