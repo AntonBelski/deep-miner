@@ -2,6 +2,7 @@
   "use strict";
 
   const C = window.MinerApp.Config;
+  if (window.__MINER_REDIRECTING_V1 || C.IS_V1_TEST_MODE) return;
   const sound = window.MinerApp.soundEngine;
   const MinerGame = window.MinerApp.MinerGame;
   const Ach = window.MinerApp.Achievements;
@@ -11,7 +12,9 @@
     TILE_SIZE,
     METERS_PER_ROW,
     API_BASE,
+    IS_LOCALHOST,
     IS_TEST_MODE,
+    TEST_DEFAULT_CASH,
     MINERALS,
     UPGRADE_TRACKS,
     CONSUMABLES,
@@ -78,6 +81,7 @@
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
     saveBadge: document.getElementById("hud-save-badge"),
+    testAddCash: document.getElementById("btn-test-add-cash"),
     spaceHud: document.getElementById("space-hud"),
     shBody: document.getElementById("sh-body"),
     shAlt: document.getElementById("sh-alt"),
@@ -362,9 +366,9 @@
           HUD.shRescue.classList.toggle("hidden", (st.spaceFuel || 0) > 0.1);
         }
         let alertTxt = "";
-        if (game.flight.coronaWarn) {
-          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD OR RETREAT!";
-        } else if (game.flight.crashWarn) {
+        if (game.flight.active && game.flight.coronaWarn && !(stats.solarShield && stats.solarHull)) {
+          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD & SOLAR FRAME OR RETREAT!";
+        } else if (game.flight.active && game.flight.crashWarn) {
           alertTxt = `⚠️ APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
         }
         HUD.spaceAlert.classList.toggle("hidden", !alertTxt);
@@ -401,7 +405,9 @@
     }
     if (b.id === "teleport") {
       if (game.state.currentBodyId !== "earth") {
-        el.textContent = `🌀 [E / ENTER] ${b.label} — Fast Travel Network (ENTER → Earth Surface)`;
+        const isCosmicUnder = !!(b.gateId && b.gateId.startsWith("cosmic:") && !b.gateId.includes("_surf_"));
+        const destHint = isCosmicUnder ? `${game.getActiveBody().name} Surface Gate` : "Earth Surface";
+        el.textContent = `🌀 [E / ENTER] ${b.label} — Fast Travel Network (ENTER → ${destHint})`;
         el.classList.remove("hidden");
         return;
       }
@@ -413,15 +419,15 @@
       const nodes = game.getAvailableTeleportNodes();
       const moonGate = nodes.find((n) => n.id === "body:moon");
       const underground = nodes
-        .filter((n) => !n.isSurface)
+        .filter((n) => (n.bodyId || "earth") === "earth" && !n.isSurface)
         .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
       let hint = "Fast Travel Network (0 Underground Gates Found)";
-      if (moonGate) {
-        hint = `Warp Hub (ENTER → ${moonGate.name})`;
-      } else if (underground.length === 1) {
+      if (underground.length === 1) {
         hint = `Instant Warp → ${underground[0].name}`;
       } else if (underground.length >= 2) {
         hint = `Warp Hub (ENTER → Deepest: ${underground[0].name})`;
+      } else if (moonGate) {
+        hint = `Warp Hub (ENTER → ${moonGate.name})`;
       }
       el.textContent = `🌀 [E / ENTER] ${b.label} — ${hint}`;
       el.classList.remove("hidden");
@@ -1199,7 +1205,10 @@
       const activeBody = game.getActiveBody();
       const curId = game.player.nearBuilding?.gateId || (game.state.currentBodyId !== "earth" ? `body:${game.state.currentBodyId}` : game.player.row === -1 ? "surface" : "surface");
       const nodes = game.getAvailableTeleportNodes();
-      const curNode = nodes.find((n) => n.id === curId) || nodes[0];
+      const curNode =
+        nodes.find((n) => n.id === curId) ||
+        (activeBody.id !== "earth" ? nodes.find((n) => n.id === `body:${activeBody.id}`) : null) ||
+        nodes[0];
       const pr = Math.max(0, game.player.row);
       const pc = game.player.col;
 
@@ -1242,11 +1251,21 @@
           (a.row - b.row) ||
           (a.col - b.col);
 
-        const hasMoonPortal = discoveredBodySet.has("moon");
+        // Bullet #27: Inspecting ANY visited body shows ALL its discovered gates (surface + underground), even from Earth!
+        const isAtNonEarthSurface =
+          inspectedBody.id !== "earth" &&
+          (curId === `body:${inspectedBody.id}` || (curId.startsWith(`cosmic:${inspectedBody.id}:`) && curId.includes("_surf_")));
         const gateOthers = nodes
           .filter((n) => {
             if (n.id === curId) return false;
-            if (n.isSpaceGate) return inspectedBody.id === "earth" && curId === "surface" && n.id === "body:moon" && hasMoonPortal;
+            if (n.isSpaceGate) {
+              if (inspectedBody.id === "earth") return curId === "surface" && discoveredBodySet.has(n.bodyId);
+              if (isAtNonEarthSurface && curNode && n.col === curNode.col && n.row === curNode.row) return false;
+              return n.bodyId === inspectedBody.id && discoveredBodySet.has(n.bodyId);
+            }
+            if (isAtNonEarthSurface && n.id === "surface") {
+              return true;
+            }
             return (n.bodyId || "earth") === inspectedBody.id;
           })
           .sort(sortVisualTopBottom);
@@ -1258,17 +1277,25 @@
         let defaultIdx = 0;
         if (tpMapViewMode === "gates") {
           if (inspectedBody.id === "earth" && curId === "surface") {
-            const moonIdx = gateOthers.findIndex((n) => n.id === "body:moon");
-            if (moonIdx !== -1) defaultIdx = moonIdx;
-            else {
-              for (let i = 1; i < gateOthers.length; i++) {
-                const cur = gateOthers[i];
-                const best = gateOthers[defaultIdx];
+            // Bullet #1: ALWAYS default to deepest Earth gate (Core Gate #5), never Moon!
+            let bestIdx = -1;
+            for (let i = 0; i < gateOthers.length; i++) {
+              const cur = gateOthers[i];
+              if (cur.isSpaceGate) continue;
+              if (bestIdx === -1) {
+                bestIdx = i;
+              } else {
+                const best = gateOthers[bestIdx];
                 if ((cur.coreDepthM || 0) > (best.coreDepthM || 0) || ((cur.coreDepthM || 0) === (best.coreDepthM || 0) && cur.index < best.index)) {
-                  defaultIdx = i;
+                  bestIdx = i;
                 }
               }
             }
+            defaultIdx = bestIdx !== -1 ? bestIdx : 0;
+          } else if (isAtNonEarthSurface) {
+            // From non-Earth Surface Gate, default destination is Earth Surface Hub
+            const earthIdx = gateOthers.findIndex((n) => n.id === "surface");
+            defaultIdx = earthIdx !== -1 ? earthIdx : 0;
           } else {
             const surfIdx = gateOthers.findIndex((n) => n.isSurface && (n.bodyId || "earth") === inspectedBody.id);
             defaultIdx = surfIdx !== -1 ? surfIdx : 0;
@@ -1409,6 +1436,7 @@
         const zoomOutBtn = document.getElementById("tp-view-zoom-out");
         if (zoomOutBtn) {
           zoomOutBtn.onclick = () => {
+            sound.playUiZoom?.(true);
             tpSelectedIdx = -1;
             if (tpMapViewMode === "gates") {
               tpMapViewMode = canZoomOutToPlanet ? "planet" : "system";
@@ -1421,6 +1449,7 @@
         const backBtn = document.getElementById("tp-view-back");
         if (backBtn) {
           backBtn.onclick = () => {
+            sound.playUiZoom?.(false);
             tpSelectedIdx = -1;
             if (tpMapViewMode === "system") {
               tpMapViewMode = canZoomOutToPlanet ? "planet" : "gates";
@@ -1657,20 +1686,24 @@
           e.preventDefault();
           if (e.deltaY > 0) {
             if (tpMapViewMode === "gates" && (canZoomOutToPlanet || canZoomOutToSystem)) {
+              sound.playUiZoom?.(true);
               tpSelectedIdx = -1;
               tpMapViewMode = canZoomOutToPlanet ? "planet" : "system";
               renderBuildingModal();
             } else if (tpMapViewMode === "planet" && canZoomOutToSystem) {
+              sound.playUiZoom?.(true);
               tpSelectedIdx = -1;
               tpMapViewMode = "system";
               renderBuildingModal();
             }
           } else if (e.deltaY < 0) {
             if (tpMapViewMode === "system") {
+              sound.playUiZoom?.(false);
               tpSelectedIdx = -1;
               tpMapViewMode = canZoomOutToPlanet ? "planet" : "gates";
               renderBuildingModal();
             } else if (tpMapViewMode === "planet") {
+              sound.playUiZoom?.(false);
               tpSelectedIdx = -1;
               tpMapViewMode = "gates";
               renderBuildingModal();
@@ -1713,11 +1746,13 @@
           }
           if (!found) return;
           if (found.kind === "body") {
+            sound.playUiZoom?.(false);
             tpMapBodyId = found.bodyId;
             tpSelectedIdx = -1;
             tpMapViewMode = tpMapViewMode === "system" && canZoomOutToPlanet ? "planet" : "gates";
             renderBuildingModal();
           } else if (found.kind === "gate" && found.otherIdx >= 0) {
+            sound.playUiTick?.(1.0);
             tpSelectedIdx = found.otherIdx;
             stepTeleportSelection(0, true);
           }
@@ -1744,6 +1779,7 @@
 
         bldBody.querySelectorAll("[data-tp-open-body]").forEach((btn) => {
           btn.onclick = () => {
+            sound.playUiZoom?.(false);
             tpMapBodyId = btn.dataset.tpOpenBody;
             tpSelectedIdx = -1;
             tpMapViewMode = "gates";
@@ -1752,6 +1788,7 @@
         });
         bldBody.querySelectorAll("[data-tp-open-planet]").forEach((btn) => {
           btn.onclick = () => {
+            sound.playUiZoom?.(false);
             tpMapBodyId = btn.dataset.tpOpenPlanet;
             tpSelectedIdx = -1;
             const pMoons = Space.SOLAR_BODIES.filter((m) => m.parentId === tpMapBodyId && discoveredBodySet.has(m.id));
@@ -1861,6 +1898,7 @@
           if (e.target.closest("[data-tp-dest]")) return;
           const targetIdx = Number(card.dataset.tpIdx) || 0;
           if (targetIdx !== tpSelectedIdx) {
+            sound.playUiTick?.(1.0);
             tpSelectedIdx = targetIdx;
             stepTeleportSelection(0, false);
           }
@@ -2064,6 +2102,7 @@
     if (target) {
       const nextIdx = list.findIndex((n) => n.id === target.id);
       if (nextIdx >= 0) {
+        if (nextIdx !== tpSelectedIdx) sound.playUiTick?.(dir === "up" || dir === "left" ? 1.15 : 0.9);
         tpSelectedIdx = nextIdx;
         stepTeleportSelection(0, true);
       }
@@ -2112,12 +2151,34 @@
     wakeLoop();
   };
   game.onVictory = (info) => {
-    document.getElementById("victory-details").innerHTML = `
-      <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">🏆 Core Breaker (+$10,000,000)</span></div>
-      <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
-      <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
-      <div style="color:#94a3b8;margin-top:6px;">Every layer past 5,000m now mirrors back upward until you break out onto the reversed 10,000m Antipode Surface!</div>
-    `;
+    const modal = document.getElementById("victory-modal");
+    const badge = modal.querySelector(".title-badge");
+    const heading = modal.querySelector("h2");
+    const sub = modal.querySelector(".subtitle");
+    const btn = document.getElementById("btn-victory-continue");
+    if (info.isSunVictory) {
+      if (badge) badge.textContent = "☀️ ULTIMATE ACHIEVEMENT UNLOCKED · SOLAR CONQUEROR";
+      if (heading) heading.textContent = "SOLAR SYSTEM CONQUERED!";
+      if (sub) sub.innerHTML = `You braved the Corona, drilled straight into <strong>The Sun</strong>, and shattered its blazing star-core!`;
+      if (btn) btn.textContent = "🌌 CONTINUE EXPLORING";
+      document.getElementById("victory-details").innerHTML = `
+        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">☀️ Solar Conqueror (Endgame Complete!)</span></div>
+        <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
+        <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
+        <div style="color:#94a3b8;margin-top:6px;">Every planet, moon, and the Sun itself now bow to your rig. Keep exploring rare moon veins or upgrading your fleet!</div>
+      `;
+    } else {
+      if (badge) badge.textContent = "🏆 FINAL ACHIEVEMENT UNLOCKED · CORE BREAKER";
+      if (heading) heading.textContent = "PLANET CORE CONQUERED!";
+      if (sub) sub.innerHTML = `You shattered the blazing 5×5 heart of the planet at <strong>5,000m</strong>! Keep digging straight down past the Core to reach the reversed <strong>10,000m Antipode Surface</strong>.`;
+      if (btn) btn.textContent = "⛏️ KEEP EXPLORING (TO 10,000M)";
+      document.getElementById("victory-details").innerHTML = `
+        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">🏆 Core Breaker (+$10,000,000)</span></div>
+        <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
+        <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
+        <div style="color:#94a3b8;margin-top:6px;">Every layer past 5,000m now mirrors back upward until you break out onto the reversed 10,000m Antipode Surface!</div>
+      `;
+    }
     victoryModal.classList.remove("hidden");
     wakeLoop();
   };
@@ -2430,19 +2491,30 @@
   canvas.addEventListener("wheel", (e) => {
     if (game.mapMode !== 2 || game.paused) return;
     e.preventDefault();
-    game.applyFullMapWheel(e.deltaY, e.deltaMode);
+    const rect = canvas.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const my = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
+    game.applyFullMapWheel(e.deltaY, e.deltaMode, mx, my);
     wakeLoop();
   }, { passive: false });
 
   let fmDragMode = null; // "map" | "scrollbar" | null
   let fmLastY = 0;
   let fmLastX = 0;
+  let fmLastT = 0;
+  let fmDragVelX = 0;
+  let fmDragVelY = 0;
   canvas.addEventListener("pointerdown", (e) => {
     if (game.mapMode !== 2 || game.paused || !game._fullMapLayout) return;
     const lay = game._fullMapLayout;
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    game.fullMapDragVelX = 0;
+    game.fullMapDragVelY = 0;
+    fmDragVelX = 0;
+    fmDragVelY = 0;
+    fmLastT = performance.now();
     if (px >= lay.sbX - 4 && px <= lay.sbX + lay.sbW + 4 && py >= lay.sbY && py <= lay.sbY + lay.sbH) {
       fmDragMode = "scrollbar";
       const frac = Math.max(0, Math.min(1, (py - lay.sbY) / Math.max(1, lay.sbH)));
@@ -2461,6 +2533,8 @@
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    const nowT = performance.now();
+    const dtSec = Math.max(0.008, Math.min(0.1, (nowT - fmLastT) / 1000));
     if (fmDragMode === "scrollbar") {
       const frac = Math.max(0, Math.min(1, (py - lay.sbY) / Math.max(1, lay.sbH)));
       game.fullMapScrollRow = lay.accR0 + frac * Math.max(0, lay.maxScrollRow - lay.accR0);
@@ -2470,7 +2544,11 @@
       if (lay.isSpaceMap) {
         game.fullMapCenterUX -= dx / Math.max(1e-7, lay.cellPx);
         game.fullMapCenterUY -= dy / Math.max(1e-7, lay.cellPx);
+        game.fullMapStarOffX -= dx * 0.18;
+        game.fullMapStarOffY -= dy * 0.18;
         game.clampCircularFullMapCamera?.();
+        fmDragVelX = fmDragVelX * 0.55 + (dx / dtSec) * 0.45;
+        fmDragVelY = fmDragVelY * 0.55 + (dy / dtSec) * 0.45;
       } else {
         game.scrollFullMap(-dy / lay.cellPx);
         game.panFullMapCols(-dx / lay.cellPx);
@@ -2478,13 +2556,35 @@
     }
     fmLastX = px;
     fmLastY = py;
+    fmLastT = nowT;
     wakeLoop();
   });
   const endFmDrag = () => {
+    if (fmDragMode === "map" && game._fullMapLayout?.isSpaceMap) {
+      game.fullMapDragVelX = Math.max(-2400, Math.min(2400, fmDragVelX));
+      game.fullMapDragVelY = Math.max(-2400, Math.min(2400, fmDragVelY));
+    }
     fmDragMode = null;
   };
   canvas.addEventListener("pointerup", endFmDrag);
   canvas.addEventListener("pointercancel", endFmDrag);
+
+  if (IS_TEST_MODE && IS_LOCALHOST && HUD.testAddCash) {
+    HUD.testAddCash.classList.remove("hidden");
+    HUD.testAddCash.onclick = () => {
+      if (HUD.testAddCash.blur) HUD.testAddCash.blur();
+      sound.unlock();
+      sound.playCash();
+      game.state.money += TEST_DEFAULT_CASH;
+      game.state.maxCashHeld = Math.max(game.state.maxCashHeld || 0, game.state.money);
+      game.checkAchievements(true);
+      refreshHUD();
+      if (!buildingModal.classList.contains("hidden") && currentBuildingId) {
+        renderBuildingModal();
+      }
+      showToast("🧪 Test Cash Added", "+$50,000,000 added (isolated test mode).", "good");
+    };
+  }
 
   document.getElementById("btn-menu").onclick = () => {
     sound.unlock();

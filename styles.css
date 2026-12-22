@@ -629,10 +629,36 @@ kbd {
   box-shadow: 2px 2px 0 #020617;
 }
 
+.save-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .save-badge.test-mode {
   color: #fde047;
   background: #422006;
   border-color: #f59e0b;
+}
+
+.save-badge.test-cash-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+  color: #fde047;
+  background: #422006;
+  border-color: #f59e0b;
+}
+
+.save-badge.test-cash-btn:hover {
+  background: #713f12;
+  border-color: #fde047;
+}
+
+.save-badge.test-cash-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 #020617;
 }
 
 .hud-btn.dim {

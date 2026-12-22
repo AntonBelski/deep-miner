@@ -566,6 +566,19 @@
       const freq = 260 + ((Math.abs(charCode | 0) * 37) % 240);
       this.playTone(freq, 0.035, "square", 0.075, freq * 1.12);
     }
+
+    playUiTick(pitch = 1.0) {
+      const freq = 520 * Math.max(0.5, Math.min(2.0, pitch));
+      this.playTone(freq, 0.032, "triangle", 0.09, freq * 1.06);
+    }
+
+    playUiZoom(zoomOut = false) {
+      if (zoomOut) {
+        this.playTone(440, 0.055, "triangle", 0.09, 310);
+      } else {
+        this.playTone(340, 0.055, "triangle", 0.09, 520);
+      }
+    }
   }
 
   window.MinerApp = window.MinerApp || {};

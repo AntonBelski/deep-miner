@@ -10,8 +10,25 @@
   const BACKUP_SAVE_KEY = "deep_miner_pixel_hard_v3_backup";
   const AUDIO_PREFS_KEY = "deep_miner_audio_prefs_v1";
   const API_BASE = "https://fire-up-the-stadium-api.lego-tracker-pl.workers.dev";
-  const IS_TEST_MODE = new URLSearchParams(window.location.search).get("test") === "1";
-  const TEST_START_CASH = IS_TEST_MODE ? Math.max(0, Number(new URLSearchParams(window.location.search).get("cash")) || 0) : 0;
+  const _params = new URLSearchParams(window.location.search);
+  const _host = String(window.location.hostname || "").toLowerCase();
+  const IS_LOCALHOST =
+    _host === "localhost" ||
+    _host === "127.0.0.1" ||
+    _host === "::1" ||
+    _host === "[::1]" ||
+    _host === "0.0.0.0" ||
+    window.location.protocol === "file:" ||
+    (!_host && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|\/|$)/i.test(String(window.location.href || "")));
+  const IS_TEST_MODE = _params.get("test") === "1";
+  const IS_V1_TEST_MODE = IS_LOCALHOST && _params.get("test") === "2";
+  const TEST_DEFAULT_CASH = 50000000;
+  const _rawCash = _params.get("cash");
+  const TEST_START_CASH = IS_TEST_MODE
+    ? (_rawCash !== null && _rawCash !== ""
+        ? Math.max(0, Number(_rawCash) || 0)
+        : (IS_LOCALHOST ? TEST_DEFAULT_CASH : 0))
+    : 0;
   const TEST_DISCOVERED_TPS = IS_TEST_MODE ? Math.max(0, Math.min(9, Number(new URLSearchParams(window.location.search).get("tps")) || 0)) : 0;
   const TEST_SPACE_UNLOCKED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("space") === "1";
   const TEST_WALLE_USED = IS_TEST_MODE && new URLSearchParams(window.location.search).get("walle") === "1";
@@ -948,7 +965,10 @@
     BACKUP_SAVE_KEY,
     AUDIO_PREFS_KEY,
     API_BASE,
+    IS_LOCALHOST,
     IS_TEST_MODE,
+    IS_V1_TEST_MODE,
+    TEST_DEFAULT_CASH,
     TEST_START_CASH,
     TEST_DISCOVERED_TPS,
     TEST_START_ROW,

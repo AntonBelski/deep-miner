@@ -74,7 +74,7 @@
   ];
 
   const WIDTH_ZOOM_MAP = { 1: 48 / 48, 3: 38 / 48, 5: 30 / 48, 7: 25 / 48, 9: 21 / 48, 11: 18 / 48, 13: 16 / 48, 15: 14 / 48 };
-  const LOW_FUEL_BRACE_SEC = 0.5;
+  const LOW_FUEL_BRACE_SEC = 1.0;
   const DIG_BRACE_SEC = LOW_FUEL_BRACE_SEC;
   const EARTH_SURFACE_SKY = "#60a5fa";
   const ANTIPODE_DIALOGUES = [
@@ -110,6 +110,11 @@
       this.fullMapCenterUX = 0;
       this.fullMapCenterUY = 0;
       this.fullMapWheelVelX = 0;
+      this.fullMapStarOffX = 0;
+      this.fullMapStarOffY = 0;
+      this.fullMapDragVelX = 0;
+      this.fullMapDragVelY = 0;
+      this.lowFuelDigContinuous = false;
       this._fullMapTopPx = 64;
       this.worldZoom = 1.0;
       this.speech = { text: "", shownChars: 0, charTimer: 0, holdTimer: 0, lastIdx: -1 };
@@ -276,8 +281,12 @@
       const initTp = [];
       if (startBody !== "earth" && Space) {
         const b = Space.getBody(startBody);
-        initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: -Math.floor(Space.getBody("moon").radius) });
-        if (b && b.id !== "moon") initTp.push({ bodyId: b.id, name: b.name, c: 0, r: -Math.floor(b.radius) });
+        const moonR = -Math.floor(Space.getBody("moon").radius) - 1;
+        initTp.push({ bodyId: "moon", name: "The Moon", c: 0, r: moonR, padC: 0, padR: moonR });
+        if (b && b.id !== "moon") {
+          const bR = -Math.floor(b.radius) - 1;
+          initTp.push({ bodyId: b.id, name: b.name, c: 0, r: bR, padC: 0, padR: bR });
+        }
       }
       const spFuelCap = Space && upgrades.walleFlight >= 1 ? (Space.SPACE_FUEL_TIERS[upgrades.spaceFuel]?.maxSpaceFuel || 20) : 0;
       const fuelTier = this.getTierDef("fuel", upgrades.fuel);
@@ -499,7 +508,30 @@
 
     getTargetWorldZoom() {
       const effW = this.getEffectiveDrillWidth();
-      return WIDTH_ZOOM_MAP[effW] || Math.max(0.28, 1.0 / (1 + (effW - 1) * 0.16));
+      if (WIDTH_ZOOM_MAP[effW]) return WIDTH_ZOOM_MAP[effW];
+      return Math.max(0.12, (14 / 48) * (15 / Math.max(15, effW)));
+    }
+
+    getEffectiveMoveSpeed(body, stats) {
+      const raw = stats.moveSpeed || 1;
+      if (!body || body.id === "earth" || !Space || !Space.getMaxSpeedForBody) return raw;
+      const cap = Space.getMaxSpeedForBody(body);
+      return Math.min(raw, Math.max(cap, raw * 0.80));
+    }
+
+    getEffectiveSurfaceSpeed(body, stats) {
+      const raw = stats.surfaceSpeed || stats.moveSpeed || 1;
+      if (!body || body.id === "earth" || !Space || !Space.getMaxSpeedForBody) return raw;
+      const cap = Space.getMaxSpeedForBody(body);
+      return Math.min(raw, Math.max(cap, raw * 0.80));
+    }
+
+    getMaxWarpIdx() {
+      if (!Space || !Space.WARP_STEPS) return 0;
+      const cored = Array.isArray(this.state?.coredBodies) ? this.state.coredBodies : [];
+      if (!cored.includes("moon")) return Math.min(5, Space.WARP_STEPS.length - 1);
+      if (!cored.includes("mercury")) return Math.min(8, Space.WARP_STEPS.length - 1);
+      return Space.WARP_STEPS.length - 1;
     }
 
     getBodyQuadrant(c = this.player?.col ?? 20, r = this.player?.row ?? -1, body = this.getActiveBody()) {
@@ -725,6 +757,7 @@
       this.camX = this.player.x - this.canvas.width * 0.5;
       this.camY = startRow < 0 ? this.player.y - this.canvas.height * 0.48 : this.player.y - this.canvas.height * 0.52;
       this.lastDigAt = -999;
+      this.lowFuelDigContinuous = false;
       this.revealCurrentVision();
     }
 
@@ -760,6 +793,7 @@
       }
       this.player.pathDir = newDir;
       this.player.clearedOnPath = false;
+      this.lowFuelDigContinuous = false;
       this.player.freshPressDir = newDir;
       this.player.freshPressCol = this.player.col;
       this.player.freshPressRow = this.player.row;
@@ -804,6 +838,7 @@
     clearPathState() {
       this.player.pathDir = null;
       this.player.clearedOnPath = false;
+      this.lowFuelDigContinuous = false;
     }
 
     getStats() {
@@ -840,6 +875,7 @@
         canFly: !!walle.canFly,
         thrust: walle.canFly ? (spEng.thrust || 6.04) : 0,
         solarShield: !!cooler.solarShield,
+        solarHull: !!hull.solarHull,
         mapExtraTiles: mapRange.extraTiles,
         tpScanLevel: tpScanner.maxGate,
       };
@@ -1015,26 +1051,33 @@
           bodyId: bt.bodyId,
         });
       }
-      // Include discovered 4-axis underground gates on current non-Earth body
-      const activeBody = this.getActiveBody();
-      if (activeBody.id !== "earth" && Space) {
-        const bodyDisc = (this.state.discoveredCosmicTeleports && this.state.discoveredCosmicTeleports[activeBody.id]) || [];
-        const axisTps = Space.getBodyAxisTeleports(activeBody, this.world.seed);
-        for (let i = 0; i < axisTps.length; i++) {
-          const ct = axisTps[i];
-          if (bodyDisc.includes(ct.id)) {
-            nodes.push({
-              id: `cosmic:${activeBody.id}:${ct.id}`,
-              name: ct.name,
-              depthM: ct.depthM,
-              coreDepthM: ct.depthM,
-              col: ct.col,
-              row: ct.row,
-              index: 200 + ct.index,
-              tier: ct.tier,
-              isSurface: false,
-              bodyId: activeBody.id,
-            });
+      // Include discovered 4-axis underground & surface rim gates across ALL bodies
+      if (Space && this.state.discoveredCosmicTeleports && typeof this.state.discoveredCosmicTeleports === "object") {
+        const bodyIds = Object.keys(this.state.discoveredCosmicTeleports);
+        for (let bi = 0; bi < bodyIds.length; bi++) {
+          const bid = bodyIds[bi];
+          if (bid === "earth") continue;
+          const bObj = Space.getBody(bid);
+          if (!bObj) continue;
+          const bodyDisc = Array.isArray(this.state.discoveredCosmicTeleports[bid]) ? this.state.discoveredCosmicTeleports[bid] : [];
+          if (bodyDisc.length === 0) continue;
+          const axisTps = Space.getBodyAxisTeleports(bObj, this.world.seed);
+          for (let i = 0; i < axisTps.length; i++) {
+            const ct = axisTps[i];
+            if (bodyDisc.includes(ct.id)) {
+              nodes.push({
+                id: `cosmic:${bid}:${ct.id}`,
+                name: ct.name,
+                depthM: ct.depthM,
+                coreDepthM: ct.depthM,
+                col: ct.col,
+                row: ct.row,
+                index: 200 + bObj.idx * 100 + ct.index,
+                tier: ct.tier,
+                isSurface: !!ct.isSurface,
+                bodyId: bid,
+              });
+            }
           }
         }
       }
@@ -1056,10 +1099,11 @@
           : null;
         destCol = bt && typeof bt.c === "number" ? bt.c : 0;
         destRow = bt && typeof bt.r === "number" ? bt.r : -Math.floor(body.radius) - 1;
-        if (bt && typeof bt.padC === "number") {
-          this.setActiveTile(bt.padC, bt.padR, TILE.TELEPORT, 100 + body.idx, destBodyId);
+        this.setActiveTile(destCol, destRow, TILE.TELEPORT, 100 + body.idx, destBodyId);
+        if (bt) {
+          bt.padC = destCol;
+          bt.padR = destRow;
         }
-        this.setActiveTile(destCol, destRow, TILE.EMPTY, 0, destBodyId);
         destLabel = `${body.name} Surface Gate`;
         this.state.heat = 0;
       } else if (typeof targetId === "string" && targetId.startsWith("cosmic:")) {
@@ -1130,7 +1174,7 @@
       } else {
         this.camX = this.player.x - viewW * 0.5;
         this.camY = this.player.y - viewH * 0.5;
-        if (destBodyId === "earth") this.revealCurrentVision();
+        this.revealCurrentVision();
       }
 
       let near = null;
@@ -1216,7 +1260,16 @@
           }
         }
       } else if (Space) {
-        pool = Space.getBodyAxisTeleports(activeBody, this.world.seed);
+        // Non-Earth corner minimap shows ONLY already-discovered gates on THIS body (never off-planet portals)
+        const discArr = (this.state.discoveredCosmicTeleports && this.state.discoveredCosmicTeleports[activeBody.id]) || [];
+        const axisTps = Space.getBodyAxisTeleports(activeBody, this.world.seed);
+        pool = axisTps.filter((tp) => discArr.includes(tp.id));
+        const bTp = Array.isArray(this.state.bodyTeleports)
+          ? this.state.bodyTeleports.find((t) => t.bodyId === activeBody.id)
+          : null;
+        if (bTp && Math.hypot(bTp.c - pc, bTp.r - pr) > 2) {
+          pool.push({ id: `body:${activeBody.id}`, col: bTp.c, row: bTp.r, tier: 0, index: 0, name: `${activeBody.name} Surface Gate` });
+        }
       }
 
       if (pool.length === 0) return null;
@@ -1224,8 +1277,10 @@
       let bestDist = Infinity;
       for (let i = 0; i < pool.length; i++) {
         const tp = pool[i];
-        const gateTier = tp.tier || tp.index;
-        if (gateTier > maxGate) continue;
+        if (activeBody.id === "earth") {
+          const gateTier = tp.tier || tp.index;
+          if (gateTier > maxGate) continue;
+        }
         const d = Math.hypot(tp.col - pc, tp.row - pr);
         if (d < bestDist) {
           bestDist = d;
@@ -1576,7 +1631,7 @@
       this.fullMapScrollRow = Math.max(b.accR0, Math.min(dim.maxScrollRow, this.fullMapScrollRow + deltaRows));
     }
 
-    applyFullMapWheel(deltaY, deltaMode = 0) {
+    applyFullMapWheel(deltaY, deltaMode = 0, cursorX = null, cursorY = null) {
       if (!deltaY) return;
       let normY = deltaY;
       if (deltaMode === 1) normY *= 28;
@@ -1585,11 +1640,28 @@
       const absY = Math.min(240, Math.abs(normY));
 
       if (this.state.spaceUnlocked || this.flight.active || this.getActiveBody().id !== "earth") {
-        // Slower, smoother continuous zoom on circular planet / space full-screen map
+        // Cursor-anchored slower smooth continuous zoom on circular planet / space full-screen map
+        const oldZ = Math.max(1e-7, this.fullMapZoomPx || 10);
         const factor = Math.pow(0.94, dir * Math.max(0.2, Math.min(1.4, absY / 120)));
         const minZ = this.getMinFullMapZoom();
         const maxZ = this.getMaxFullMapZoom();
-        this.fullMapZoomPx = Math.max(minZ, Math.min(maxZ, this.fullMapZoomPx * factor));
+        const newZ = Math.max(minZ, Math.min(maxZ, oldZ * factor));
+        if (cursorX !== null && cursorY !== null && Number.isFinite(cursorX) && Number.isFinite(cursorY)) {
+          const topClear = Math.max(60, this._fullMapTopPx || 64);
+          const pad = 14;
+          const frameW = Math.max(200, this.canvas.width - pad * 2);
+          const frameH = Math.max(140, this.canvas.height - topClear - pad);
+          const midX = pad + frameW * 0.5;
+          const midY = topClear + (frameH - 22) * 0.5;
+          const anchorUX = this.fullMapCenterUX + (cursorX - midX) / oldZ;
+          const anchorUY = this.fullMapCenterUY + (cursorY - midY) / oldZ;
+          this.fullMapZoomPx = newZ;
+          this.fullMapCenterUX = anchorUX - (cursorX - midX) / newZ;
+          this.fullMapCenterUY = anchorUY - (cursorY - midY) / newZ;
+          this.clampCircularFullMapCamera();
+        } else {
+          this.fullMapZoomPx = newZ;
+        }
         return;
       }
 
@@ -1766,6 +1838,7 @@
           spaceUpgradesMigrationV2: !!parsed.state.spaceUpgradesMigrationV2,
           spaceBalanceMigrationV3: !!parsed.state.spaceBalanceMigrationV3,
           spaceBalanceMigrationV4: !!parsed.state.spaceBalanceMigrationV4,
+          spaceBalanceMigrationV5: !!parsed.state.spaceBalanceMigrationV5,
           maxSpaceReach: Math.max(1400, Number(parsed.state.maxSpaceReach) || 1400),
           spaceVisitedBounds: parsed.state.spaceVisitedBounds && typeof parsed.state.spaceVisitedBounds.minX === "number" ? { ...parsed.state.spaceVisitedBounds } : null,
           discoveredCosmicTeleports: parsed.state.discoveredCosmicTeleports && typeof parsed.state.discoveredCosmicTeleports === "object" ? parsed.state.discoveredCosmicTeleports : {},
@@ -1867,6 +1940,29 @@
             ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel || 0]?.maxSpaceFuel || 20) : 20)
             : 0;
           this.state.spaceFuel = Math.max(0, Math.min(newMaxSpFuel4, this.state.spaceFuel || 0));
+        }
+        if (!IS_TEST_MODE && !parsed.state.spaceBalanceMigrationV5) {
+          this.state.spaceBalanceMigrationV5 = true;
+          forceRelockSave = true;
+          // Relocate legacy embedded surface landing teleports onto the walkable rim tile (bt.c, bt.r)
+          if (Array.isArray(this.state.bodyTeleports) && Space) {
+            for (let i = 0; i < this.state.bodyTeleports.length; i++) {
+              const bt = this.state.bodyTeleports[i];
+              if (!bt || !bt.bodyId || bt.bodyId === "earth") continue;
+              const bObj = Space.getBody(bt.bodyId);
+              if (!bObj) continue;
+              if (typeof bt.padC === "number" && (bt.padC !== bt.c || bt.padR !== bt.r)) {
+                this.setActiveTile(bt.padC, bt.padR, TILE.DIRT, 2, bt.bodyId);
+              }
+              bt.padC = bt.c;
+              bt.padR = bt.r;
+              this.setActiveTile(bt.c, bt.r, TILE.TELEPORT, 100 + bObj.idx, bt.bodyId);
+            }
+          }
+          const newMaxSpFuel5 = (this.state.upgrades.walleFlight || 0) >= 1
+            ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel || 0]?.maxSpaceFuel || 20) : 20)
+            : 0;
+          this.state.spaceFuel = Math.max(0, Math.min(newMaxSpFuel5, this.state.spaceFuel || 0));
         }
 
         if (this.state.spaceUnlocked) {
@@ -2031,6 +2127,12 @@
       this.state.hull = stats.maxHull;
       this.state.fuel = Math.max(10, Math.round(stats.maxFuel * 0.5));
       this.state.heat = 0;
+      this.flight.active = false;
+      this.flight.coronaWarn = false;
+      this.flight.crashWarn = null;
+      this.flight.warpIdx = 0;
+      this.flight.thrusting = false;
+      this.state.currentBodyId = "earth";
 
       this.resetPlayerToSurface();
       if (this.onBuildingPrompt) this.onBuildingPrompt(null);
@@ -2132,10 +2234,25 @@
               sound.playVictory();
               this.toast(
                 `🌟 ${activeBody.name.toUpperCase()} CORE BREACHED!`,
-                `Reward +$${reward.toLocaleString()}! Check Upgrade Garage for new Space Fuel & Thruster tech!`,
+                activeBody.id === "sun"
+                  ? `YOU CONQUERED THE SOLAR SYSTEM! Reward +$${reward.toLocaleString()}!`
+                  : `Reward +$${reward.toLocaleString()}! Check Upgrade Garage for new tech!`,
                 "good",
                 8000
               );
+              if (activeBody.id === "sun" && this.onVictory) {
+                this.paused = true;
+                this.modalOpen = true;
+                this.saveNow(true);
+                this.onVictory({
+                  isSunVictory: true,
+                  money: this.state.money,
+                  totalEarned: this.state.totalEarned,
+                  blocksDug: this.state.blocksDug,
+                  maxDepthM: this.state.maxDepthM,
+                  deaths: this.state.deaths,
+                });
+              }
             }
           }
         } else if (sub === 3) {
@@ -2343,6 +2460,9 @@
       const c = this.player.col;
       const r = this.player.row;
       const stats = this.getStats();
+      const activeBodySpd = this.getActiveBody();
+      const effMoveSpd = this.getEffectiveMoveSpeed(activeBodySpd, stats);
+      const effSurfSpd = this.getEffectiveSurfaceSpeed(activeBodySpd, stats);
       const hasFuel = this.state.fuel > 0.001;
 
       if (dir === "left") this.player.facing = -1;
@@ -2438,7 +2558,7 @@
               dir,
               isDig: false,
               progress: 0,
-              duration: Math.max(0.035, 0.085 / stats.surfaceSpeed),
+              duration: Math.max(0.035, 0.085 / effSurfSpd),
               fuelCost: 0,
             };
             sound.playStepTick(true);
@@ -2470,7 +2590,7 @@
             dir,
             isDig: false,
             progress: 0,
-            duration: Math.max(0.035, 0.085 / stats.surfaceSpeed),
+            duration: Math.max(0.035, 0.085 / effSurfSpd),
             fuelCost: 0,
           };
           sound.playStepTick(true);
@@ -2497,7 +2617,7 @@
           dir,
           isDig: false,
           progress: 0,
-          duration: 0.44 / stats.moveSpeed,
+          duration: 0.44 / effMoveSpd,
           fuelCost: 0.085 / stats.fuelEff,
         };
         sound.playStepTick(false);
@@ -2529,7 +2649,7 @@
             dir,
             isDig: false,
             progress: 0,
-            duration: Math.max(0.035, 0.085 / stats.surfaceSpeed),
+            duration: Math.max(0.035, 0.085 / effSurfSpd),
             fuelCost: 0,
           };
           sound.playStepTick(true);
@@ -2550,7 +2670,88 @@
       const cell = this.getActiveTile(tc, tr, activeBody.id);
       const type = cell.type;
 
-      // Already-mined ("used") empty square or indestructible Teleport Gate: immediate, faster & much cheaper fuel!
+      // Helper to compute exact single-block dig duration & fuel cost for smart optimal power splitting
+      const getSingleBlockMetrics = (qc, qr, qCell) => {
+        const qType = qCell.type;
+        if (activeBody.id !== "earth") {
+          const bInfo = Space ? Space.getBodyBlockInfo(activeBody, qCell, qc, qr, this.world.seed) : null;
+          const baseDur = bInfo ? bInfo.durationBase : 0.45;
+          const reqLv = bInfo?.reqDrillLv || 11;
+          const speedMult = Math.max(1, (stats.drillSpeed || 1) / Math.max(1, Math.pow(1.9, Math.max(0, reqLv - 11)) * 900));
+          const dur = Math.max(0.045, Math.min(8.0, baseDur / speedMult));
+          const fuel = Math.max(0.35, bInfo?.fuelBase || 48) / stats.fuelEff;
+          return { dur, fuel };
+        }
+        const qEffR = getEarthCellEffectiveRow(qc, qr);
+        const qSt = STRATA[getStratumIndexForEffRow(qEffR)];
+        if (qType === TILE.CORE) {
+          const qCoreSub = qCell.sub;
+          const baseCoreDur = qCoreSub === 3 ? 66.0 : qCoreSub === 2 ? 26.0 : 13.0;
+          const dur = TEST_FAST_CORE ? baseCoreDur * 0.04 : baseCoreDur;
+          const obsEffHardness = 15 + Math.pow(115 - 15, 0.72) * 1.4;
+          const obsFuelPerSec = Math.max(0.32, obsEffHardness * 0.52) / stats.fuelEff / 2.0;
+          return { dur, fuel: obsFuelPerSec * baseCoreDur };
+        }
+        let qHard = qSt.hardness;
+        if (qType === TILE.BOULDER) {
+          qHard *= 2.4;
+        } else if (qType === TILE.MINERAL) {
+          const qMin = getMineralByIndex(qCell.sub);
+          qHard *= qMin && qMin.hardnessMult ? qMin.hardnessMult : 1.15;
+        } else if (qType === TILE.RELIC) {
+          qHard *= 1.25;
+        }
+        const minDur = (this.state.upgrades.drill || 0) >= 11 ? 0.05 : 0.13;
+        const dur = qSt.id === "black_obsidian" ? 2.0 : Math.max(minDur, Math.min(12.0, qHard / stats.drillSpeed));
+        const effFuelHard = qHard <= 15 ? qHard : 15 + Math.pow(qHard - 15, 0.72) * 1.4;
+        const fuel = Math.max(0.32, effFuelHard * 0.52) / stats.fuelEff;
+        return { dur, fuel };
+      };
+
+      const drillLvNow = this.state.upgrades.drill || 0;
+      const effWNow = this.getEffectiveDrillWidth(activeBody);
+      const halfWNow = Math.floor(effWNow / 2);
+      const isLowFuelGuard = this.state.fuel <= stats.maxFuel * 0.10;
+      if (!isLowFuelGuard) this.lowFuelDigContinuous = false;
+
+      const buildSideTargets = (centerIsCore, centerCoreSub) => {
+        const list = [];
+        if (halfWNow <= 0) return list;
+        for (let k = -halfWNow; k <= halfWNow; k++) {
+          if (k === 0) continue;
+          const sc = dir === "up" || dir === "down" ? tc + k : tc;
+          const sr = dir === "up" || dir === "down" ? tr : tr + k;
+          if (!isCircularMode && (sc < 1 || sc > GRID_COLS - 2)) continue;
+          if (activeBody.id === "earth" && !isCircularMode && (sr < 0 || sr >= GRID_ROWS - 1)) continue;
+          if (!this.isInsideSolidDisk(sc, sr, activeBody)) continue;
+          const sCell = this.getActiveTile(sc, sr, activeBody.id);
+          if (
+            sCell.type === TILE.EMPTY ||
+            sCell.type === TILE.BEDROCK ||
+            sCell.type === TILE.CONCRETE ||
+            sCell.type === TILE.TELEPORT
+          ) continue;
+          if (sCell.type === TILE.CORE && (!centerIsCore || sCell.sub > centerCoreSub)) continue;
+
+          if (activeBody.id !== "earth") {
+            const sInfo = Space ? Space.getBodyBlockInfo(activeBody, sCell, sc, sr, this.world.seed) : null;
+            if (sInfo && sInfo.reqDrillLv > drillLvNow) continue;
+          } else {
+            const sEffR = getEarthCellEffectiveRow(sc, sr);
+            const sSt = STRATA[getStratumIndexForEffRow(sEffR)];
+            if (sSt.minDrillLv > drillLvNow) continue;
+            if (sCell.type === TILE.BOULDER && !stats.canBreakBoulder) continue;
+            if (sCell.type === TILE.MINERAL) {
+              const sMin = getMineralByIndex(sCell.sub);
+              if (sMin && sMin.minDrillLv > drillLvNow) continue;
+            }
+          }
+          list.push({ col: sc, row: sr, cell: sCell });
+        }
+        return list;
+      };
+
+      // Already-mined ("used") empty square or indestructible Teleport Gate
       if (type === TILE.EMPTY || type === TILE.TELEPORT) {
         this.clearDigHold();
         // Outside planetary radius: allow stepping onto ANY geometric surface rim tile (even next to untouched grass!)
@@ -2562,12 +2763,50 @@
             ? this.isOnSurfaceRim(tc, tr, activeBody)
             : (activeBody.id === "earth" && this.isEarthCoreStrip(tc, 0) && (tr === -1 || tr === GRID_ROWS - 1)));
         if (outsideDisk && type === TILE.EMPTY && !onOuterSurfaceEmpty) {
+          this.lowFuelDigContinuous = false;
           return false;
         }
+        // Bullet #4: Empty center with multi-width drill (>=3) & fuel > 10% activates side-block digging!
+        if (type === TILE.EMPTY && !outsideDisk && !isLowFuelGuard && effWNow >= 3) {
+          const emptySideTargets = buildSideTargets(false, 0);
+          if (emptySideTargets.length > 0) {
+            if (!hasFuel) {
+              sound.playDenied();
+              return false;
+            }
+            let totalDur = 0;
+            let totalFuel = 0;
+            for (let si = 0; si < emptySideTargets.length; si++) {
+              const m = getSingleBlockMetrics(emptySideTargets[si].col, emptySideTargets[si].row, emptySideTargets[si].cell);
+              totalDur += m.dur;
+              totalFuel += m.fuel;
+            }
+            consumeFreshIfMatch();
+            this.player.step = {
+              startX: this.player.x,
+              startY: this.player.y,
+              endX: (tc + 0.5) * TILE_SIZE,
+              endY: (tr + 1) * TILE_SIZE,
+              targetCol: tc,
+              targetRow: tr,
+              sideTargets: emptySideTargets.map((st) => ({ col: st.col, row: st.row })),
+              centerIsEmpty: true,
+              dir,
+              isDig: true,
+              progress: 0,
+              duration: Math.max(0.045, totalDur),
+              fuelCost: totalFuel,
+            };
+            return true;
+          }
+        }
         if (!hasFuel && !onOuterSurfaceEmpty) {
+          this.lowFuelDigContinuous = false;
           sound.playDenied();
           return false;
         }
+        // Moving onto an empty/teleport cell stops continuous low-fuel digging!
+        this.lowFuelDigContinuous = false;
         consumeFreshIfMatch();
         this.player.step = {
           startX: this.player.x,
@@ -2579,7 +2818,7 @@
           dir,
           isDig: false,
           progress: 0,
-          duration: onOuterSurfaceEmpty ? Math.max(0.035, 0.085 / stats.surfaceSpeed) : 0.44 / stats.moveSpeed,
+          duration: onOuterSurfaceEmpty ? Math.max(0.035, 0.085 / effSurfSpd) : 0.44 / effMoveSpd,
           fuelCost: onOuterSurfaceEmpty ? 0 : 0.085 / stats.fuelEff,
         };
         sound.playStepTick(onOuterSurfaceEmpty);
@@ -2587,16 +2826,12 @@
       }
 
       // Non-empty solid square:
-      // Simple fuel-aware protection:
-      //   Fuel > 10%  -> ZERO delay, dig immediately everywhere!
-      //   Fuel <= 10% -> Short 0.5s animated hold on new solid blocks (tunnels & surface stay instant)
+      // Bullet #5: Fuel > 10% -> ZERO delay; Fuel <= 10% -> Strict 1.0s hold on FIRST dig after ANY stop/move/cancel!
       const isFreshOnSameCell =
         this.player.freshPressDir === dir &&
         this.player.freshPressCol === c &&
         this.player.freshPressRow === r;
-      const isLowFuelGuard = this.state.fuel <= stats.maxFuel * 0.10;
-      const recentlyDug = (this.time - this.lastDigAt) < 1.5;
-      const canDigImmediately = !isLowFuelGuard || recentlyDug;
+      const canDigImmediately = !isLowFuelGuard || this.lowFuelDigContinuous;
 
       if (!canDigImmediately) {
         if (
@@ -2620,51 +2855,12 @@
       this.player.freshPressDir = null;
 
       const canWarn = isFreshOnSameCell || this.player.deniedCooldown <= 0;
-      const drillLv = this.state.upgrades.drill || 0;
-      const effW = this.getEffectiveDrillWidth(activeBody);
-      const halfW = Math.floor(effW / 2);
+      const drillLv = drillLvNow;
 
-      // Helper to gather multi-width side blocks cleared simultaneously alongside center target
-      const buildSideTargets = (centerIsCore, centerCoreSub) => {
-        const list = [];
-        if (halfW <= 0) return list;
-        for (let k = -halfW; k <= halfW; k++) {
-          if (k === 0) continue;
-          const sc = dir === "up" || dir === "down" ? tc + k : tc;
-          const sr = dir === "up" || dir === "down" ? tr : tr + k;
-          if (!isCircularMode && (sc < 1 || sc > GRID_COLS - 2)) continue;
-          if (activeBody.id === "earth" && !isCircularMode && (sr < 0 || sr >= GRID_ROWS - 1)) continue;
-          if (!this.isInsideSolidDisk(sc, sr, activeBody)) continue;
-          const sCell = this.getActiveTile(sc, sr, activeBody.id);
-          if (
-            sCell.type === TILE.EMPTY ||
-            sCell.type === TILE.BEDROCK ||
-            sCell.type === TILE.CONCRETE ||
-            sCell.type === TILE.TELEPORT
-          ) continue;
-          if (sCell.type === TILE.CORE && (!centerIsCore || sCell.sub > centerCoreSub)) continue;
-
-          if (activeBody.id !== "earth") {
-            const sInfo = Space ? Space.getBodyBlockInfo(activeBody, sCell, sc, sr, this.world.seed) : null;
-            if (sInfo && sInfo.reqDrillLv > drillLv) continue;
-          } else {
-            const sEffR = getEarthCellEffectiveRow(sc, sr);
-            const sSt = STRATA[getStratumIndexForEffRow(sEffR)];
-            if (sSt.minDrillLv > drillLv) continue;
-            if (sCell.type === TILE.BOULDER && !stats.canBreakBoulder) continue;
-            if (sCell.type === TILE.MINERAL) {
-              const sMin = getMineralByIndex(sCell.sub);
-              if (sMin && sMin.minDrillLv > drillLv) continue;
-            }
-          }
-          list.push({ col: sc, row: sr });
-        }
-        return list;
-      };
-
-      // Non-Earth circular body block gating & cosmic drill timings
+      // Non-Earth circular body block gating & smart optimal multi-width drill power splitting
       if (activeBody.id !== "earth") {
         if (!hasFuel) {
+          this.lowFuelDigContinuous = false;
           if (canWarn) {
             sound.playDenied();
             this.player.deniedCooldown = 0.65;
@@ -2673,6 +2869,7 @@
         }
         const bInfo = Space ? Space.getBodyBlockInfo(activeBody, cell, tc, tr, this.world.seed) : null;
         if (bInfo && bInfo.reqDrillLv > drillLv) {
+          this.lowFuelDigContinuous = false;
           if (canWarn) {
             sound.playLockedClink();
             this.spawnParticles((tc + 0.5) * TILE_SIZE, (tr + 0.5) * TILE_SIZE, "#c084fc", 8, 95);
@@ -2682,11 +2879,16 @@
           }
           return false;
         }
-        const sideTargets = buildSideTargets(type === TILE.CORE, cell.sub);
-        const baseDur = bInfo ? bInfo.durationBase : 0.45;
-        const speedMult = Math.max(1, (stats.drillSpeed || 1) / Math.max(1, Math.pow(1.9, Math.max(0, (bInfo?.reqDrillLv || 11) - 11)) * 900));
-        const dur = Math.max(0.045, Math.min(8.0, baseDur / speedMult)) * (1 + sideTargets.length * 0.06);
-        const fuelCost = (Math.max(0.25, dur * 1.4) / stats.fuelEff) * (1 + sideTargets.length * 0.3);
+        const sideTargetsRaw = buildSideTargets(type === TILE.CORE, cell.sub);
+        const centerM = getSingleBlockMetrics(tc, tr, cell);
+        let dur = centerM.dur;
+        let fuelCost = centerM.fuel;
+        for (let si = 0; si < sideTargetsRaw.length; si++) {
+          const sm = getSingleBlockMetrics(sideTargetsRaw[si].col, sideTargetsRaw[si].row, sideTargetsRaw[si].cell);
+          dur += sm.dur;
+          fuelCost += sm.fuel;
+        }
+        if (isLowFuelGuard) this.lowFuelDigContinuous = true;
         this.player.step = {
           startX: this.player.x,
           startY: this.player.y,
@@ -2694,7 +2896,7 @@
           endY: (tr + 1) * TILE_SIZE,
           targetCol: tc,
           targetRow: tr,
-          sideTargets,
+          sideTargets: sideTargetsRaw.map((st) => ({ col: st.col, row: st.row })),
           dir,
           isDig: true,
           progress: 0,
@@ -2705,6 +2907,7 @@
       }
 
       if (type === TILE.BEDROCK) {
+        this.lowFuelDigContinuous = false;
         if (canWarn) {
           sound.playLockedClink();
           this.toast("Solid Bedrock", "Indestructible planet crust boundary.", "warn");
@@ -2713,6 +2916,7 @@
         return false;
       }
       if (type === TILE.CONCRETE) {
+        this.lowFuelDigContinuous = false;
         if (canWarn) {
           sound.playLockedClink();
           this.toast("Building Pad", "Can't drill under buildings — use open dirt or the Main Shaft!", "warn");
@@ -2721,6 +2925,7 @@
         return false;
       }
       if (!hasFuel) {
+        this.lowFuelDigContinuous = false;
         if (canWarn) {
           sound.playDenied();
           this.player.deniedCooldown = 0.65;
@@ -2732,6 +2937,7 @@
       const effR = getEarthCellEffectiveRow(tc, tr);
       const st = STRATA[getStratumIndexForEffRow(effR)];
       if (st.minDrillLv > drillLv) {
+        this.lowFuelDigContinuous = false;
         if (canWarn) {
           const reqName = UPGRADE_TRACKS.drill.tiers[st.minDrillLv]?.name || `Lv.${st.minDrillLv}`;
           sound.playLockedClink();
@@ -2745,6 +2951,7 @@
 
       if (type === TILE.CORE) {
         if (drillLv < 11) {
+          this.lowFuelDigContinuous = false;
           if (canWarn) {
             sound.playLockedClink();
             this.spawnParticles((tc + 0.5) * TILE_SIZE, (tr + 0.5) * TILE_SIZE, "#fde047", 10, 120);
@@ -2755,11 +2962,16 @@
           return false;
         }
         const coreSub = cell.sub;
-        const baseCoreDur = coreSub === 3 ? 66.0 : coreSub === 2 ? 26.0 : 13.0;
-        const duration = TEST_FAST_CORE ? baseCoreDur * 0.04 : baseCoreDur;
-        const obsEffHardness = 15 + Math.pow(115 - 15, 0.72) * 1.4;
-        const obsFuelPerSec = Math.max(0.32, obsEffHardness * 0.52) / stats.fuelEff / 2.0;
-        const fuelCost = obsFuelPerSec * baseCoreDur;
+        const sideTargetsRaw = buildSideTargets(true, coreSub);
+        const centerM = getSingleBlockMetrics(tc, tr, cell);
+        let duration = centerM.dur;
+        let fuelCost = centerM.fuel;
+        for (let si = 0; si < sideTargetsRaw.length; si++) {
+          const sm = getSingleBlockMetrics(sideTargetsRaw[si].col, sideTargetsRaw[si].row, sideTargetsRaw[si].cell);
+          duration += sm.dur;
+          fuelCost += sm.fuel;
+        }
+        if (isLowFuelGuard) this.lowFuelDigContinuous = true;
         this.player.step = {
           startX: this.player.x,
           startY: this.player.y,
@@ -2767,7 +2979,7 @@
           endY: (tr + 1) * TILE_SIZE,
           targetCol: tc,
           targetRow: tr,
-          sideTargets: buildSideTargets(true, coreSub),
+          sideTargets: sideTargetsRaw.map((st) => ({ col: st.col, row: st.row })),
           dir,
           isDig: true,
           progress: 0,
@@ -2780,6 +2992,7 @@
       if (type === TILE.MINERAL) {
         const min = getMineralByIndex(cell.sub);
         if (min && min.minDrillLv > drillLv) {
+          this.lowFuelDigContinuous = false;
           if (canWarn) {
             const reqName = UPGRADE_TRACKS.drill.tiers[min.minDrillLv]?.name || `Lv.${min.minDrillLv}`;
             sound.playLockedClink();
@@ -2793,6 +3006,7 @@
       }
 
       if (type === TILE.BOULDER && !stats.canBreakBoulder) {
+        this.lowFuelDigContinuous = false;
         if (canWarn) {
           sound.playDenied();
           this.spawnFloatText((tc + 0.5) * TILE_SIZE, tr * TILE_SIZE + 8, `BOULDER: DRILL LV.3!`, "#f87171");
@@ -2802,25 +3016,16 @@
         return false;
       }
 
-      let hardness = st.hardness;
-      if (type === TILE.BOULDER) {
-        hardness *= 2.4;
-      } else if (type === TILE.MINERAL) {
-        const min = getMineralByIndex(cell.sub);
-        hardness *= min && min.hardnessMult ? min.hardnessMult : 1.15;
-      } else if (type === TILE.RELIC) {
-        hardness *= 1.25;
+      const sideTargetsRaw = buildSideTargets(false, 0);
+      const centerM = getSingleBlockMetrics(tc, tr, cell);
+      let duration = centerM.dur;
+      let fuelCost = centerM.fuel;
+      for (let si = 0; si < sideTargetsRaw.length; si++) {
+        const sm = getSingleBlockMetrics(sideTargetsRaw[si].col, sideTargetsRaw[si].row, sideTargetsRaw[si].cell);
+        duration += sm.dur;
+        fuelCost += sm.fuel;
       }
-
-      const sideTargets = buildSideTargets(false, 0);
-      const minDur = drillLv >= 11 ? 0.05 : 0.13;
-      const baseDur =
-        st.id === "black_obsidian"
-          ? 2.0
-          : Math.max(minDur, Math.min(12.0, hardness / stats.drillSpeed));
-      const duration = baseDur * (1 + sideTargets.length * 0.06);
-      const effectiveFuelHardness = hardness <= 15 ? hardness : 15 + Math.pow(hardness - 15, 0.72) * 1.4;
-      const fuelCost = (Math.max(0.32, effectiveFuelHardness * 0.52) / stats.fuelEff) * (1 + sideTargets.length * 0.3);
+      if (isLowFuelGuard) this.lowFuelDigContinuous = true;
 
       this.player.step = {
         startX: this.player.x,
@@ -2829,7 +3034,7 @@
         endY: (tr + 1) * TILE_SIZE,
         targetCol: tc,
         targetRow: tr,
-        sideTargets,
+        sideTargets: sideTargetsRaw.map((st) => ({ col: st.col, row: st.row })),
         dir,
         isDig: true,
         progress: 0,
@@ -2893,11 +3098,27 @@
         const right = !!(this.keys["KeyD"] || this.keys["ArrowRight"]);
 
         if (this.state.spaceUnlocked || this.flight.active || this.getActiveBody().id !== "earth") {
-          const panSpeedBlocks = Math.max(1 / Math.max(1e-7, this.fullMapZoomPx), (260 / Math.max(1e-7, this.fullMapZoomPx)));
-          if (up && !down) this.fullMapCenterUY -= panSpeedBlocks * dt;
-          if (down && !up) this.fullMapCenterUY += panSpeedBlocks * dt;
-          if (left && !right) this.fullMapCenterUX -= panSpeedBlocks * dt;
-          if (right && !left) this.fullMapCenterUX += panSpeedBlocks * dt;
+          const panPx = 260 * dt;
+          const zNow = Math.max(1e-7, this.fullMapZoomPx);
+          if (up && !down) { this.fullMapCenterUY -= panPx / zNow; this.fullMapStarOffY -= panPx * 0.18; }
+          if (down && !up) { this.fullMapCenterUY += panPx / zNow; this.fullMapStarOffY += panPx * 0.18; }
+          if (left && !right) { this.fullMapCenterUX -= panPx / zNow; this.fullMapStarOffX -= panPx * 0.18; }
+          if (right && !left) { this.fullMapCenterUX += panPx / zNow; this.fullMapStarOffX += panPx * 0.18; }
+          // Bullet #16: Smooth decelerating drag inertia stored in screen px/s (zoom-independent!)
+          if (Math.abs(this.fullMapDragVelX) > 4 || Math.abs(this.fullMapDragVelY) > 4) {
+            const dxPx = this.fullMapDragVelX * dt;
+            const dyPx = this.fullMapDragVelY * dt;
+            this.fullMapCenterUX -= dxPx / zNow;
+            this.fullMapCenterUY -= dyPx / zNow;
+            this.fullMapStarOffX -= dxPx * 0.18;
+            this.fullMapStarOffY -= dyPx * 0.18;
+            const decay = Math.exp(-3.8 * dt);
+            this.fullMapDragVelX *= decay;
+            this.fullMapDragVelY *= decay;
+          } else {
+            this.fullMapDragVelX = 0;
+            this.fullMapDragVelY = 0;
+          }
           this.clampCircularFullMapCamera();
           return;
         }
@@ -3056,8 +3277,9 @@
         }
       }
 
-      // WALL-E Extinguisher Flight Liftoff from Surface (hold SPACE — zero toast if flight not unlocked yet!)
-      if (this.keys["Space"] && !this.modalOpen && !this.player.step) {
+      // WALL-E Extinguisher Flight Liftoff from Surface — allow mid-step liftoff carrying tangential running velocity!
+      const canLiftoffNow = !this.player.step || (!this.player.step.isDig && this.isStandingOnOuterSurface());
+      if (this.keys["Space"] && !this.modalOpen && canLiftoffNow) {
         if (this.state.spaceUnlocked && stats.canFly) {
           if ((this.state.spaceFuel || 0) <= 0.1) {
             if (this.player.deniedCooldown <= 0) {
@@ -3232,21 +3454,35 @@
       } else if (activeBody.id !== "earth" && !this.player.step) {
         const pc = this.player.col;
         const pr = this.player.row;
-        const adj = [
-          [pc, pr],
-          [pc, pr + 1],
-          [pc, pr - 1],
-          [pc - 1, pr],
-          [pc + 1, pr],
-        ];
-        let onPad = false;
-        for (let i = 0; i < adj.length; i++) {
-          if (this.getActiveTile(adj[i][0], adj[i][1], activeBody.id).type === TILE.TELEPORT) {
-            onPad = true;
-            break;
-          }
-        }
-        if (onPad) {
+        const bt = Array.isArray(this.state.bodyTeleports)
+          ? this.state.bodyTeleports.find((t) => t.bodyId === activeBody.id)
+          : null;
+        const exactAxisTp = Space ? Space.getBodyAxisTeleportAt(activeBody, pc, pr, this.world.seed) : null;
+        if (bt && bt.c === pc && bt.r === pr) {
+          foundBuilding = {
+            id: "teleport",
+            gateId: `body:${activeBody.id}`,
+            label: `${activeBody.name.toUpperCase()} TELEPORT GATE`,
+            subtitle: "Interplanetary Network",
+            color: "#e879f9",
+          };
+        } else if (exactAxisTp) {
+          foundBuilding = {
+            id: "teleport",
+            gateId: `cosmic:${activeBody.id}:${exactAxisTp.id}`,
+            label: exactAxisTp.name.toUpperCase(),
+            subtitle: "Cosmic Fast Travel",
+            color: "#e879f9",
+          };
+        } else if (this.getActiveTile(pc, pr, activeBody.id).type === TILE.TELEPORT) {
+          foundBuilding = {
+            id: "teleport",
+            gateId: `body:${activeBody.id}`,
+            label: `${activeBody.name.toUpperCase()} TELEPORT GATE`,
+            subtitle: "Interplanetary Network",
+            color: "#e879f9",
+          };
+        } else if (bt && Math.abs(pc - bt.c) <= 1 && Math.abs(pr - bt.r) <= 1 && (this.getActiveTile(bt.padC, bt.padR, activeBody.id).type === TILE.TELEPORT)) {
           foundBuilding = {
             id: "teleport",
             gateId: `body:${activeBody.id}`,
@@ -3326,7 +3562,7 @@
       if (this.state.spaceUnlocked || activeBody.id !== "earth") {
         this.camX += (targetCamX - this.camX) * Math.min(1, dt * 10);
         this.camY += (targetCamY - this.camY) * Math.min(1, dt * 10);
-        if (activeBody.id === "earth") this.revealCurrentVision();
+        this.revealCurrentVision();
       } else {
         const worldW = GRID_COLS * TILE_SIZE;
         const worldH = GRID_ROWS * TILE_SIZE + 320;
@@ -3359,6 +3595,14 @@
 
     launchIntoSpace(stats) {
       const body = this.getActiveBody();
+      // Preserve tangential running velocity when pressing Space mid-stride!
+      let runVx = 0;
+      let runVy = 0;
+      if (this.player.step && !this.player.step.isDig && this.player.step.duration > 0.001) {
+        runVx = (this.player.step.endX - this.player.step.startX) / (this.player.step.duration * TILE_SIZE);
+        runVy = (this.player.step.endY - this.player.step.startY) / (this.player.step.duration * TILE_SIZE);
+      }
+      this.player.step = null;
       const c = this.player.x / TILE_SIZE - 0.5;
       const r = this.player.y / TILE_SIZE - 0.5;
       const pos = this.getGlobalCoordsForTile(c, r, body.id);
@@ -3375,8 +3619,8 @@
       this.markSaveDirty();
       this.flight.x = body.sx + nx * safeDist;
       this.flight.y = body.sy + ny * safeDist;
-      this.flight.vx = nx * 1.5;
-      this.flight.vy = ny * 1.5;
+      this.flight.vx = nx * 1.5 + runVx;
+      this.flight.vy = ny * 1.5 + runVy;
       this.flight.warpIdx = 0;
       this.flight.thrusting = true;
       this.flight.thrustAngle = Math.atan2(ny, nx);
@@ -3394,7 +3638,8 @@
 
     adjustSpaceWarp(delta) {
       if (!this.flight.active || !Space) return;
-      const next = Math.max(0, Math.min(Space.WARP_STEPS.length - 1, this.flight.warpIdx + delta));
+      const maxIdx = this.getMaxWarpIdx();
+      const next = Math.max(0, Math.min(maxIdx, this.flight.warpIdx + delta));
       this.flight.warpIdx = next;
       this.notifyUI("warp_change");
     }
@@ -3454,42 +3699,31 @@
       if (firstVisit) this.state.visitedBodies.push(body.id);
 
       if (body.id !== "earth") {
-        // Deploy a cosmic Surface Teleport Pad on the solid block touching touchdown so no hiking is required!
-        const candidates = [
-          [lc, lr + 1],
-          [lc + 1, lr],
-          [lc - 1, lr],
-          [lc, lr - 1],
-        ].sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
-        let padC = candidates[0][0];
-        let padR = candidates[0][1];
-        for (let i = 0; i < candidates.length; i++) {
-          const ct = this.getActiveTile(candidates[i][0], candidates[i][1], body.id);
-          if (ct.type !== TILE.EMPTY) {
-            padC = candidates[i][0];
-            padR = candidates[i][1];
-            break;
-          }
-        }
+        // Deploy walkable cosmic Surface Teleport Gate RIGHT ON (lc, lr) so left/right movement passes freely over it!
         if (!Array.isArray(this.state.bodyTeleports)) this.state.bodyTeleports = [];
         let existingTp = this.state.bodyTeleports.find((t) => t.bodyId === body.id);
         if (!existingTp) {
-          this.setActiveTile(padC, padR, TILE.TELEPORT, 100 + body.idx, body.id);
+          this.setActiveTile(lc, lr, TILE.TELEPORT, 100 + body.idx, body.id);
           this.state.bodyTeleports.push({
             bodyId: body.id,
             name: body.name,
             c: lc,
             r: lr,
-            padC,
-            padR,
+            padC: lc,
+            padR: lr,
           });
-        } else if (typeof existingTp.padC === "number") {
-          this.setActiveTile(existingTp.padC, existingTp.padR, TILE.TELEPORT, 100 + body.idx, body.id);
+        } else {
+          if (typeof existingTp.padC === "number" && (existingTp.padC !== existingTp.c || existingTp.padR !== existingTp.r)) {
+            this.setActiveTile(existingTp.padC, existingTp.padR, TILE.DIRT, 2, body.id);
+          }
+          existingTp.padC = existingTp.c;
+          existingTp.padR = existingTp.r;
+          this.setActiveTile(existingTp.c, existingTp.r, TILE.TELEPORT, 100 + body.idx, body.id);
         }
         if (firstVisit) {
           this.toast(
             `🔭 ${body.name.toUpperCase()} UNLOCKED!`,
-            `Landing Teleport Pad deployed right below your treads! Press [E/Enter] to warp Earth↔${body.name}!`,
+            `Walkable Landing Teleport Gate deployed at your treads! Press [E/Enter] to warp Earth↔${body.name}!`,
             "good",
             7000
           );
@@ -3506,6 +3740,7 @@
       const viewH = this.canvas.height / this.worldZoom;
       this.camX = this.player.x - viewW * 0.5;
       this.camY = this.player.y - viewH * 0.52;
+      this.revealCurrentVision();
       if (body.id !== "earth") {
         const padPrompt = {
           id: "teleport",
@@ -3540,16 +3775,23 @@
       if (inLeft && !inRight) f.facing = -1;
       else if (inRight && !inLeft) f.facing = 1;
 
-      // Inward radial check to auto-drop Time-Warp cleanly before planetary impact or Sun Corona
+      // Enforce campaign Warp cap & auto-step-down near planets / Sun Corona
+      const maxWarpAllowed = this.getMaxWarpIdx();
+      if (f.warpIdx > maxWarpAllowed) f.warpIdx = maxWarpAllowed;
+      const hasSolarProtection = !!(stats.solarShield && stats.solarHull);
       const ndx = nearest.sx - f.x;
       const ndy = nearest.sy - f.y;
       const nDist = Math.hypot(ndx, ndy) || 1;
       const inwardVel = (f.vx * ndx + f.vy * ndy) / nDist;
       const approachThresh = Math.max(1800, nearest.radius * 0.45);
       const distSun = Math.hypot(f.x, f.y);
-      if (f.warpIdx > 0 && ((gInfo0.nearestSurfaceDist < approachThresh && inwardVel > 1.5) || (distSun < 260000 && !stats.solarShield))) {
+      const safeDistCheck = Math.max(100, gInfo0.nearestSurfaceDist);
+      while (f.warpIdx > 0 && (Space.WARP_STEPS[f.warpIdx] || 1) * dt * Math.max(1, spd) > 0.25 * safeDistCheck) {
+        f.warpIdx--;
+      }
+      if (f.warpIdx > 0 && ((gInfo0.nearestSurfaceDist < approachThresh && inwardVel > 1.5) || (distSun < 320000 && !hasSolarProtection))) {
         f.warpIdx = 0;
-        this.toast("⏩ WARP DROPPED TO 1×", `Approaching ${distSun < 260000 ? "Solar Corona" : nearest.name}! Ready to brake.`, "warn", 3200);
+        this.toast("⏩ WARP DROPPED TO 1×", `Approaching ${distSun < 320000 ? "Solar Corona" : nearest.name}! Ready to brake.`, "warn", 3200);
       }
 
       this.state.maxSpaceReach = Math.max(
@@ -3605,6 +3847,8 @@
         this.markSaveDirty();
       }
 
+      const prevX = f.x;
+      const prevY = f.y;
       let curG = gInfo0;
       for (let s = 0; s < substeps; s++) {
         curG = Space.computeSpaceGravity(f.x, f.y);
@@ -3613,6 +3857,24 @@
         const ay = curG.gy + ty * thrustAccel * stepThrustFrac;
         f.vx += ax * subDt;
         f.vy += ay * subDt;
+
+        // Smooth approach damping on ALL worlds so zoom-in holds the 4-block gap cleanly even with 0 fuel
+        const bd0 = curG.nearestBody;
+        const adx = bd0.sx - f.x;
+        const ady = bd0.sy - f.y;
+        const aDist = Math.hypot(adx, ady) || 1;
+        const aAlt = aDist - bd0.collisionRadius;
+        const aInward = (f.vx * adx + f.vy * ady) / aDist;
+        const thrustInward = f.thrusting && ((tx * adx + ty * ady) / aDist) > 0.25;
+        if (f.liftoffGrace <= 0 && aAlt < Math.max(600, bd0.radius * 0.8) && aInward > 0 && !thrustInward) {
+          const targetInward = Math.max(10, Math.min(35, aAlt * 0.14));
+          if (aInward > targetInward) {
+            const damp = (aInward - targetInward) * Math.min(1, subDt * 6.5);
+            f.vx -= (adx / aDist) * damp;
+            f.vy -= (ady / aDist) * damp;
+          }
+        }
+
         f.x += f.vx * subDt;
         f.y += f.vy * subDt;
 
@@ -3632,11 +3894,27 @@
       // Fall/crash damage disabled for now — suppress misleading crash warning banner
       f.crashWarn = null;
 
-      const dSunNow = Math.hypot(f.x, f.y);
-      if (dSunNow <= 225000 && !stats.solarShield) {
+      // Swept segment Solar Corona check (prevents tunneling past the Sun at high warp!)
+      const segX = f.x - prevX;
+      const segY = f.y - prevY;
+      const segLenSq = segX * segX + segY * segY;
+      const tClose = segLenSq > 1e-6 ? Math.max(0, Math.min(1, -(prevX * segX + prevY * segY) / segLenSq)) : 1;
+      const cX = prevX + segX * tClose;
+      const cY = prevY + segY * tClose;
+      const dSunClosest = Math.hypot(cX, cY);
+      if (dSunClosest <= 320000 && !hasSolarProtection) {
+        f.warpIdx = 0;
         f.coronaWarn = true;
-        this.state.heat = Math.min(100, this.state.heat + 35 * dt);
-        this.damageHull(65 * dt, "INCINERATED BY SOLAR CORONA");
+        if (Math.hypot(f.x, f.y) < 125000) {
+          const clDist = Math.max(1, Math.hypot(cX, cY));
+          f.x = (cX / clDist) * 125000;
+          f.y = (cY / clDist) * 125000;
+          f.vx = 0;
+          f.vy = 0;
+        }
+        const dps = dSunClosest <= 135000 ? 999999 : dSunClosest <= 170000 ? 600 : dSunClosest <= 240000 ? 120 : 20;
+        this.state.heat = Math.min(100, this.state.heat + 45 * dt);
+        this.damageHull(dps * dt, "INCINERATED BY SOLAR CORONA");
         if (this.paused) return;
       } else {
         f.coronaWarn = false;
@@ -3740,6 +4018,13 @@
             ctx.fillRect(px + 6, py + P * 7, cl.w - 12, P * 2);
           }
         }
+      } else if (activeBody.id === "sun") {
+        // Warm fiery solar sky bands starting inside collisionRadius - 2 so there is ZERO dark horizon seam
+        this.drawRadialSkyBands(ctx, 0, 0, activeBody.collisionRadius, cx, cy, viewW, viewH, [
+          { off: -2, thick: 4, col: "#f59e0b" },
+          { off: 2, thick: 12, col: "rgba(234, 88, 12, 0.72)" },
+          { off: 14, thick: 22, col: "rgba(154, 52, 18, 0.36)" },
+        ]);
       } else if (activeBody.id !== "earth" && activeBody.atmoColor) {
         this.drawRadialSkyBands(ctx, 0, 0, activeBody.collisionRadius, cx, cy, viewW, viewH, [
           { off: 0, thick: Math.max(2, activeBody.radius * 0.04), col: activeBody.atmoColor },
@@ -3915,7 +4200,7 @@
             ctx.fillRect(px + P * 11, py + P * 11, P * 2, P * 2);
           }
         };
-        drawCracksAt(dg.targetCol, dg.targetRow);
+        if (!dg.centerIsEmpty) drawCracksAt(dg.targetCol, dg.targetRow);
         if (Array.isArray(dg.sideTargets)) {
           for (let i = 0; i < dg.sideTargets.length; i++) {
             drawCracksAt(dg.sideTargets[i].col, dg.sideTargets[i].row);
@@ -4244,12 +4529,11 @@
       const awayT = awayRaw * awayRaw * (3 - 2 * awayRaw);
       const frameW = zoomT * awayT;
 
-      const northPCY = Math.max(H * 0.52, H - 16 - 0.33 * minDim);
-      const southPCY = Math.min(H * 0.48, 150 + 0.33 * minDim);
-      const pCenterX = W * 0.5 - uOutX * Math.min(W * 0.16, 0.12 * minDim);
-      const pCenterY = H * 0.52 + (uOutY < 0 ? (-uOutY) * (northPCY - H * 0.52) : uOutY * (southPCY - H * 0.52));
-      const orbitRigX = Math.max(56, Math.min(W - 56, pCenterX + uOutX * (prNearest + alt * pxPerBlk)));
-      const orbitRigY = Math.max(156, Math.min(H - 86, pCenterY + uOutY * (prNearest + alt * pxPerBlk)));
+      const desiredRigDist = prNearest + alt * pxPerBlk;
+      const pCenterX = W * 0.5 - uOutX * Math.min(desiredRigDist * 0.48, minDim * 0.34);
+      const pCenterY = H * 0.52 + 24 * Math.max(0, -uOutY) - uOutY * Math.min(desiredRigDist * 0.48, minDim * 0.34);
+      const orbitRigX = Math.max(56, Math.min(W - 56, pCenterX + uOutX * desiredRigDist));
+      const orbitRigY = Math.max(156, Math.min(H - 86, pCenterY + uOutY * desiredRigDist));
 
       const midX = neutralX + (orbitRigX - neutralX) * frameW;
       const midY = neutralY + (orbitRigY - neutralY) * frameW;
@@ -4265,15 +4549,6 @@
         const ry = midY + (b.sy - f.y) * pxPerBlk;
         const pr = b.radius * pxPerBlk;
         if (rx + pr + 120 < 0 || rx - pr - 120 > W || ry + pr + 120 < 0 || ry - pr - 120 > H) continue;
-
-        if (b.radRadius) {
-          const radPx = b.radRadius * pxPerBlk;
-          ctx.beginPath();
-          ctx.arc(rx, ry, radPx, 0, Math.PI * 2);
-          ctx.strokeStyle = stats.solarShield ? "rgba(251, 191, 36, 0.3)" : "rgba(239, 68, 68, 0.65)";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
 
         if (b.hasRings) {
           ctx.beginPath();
@@ -5166,7 +5441,10 @@
           const px = gx + cx * cellPx;
           const dist = Math.hypot(c - cxB, r - cyB);
           if (dist > solidR) {
-            if (body.id === "earth" && dist <= solidR + 18) {
+            const rimT = this.getActiveTile(c, r, body.id);
+            if (rimT.type === TILE.TELEPORT) {
+              ctx.fillStyle = "#e879f9";
+            } else if (body.id === "earth" && dist <= solidR + 18) {
               ctx.fillStyle = EARTH_SURFACE_SKY;
             } else {
               ctx.fillStyle = "#04060d";
@@ -5200,6 +5478,8 @@
           } else if (body.id === "earth") {
             const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
             ctx.fillStyle = `rgb(${sRgb[0]},${sRgb[1]},${sRgb[2]})`;
+          } else if (body.id === "sun") {
+            ctx.fillStyle = t.sub >= 10 ? "#fde047" : t.sub >= 5 ? "#dc2626" : "#f59e0b";
           } else {
             ctx.fillStyle = t.sub >= 10 ? "#18182a" : t.sub >= 5 ? (body.mantleColor || "#334155") : (body.crustColor || "#64748b");
           }
@@ -5764,12 +6044,14 @@
       ctx.rect(frameX + 2, frameY + 2, frameW - 4, frameH - 24);
       ctx.clip();
 
-      this.drawStarfield(ctx, W, H, this.fullMapCenterUX * 0.002, this.fullMapCenterUY * 0.002);
+      // Bullet #15: Screen-space starfield offset independent of zoom!
+      this.drawStarfield(ctx, W, H, this.fullMapStarOffX, this.fullMapStarOffY);
 
       const discEarthSet = new Set(Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : []);
       const visitedSet = new Set(this.state.visitedBodies || ["earth"]);
       const minFrame = Math.min(frameW, frameH - 24);
       let focusedLayerState = this.getBodyMapLayerState(focusedBody, zoom, orbR);
+      const placedLabels = [];
 
       for (let i = 0; i < Space.SOLAR_BODIES.length; i++) {
         const b = Space.SOLAR_BODIES[i];
@@ -5786,13 +6068,21 @@
         const pr = b.radius * zoom;
         if (rx + pr + 120 < frameX || rx - pr - 120 > frameX + frameW || ry + pr + 120 < frameY || ry - pr - 120 > frameY + frameH) continue;
 
-        if (b.radRadius) {
-          ctx.beginPath();
-          ctx.arc(rx, ry, b.radRadius * zoom, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
+        // Bullet #6: Hide clustered moons (dots AND labels) until zoomed in close enough to separate from parent!
+        if (b.parentId && b.id !== activeBody.id) {
+          const parent = Space.BODY_BY_ID[b.parentId];
+          if (parent) {
+            const pRx = midX + (parent.sx - this.fullMapCenterUX) * zoom;
+            const pRy = midY + (parent.sy - this.fullMapCenterUY) * zoom;
+            const sepPx = Math.hypot(rx - pRx, ry - pRy);
+            if (b.id === "moon") {
+              if (sepPx < 42) continue;
+            } else if (sepPx < 48 && pr < 3.0) {
+              continue;
+            }
+          }
         }
+
         if (b.hasRings && pr >= 4 && pr <= minFrame * 0.72) {
           ctx.beginPath();
           ctx.ellipse(rx, ry, b.ringOuter * zoom, b.ringOuter * zoom * 0.28, -0.22, 0, Math.PI * 2);
@@ -5992,6 +6282,10 @@
                     } else if (b.id === "earth") {
                       const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
                       rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2];
+                    } else if (b.id === "sun") {
+                      if (t.sub >= 10) { rr = 253; gg = 224; bb = 71; }
+                      else if (t.sub >= 5) { rr = 220; gg = 38; bb = 38; }
+                      else { rr = 245; gg = 158; bb = 11; }
                     } else if (t.sub >= 10) {
                       rr = 24; gg = 24; bb = 42;
                     } else if (t.sub >= 5) {
@@ -6046,10 +6340,28 @@
         }
 
         if (pr <= minFrame * 0.65) {
-          ctx.font = 'bold 11px "Courier New", monospace';
-          ctx.textAlign = "center";
-          ctx.fillStyle = b.parentId && b.id !== "moon" ? "#c084fc" : "#f8fafc";
-          ctx.fillText(b.name, rx, ry - Math.max(10, pr + 8));
+          const isMoonLabel = !!(b.parentId && b.id !== "moon");
+          const lw = b.name.length * 7 + 8;
+          const lh = 13;
+          const lx = rx - lw * 0.5;
+          const ly = ry - Math.max(10, pr + 8) - lh + 2;
+          let collides = false;
+          if (isMoonLabel && b.id !== activeBody.id) {
+            for (let li = 0; li < placedLabels.length; li++) {
+              const pl = placedLabels[li];
+              if (lx < pl.x + pl.w && lx + lw > pl.x && ly < pl.y + pl.h && ly + lh > pl.y) {
+                collides = true;
+                break;
+              }
+            }
+          }
+          if (!collides) {
+            placedLabels.push({ x: lx, y: ly, w: lw, h: lh });
+            ctx.font = 'bold 11px "Courier New", monospace';
+            ctx.textAlign = "center";
+            ctx.fillStyle = isMoonLabel ? "#c084fc" : "#f8fafc";
+            ctx.fillText(b.name, rx, ry - Math.max(10, pr + 8));
+          }
         }
       }
 

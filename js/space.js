@@ -18,14 +18,39 @@
     return Math.max(0, Math.min(999, Math.floor(EARTH_SOLID_R - dist)));
   }
 
-  function getMaxDrillWidthForRadius(radius) {
+  const EARTH_BASE_MAX_SPEED = 14.5;
+
+  function getMaxDrillWidthForRadius(radius, id = "") {
+    if (id === "sun") return 65;
+    if (id === "jupiter") return 25;
+    if (id === "saturn") return 27;
+    if (id === "uranus" || id === "neptune") return 21;
+    if (id === "earth") return 5;
+    if (id === "venus") return 7;
+    if (id === "mars" || id === "mercury") return 5;
+    if (id === "moon" || id === "pluto") return 3;
     if (radius < 60) return 1;
-    if (radius < 450) return 3;
-    if (radius < 2000) return 5;
-    if (radius < 5500) return 9;
-    if (radius < 10000) return 11;
-    if (radius < 50000) return 13;
-    return 15;
+    if (radius < 350) return 3;
+    if (radius < 1500) return 5;
+    if (radius < 6000) return 21;
+    if (radius < 50000) return 25;
+    return 65;
+  }
+
+  function getMaxSpeedForBody(body) {
+    if (!body) return 32;
+    const id = body.id;
+    if (id === "sun") return 260;
+    if (id === "jupiter") return 130;
+    if (id === "saturn") return 115;
+    if (id === "uranus" || id === "neptune") return 65;
+    if (id === "earth" || id === "venus") return 32;
+    if (id === "mars") return 28;
+    if (id === "mercury") return 22;
+    if (id === "moon" || id === "pluto") return 16;
+    if (body.radius >= 350) return 22;
+    if (body.radius >= 150) return 16;
+    return 12;
   }
 
   const GRAVITY_UNIT = 6.0; // 1.0g = 6.0 blk/s^2 (slower, smoother liftoff & orbital feel)
@@ -76,7 +101,7 @@
     const orbitBlocks = orbitAu * AU_BLOCKS;
     const radius = id === "earth" ? EARTH_R : Math.max(180, Math.round(kmToBlocks(kmRadius)));
     const collisionRadius = id === "earth" ? EARTH_SOLID_R : radius;
-    const maxDrillWidth = id === "earth" ? 5 : getMaxDrillWidthForRadius(radius);
+    const maxDrillWidth = getMaxDrillWidthForRadius(radius, id);
     return registerBody({
       id,
       name,
@@ -109,7 +134,7 @@
     });
   }
 
-  // Build Sun + 8 Planets + Pluto
+  // Build Sun + 8 Planets + Pluto (Strict campaign ladder: Moon -> Mars -> Venus -> Mercury -> Jupiter -> Saturn -> Uranus -> Neptune -> Pluto -> Sun)
   addPlanet("sun", "The Sun", 0, 0, 696340, 27.9, {
     kind: "star",
     tempC: 5500,
@@ -118,11 +143,11 @@
     mantleColor: "#dc2626",
     coreColor: "#fef08a",
     atmoColor: "rgba(255, 160, 20, 0.35)",
-    radRadius: 225000,
-    surfaceDrillLv: 20,
-    coreDrillLv: 21,
-    minerals: [40, 39, 38, 37, 36, 35],
-    coreRewardCash: 25000000000000,
+    radRadius: 0,
+    surfaceDrillLv: 31,
+    coreDrillLv: 35,
+    minerals: [43, 44, 45, 46],
+    coreRewardCash: 250000000000000000,
   });
 
   addPlanet("mercury", "Mercury", 0.387, -0.44, 2439.7, 0.38, {
@@ -130,10 +155,10 @@
     color: "#a8a29e",
     crustColor: "#78716c",
     mantleColor: "#44403c",
-    surfaceDrillLv: 12,
-    coreDrillLv: 13,
-    minerals: [24, 25, 22],
-    coreRewardCash: 2200000000,
+    surfaceDrillLv: 17,
+    coreDrillLv: 19,
+    minerals: [28, 29, 30],
+    coreRewardCash: 380000000000,
   });
 
   addPlanet("venus", "Venus", 0.723, 0.24, 6051.8, 0.90, {
@@ -142,10 +167,10 @@
     crustColor: "#ca8a04",
     mantleColor: "#713f12",
     atmoColor: "rgba(250, 204, 21, 0.25)",
-    surfaceDrillLv: 13,
-    coreDrillLv: 14,
-    minerals: [26, 27, 25, 24],
-    coreRewardCash: 9500000000,
+    surfaceDrillLv: 15,
+    coreDrillLv: 17,
+    minerals: [26, 27, 25],
+    coreRewardCash: 68000000000,
   });
 
   addPlanet("earth", "Earth", 1.0, 0.0, 6371.0, 1.0, {
@@ -166,10 +191,10 @@
     crustColor: "#9a3412",
     mantleColor: "#431407",
     atmoColor: "rgba(234, 88, 12, 0.2)",
-    surfaceDrillLv: 14,
+    surfaceDrillLv: 13,
     coreDrillLv: 15,
-    minerals: [28, 29, 25, 26],
-    coreRewardCash: 38000000000,
+    minerals: [24, 25, 22],
+    coreRewardCash: 12000000000,
   });
 
   addPlanet("jupiter", "Jupiter", 5.204, -0.29, 69911, 2.53, {
@@ -178,10 +203,10 @@
     crustColor: "#b45309",
     mantleColor: "#7c2d12",
     atmoColor: "rgba(251, 146, 60, 0.24)",
-    surfaceDrillLv: 15,
-    coreDrillLv: 16,
-    minerals: [31, 32, 33, 29, 28],
-    coreRewardCash: 220000000000,
+    surfaceDrillLv: 19,
+    coreDrillLv: 22,
+    minerals: [31, 32, 33],
+    coreRewardCash: 7500000000000,
   });
 
   addPlanet("saturn", "Saturn", 9.582, 0.43, 58232, 1.07, {
@@ -193,10 +218,10 @@
     hasRings: true,
     ringInner: 11500,
     ringOuter: 21500,
-    surfaceDrillLv: 16,
-    coreDrillLv: 17,
-    minerals: [34, 35, 32, 33, 31],
-    coreRewardCash: 980000000000,
+    surfaceDrillLv: 22,
+    coreDrillLv: 25,
+    minerals: [34, 35, 36],
+    coreRewardCash: 150000000000000,
   });
 
   addPlanet("uranus", "Uranus", 19.201, -0.56, 25362, 0.89, {
@@ -208,10 +233,10 @@
     hasRings: true,
     ringInner: 6000,
     ringOuter: 8200,
-    surfaceDrillLv: 17,
-    coreDrillLv: 18,
-    minerals: [36, 34, 33, 35],
-    coreRewardCash: 4200000000000,
+    surfaceDrillLv: 25,
+    coreDrillLv: 27,
+    minerals: [37, 38],
+    coreRewardCash: 1200000000000000,
   });
 
   addPlanet("neptune", "Neptune", 30.047, 0.65, 24622, 1.14, {
@@ -220,10 +245,10 @@
     crustColor: "#1d4ed8",
     mantleColor: "#172554",
     atmoColor: "rgba(59, 130, 246, 0.24)",
-    surfaceDrillLv: 18,
-    coreDrillLv: 19,
-    minerals: [37, 36, 35, 34, 33],
-    coreRewardCash: 16000000000000,
+    surfaceDrillLv: 27,
+    coreDrillLv: 29,
+    minerals: [39, 40],
+    coreRewardCash: 7500000000000000,
   });
 
   addPlanet("pluto", "Pluto", 39.482, -0.71, 1188.3, 0.063, {
@@ -232,10 +257,10 @@
     color: "#c084fc",
     crustColor: "#6b21a8",
     mantleColor: "#3b0764",
-    surfaceDrillLv: 19,
-    coreDrillLv: 20,
-    minerals: [38, 39, 37, 36],
-    coreRewardCash: 55000000000000,
+    surfaceDrillLv: 29,
+    coreDrillLv: 31,
+    minerals: [41, 42],
+    coreRewardCash: 55000000000000000,
   });
 
   // Helper to attach moons to planets (1:1 distance & radius, min playable R = 15..28 blocks)
@@ -262,6 +287,10 @@
     parent.maxMoonOrbit = Math.max(parent.maxMoonOrbit || 0, Math.hypot(sx - parent.sx, sy - parent.sy) + radius);
 
     const g0 = opts.g0 != null ? opts.g0 : Math.max(0.03, Math.min(0.32, (kmRadius / 6371) * 0.45));
+    const hasExclusive = id !== "moon" && (
+      ["phobos", "deimos", "jup_m_0", "jup_m_1", "sat_m_0", "sat_m_1", "nep_m_0", "plu_m_0"].includes(id) ||
+      (h % 5 === 0)
+    );
     return registerBody({
       id,
       name,
@@ -273,8 +302,9 @@
       sy,
       radius,
       collisionRadius: radius,
-      maxDrillWidth: getMaxDrillWidthForRadius(radius),
+      maxDrillWidth: getMaxDrillWidthForRadius(radius, id),
       g0,
+      hasExclusiveOre: hasExclusive,
       tempC: opts.tempC != null ? opts.tempC : parent.tempC,
       color: opts.color || "#cbd5e1",
       crustColor: opts.crustColor || "#64748b",
@@ -299,9 +329,9 @@
     mantleColor: "#1e293b",
     coreColor: "#7dd3fc",
     surfaceDrillLv: 11,
-    coreDrillLv: 12,
+    coreDrillLv: 13,
     minerals: [21, 22, 23],
-    coreRewardCash: 650000000,
+    coreRewardCash: 1600000000,
     fixedLockOffset: 0,
   });
 
@@ -446,44 +476,64 @@
     const baseLv = parent ? parent.surfaceDrillLv : 12;
     if (body.moonRank === 0) return baseLv;
     const h = hash32(`${seed || 1337}::moonlock::${body.id}`);
-    const extra = body.fixedLockOffset != null ? Math.max(body.fixedLockOffset, 2 + (h % 3)) : (h % 5); // +0..+4 (half locked higher!)
-    return Math.min(21, baseLv + extra);
+    const extra = body.fixedLockOffset != null ? Math.max(body.fixedLockOffset, 2 + (h % 3)) : (h % 6);
+    return Math.min(34, baseLv + extra);
   }
 
   function getBodyCoreDrillLv(body, seed) {
     if (!body) return 11;
     if (body.coreDrillLv != null) return body.coreDrillLv;
-    return Math.min(21, getBodySurfaceDrillLv(body, seed) + 1);
+    return Math.min(35, getBodySurfaceDrillLv(body, seed) + 2);
   }
 
-  // 20 Cosmic Multi-Slot Minerals (IDs 21..40)
+  // 26 Cosmic Multi-Slot Minerals (IDs 21..46) strictly increasing by campaign planet
+  // Campaign: Moon -> Mars -> Venus -> Mercury -> Jupiter -> Saturn -> Uranus -> Neptune -> Pluto -> Sun
   const SPACE_MINERALS = [
-    { index: 21, id: "lunar_quartz", name: "Lunar Selenite", color: "#e2e8f0", shineColor: "#ffffff", edgeColor: "#64748b", value: 480000, hardnessMult: 6.5, slots: 2, body: "moon", minDrillLv: 11, shape: "crystal" },
-    { index: 22, id: "helium3", name: "Helium-3 Isotope", color: "#38bdf8", shineColor: "#bae6fd", edgeColor: "#0284c7", value: 1950000, hardnessMult: 7.5, slots: 3, body: "moon", minDrillLv: 11, shape: "prism" },
-    { index: 23, id: "lunar_pearl", name: "Mare Tranquil Pearl", color: "#a5f3fc", shineColor: "#ecfeff", edgeColor: "#0891b2", value: 6200000, hardnessMult: 9.0, slots: 4, body: "moon", minDrillLv: 12, shape: "singularity" },
+    // Moon ($2.4M -> $22M)
+    { index: 21, id: "lunar_quartz", name: "Lunar Selenite", color: "#e2e8f0", shineColor: "#ffffff", edgeColor: "#64748b", value: 2400000, hardnessMult: 7.5, slots: 2, body: "moon", minDrillLv: 11, shape: "crystal" },
+    { index: 22, id: "helium3", name: "Helium-3 Isotope", color: "#38bdf8", shineColor: "#bae6fd", edgeColor: "#0284c7", value: 7500000, hardnessMult: 9.0, slots: 3, body: "moon", minDrillLv: 12, shape: "prism" },
+    { index: 23, id: "lunar_pearl", name: "Mare Tranquil Pearl", color: "#a5f3fc", shineColor: "#ecfeff", edgeColor: "#0891b2", value: 22000000, hardnessMult: 11.0, slots: 4, body: "moon", minDrillLv: 13, shape: "singularity" },
 
-    { index: 24, id: "hermium", name: "Hermium Core Alloy", color: "#d6d3d1", shineColor: "#fafaf9", edgeColor: "#57534e", value: 12000000, hardnessMult: 10.5, slots: 3, body: "mercury", minDrillLv: 12, shape: "bar" },
-    { index: 25, id: "solaris_ash", name: "Sun-Baked Iridium", color: "#f59e0b", shineColor: "#fde68a", edgeColor: "#b45309", value: 28000000, hardnessMult: 12.0, slots: 4, body: "mercury", minDrillLv: 13, shape: "star" },
+    // Mars ($45M -> $120M)
+    { index: 24, id: "martian_hematite", name: "Martian Hematite", color: "#fb923c", shineColor: "#ffedd5", edgeColor: "#9a3412", value: 45000000, hardnessMult: 14.0, slots: 4, body: "mars", minDrillLv: 13, shape: "bar" },
+    { index: 25, id: "phobian_iron", name: "Olympus Craterite", color: "#ef4444", shineColor: "#fecaca", edgeColor: "#991b1b", value: 120000000, hardnessMult: 17.0, slots: 5, body: "mars", minDrillLv: 15, shape: "crystal" },
 
-    { index: 26, id: "sulfur_diamond", name: "Sulfur Diamond", color: "#facc15", shineColor: "#fef9c3", edgeColor: "#a16207", value: 54000000, hardnessMult: 14.0, slots: 4, body: "venus", minDrillLv: 13, shape: "octa" },
-    { index: 27, id: "pyro_emerald", name: "Venusian Pyro-Gem", color: "#84cc16", shineColor: "#ecfccb", edgeColor: "#4d7c0f", value: 115000000, hardnessMult: 16.0, slots: 5, body: "venus", minDrillLv: 14, shape: "crown" },
+    // Venus ($240M -> $680M)
+    { index: 26, id: "sulfur_diamond", name: "Sulfur Diamond", color: "#facc15", shineColor: "#fef9c3", edgeColor: "#a16207", value: 240000000, hardnessMult: 20.0, slots: 5, body: "venus", minDrillLv: 15, shape: "octa" },
+    { index: 27, id: "pyro_emerald", name: "Venusian Pyro-Gem", color: "#84cc16", shineColor: "#ecfccb", edgeColor: "#4d7c0f", value: 680000000, hardnessMult: 24.0, slots: 6, body: "venus", minDrillLv: 17, shape: "crown" },
 
-    { index: 28, id: "martian_hematite", name: "Martian Hematite", color: "#fb923c", shineColor: "#ffedd5", edgeColor: "#9a3412", value: 210000000, hardnessMult: 18.0, slots: 4, body: "mars", minDrillLv: 14, shape: "bar" },
-    { index: 29, id: "phobian_iron", name: "Olympus Craterite", color: "#ef4444", shineColor: "#fecaca", edgeColor: "#991b1b", value: 480000000, hardnessMult: 20.0, slots: 5, body: "mars", minDrillLv: 15, shape: "crystal" },
-    { index: 30, id: "deimos_voidite", name: "Deimos Voidite", color: "#c084fc", shineColor: "#f3e8ff", edgeColor: "#6b21a8", value: 1650000000, hardnessMult: 24.0, slots: 6, body: "mars", minDrillLv: 16, shape: "singularity" },
+    // Mercury ($1.2B -> $9.5B)
+    { index: 28, id: "hermium", name: "Hermium Core Alloy", color: "#d6d3d1", shineColor: "#fafaf9", edgeColor: "#57534e", value: 1200000000, hardnessMult: 28.0, slots: 6, body: "mercury", minDrillLv: 17, shape: "bar" },
+    { index: 29, id: "solaris_ash", name: "Sun-Baked Iridium", color: "#f59e0b", shineColor: "#fde68a", edgeColor: "#b45309", value: 3400000000, hardnessMult: 32.0, slots: 7, body: "mercury", minDrillLv: 18, shape: "star" },
+    { index: 30, id: "mercurian_core_gem", name: "Caloris Star-Pearl", color: "#fdba74", shineColor: "#fff7ed", edgeColor: "#9a3412", value: 9500000000, hardnessMult: 36.0, slots: 7, body: "mercury", minDrillLv: 19, shape: "singularity" },
 
-    { index: 31, id: "metallic_h", name: "Metallic Hydrogen", color: "#fb7185", shineColor: "#ffe4e6", edgeColor: "#9f1239", value: 920000000, hardnessMult: 22.0, slots: 5, body: "jupiter", minDrillLv: 15, shape: "prism" },
-    { index: 32, id: "ionian_brim", name: "Ionian Sulfur Opal", color: "#fde047", shineColor: "#fefce8", edgeColor: "#854d0e", value: 2200000000, hardnessMult: 25.0, slots: 6, body: "jupiter", minDrillLv: 16, shape: "octa" },
-    { index: 33, id: "europan_ice", name: "Europan Abyss Gem", color: "#67e8f9", shineColor: "#ecfeff", edgeColor: "#155e75", value: 5400000000, hardnessMult: 27.0, slots: 6, body: "jupiter", minDrillLv: 16, shape: "crystal" },
+    // Jupiter ($8.5B -> $78B)
+    { index: 31, id: "metallic_h", name: "Metallic Hydrogen", color: "#fb7185", shineColor: "#ffe4e6", edgeColor: "#9f1239", value: 8500000000, hardnessMult: 40.0, slots: 7, body: "jupiter", minDrillLv: 19, shape: "prism" },
+    { index: 32, id: "ionian_brim", name: "Ionian Sulfur Opal", color: "#fde047", shineColor: "#fefce8", edgeColor: "#854d0e", value: 26000000000, hardnessMult: 44.0, slots: 8, body: "jupiter", minDrillLv: 20, shape: "octa" },
+    { index: 33, id: "europan_ice", name: "Europan Abyss Gem", color: "#67e8f9", shineColor: "#ecfeff", edgeColor: "#155e75", value: 78000000000, hardnessMult: 48.0, slots: 8, body: "jupiter", minDrillLv: 22, shape: "crystal" },
 
-    { index: 34, id: "ring_sapphire", name: "Ring-Ice Sapphire", color: "#eab308", shineColor: "#fef08a", edgeColor: "#713f12", value: 7800000000, hardnessMult: 29.0, slots: 6, body: "saturn", minDrillLv: 16, shape: "prism" },
-    { index: 35, id: "titan_amber", name: "Titanian Methane Amber", color: "#d97706", shineColor: "#fde68a", edgeColor: "#78350f", value: 18500000000, hardnessMult: 32.0, slots: 7, body: "saturn", minDrillLv: 17, shape: "crown" },
+    // Saturn ($160B -> $1.4T)
+    { index: 34, id: "ring_sapphire", name: "Ring-Ice Sapphire", color: "#eab308", shineColor: "#fef08a", edgeColor: "#713f12", value: 160000000000, hardnessMult: 52.0, slots: 9, body: "saturn", minDrillLv: 22, shape: "prism" },
+    { index: 35, id: "titan_amber", name: "Titanian Methane Amber", color: "#d97706", shineColor: "#fde68a", edgeColor: "#78350f", value: 480000000000, hardnessMult: 56.0, slots: 9, body: "saturn", minDrillLv: 24, shape: "crown" },
+    { index: 36, id: "cassini_opal", name: "Cassini Halo Opal", color: "#fde68a", shineColor: "#fefce8", edgeColor: "#92400e", value: 1400000000000, hardnessMult: 60.0, slots: 10, body: "saturn", minDrillLv: 25, shape: "star" },
 
-    { index: 36, id: "uranian_diamond", name: "Uranian Cryo-Diamond", color: "#22d3ee", shineColor: "#cffafe", edgeColor: "#0e7490", value: 44000000000, hardnessMult: 36.0, slots: 8, body: "uranus", minDrillLv: 18, shape: "octa" },
-    { index: 37, id: "triton_core", name: "Neptunian Deep Azure", color: "#60a5fa", shineColor: "#dbeafe", edgeColor: "#1e40af", value: 115000000000, hardnessMult: 40.0, slots: 9, body: "neptune", minDrillLv: 19, shape: "singularity" },
-    { index: 38, id: "plutonium_ice", name: "Tombaugh Nitrogen Gem", color: "#a855f7", shineColor: "#f3e8ff", edgeColor: "#581c87", value: 280000000000, hardnessMult: 45.0, slots: 10, body: "pluto", minDrillLv: 20, shape: "crown" },
-    { index: 39, id: "styx_shard", name: "Charon Styxium", color: "#f472b6", shineColor: "#fce7f3", edgeColor: "#9d174d", value: 640000000000, hardnessMult: 48.0, slots: 11, body: "pluto", minDrillLv: 20, shape: "star" },
-    { index: 40, id: "helios_gem", name: "Photosphere Starcore", color: "#ff7a00", shineColor: "#fef08a", edgeColor: "#9a3412", value: 2400000000000, hardnessMult: 55.0, slots: 12, body: "sun", minDrillLv: 21, shape: "singularity" },
+    // Uranus ($3.2T -> $9.8T)
+    { index: 37, id: "uranian_diamond", name: "Uranian Cryo-Diamond", color: "#22d3ee", shineColor: "#cffafe", edgeColor: "#0e7490", value: 3200000000000, hardnessMult: 66.0, slots: 10, body: "uranus", minDrillLv: 25, shape: "octa" },
+    { index: 38, id: "miranda_shard", name: "Miranda Iceheart", color: "#67e8f9", shineColor: "#ecfeff", edgeColor: "#0369a1", value: 9800000000000, hardnessMult: 72.0, slots: 11, body: "uranus", minDrillLv: 27, shape: "crystal" },
+
+    // Neptune ($22T -> $68T)
+    { index: 39, id: "triton_core", name: "Neptunian Deep Azure", color: "#60a5fa", shineColor: "#dbeafe", edgeColor: "#1e40af", value: 22000000000000, hardnessMult: 80.0, slots: 11, body: "neptune", minDrillLv: 27, shape: "singularity" },
+    { index: 40, id: "proteus_cobalt", name: "Triton Vortex Gem", color: "#3b82f6", shineColor: "#eff6ff", edgeColor: "#1d4ed8", value: 68000000000000, hardnessMult: 88.0, slots: 12, body: "neptune", minDrillLv: 29, shape: "crown" },
+
+    // Pluto ($150T -> $460T)
+    { index: 41, id: "plutonium_ice", name: "Tombaugh Nitrogen Gem", color: "#a855f7", shineColor: "#f3e8ff", edgeColor: "#581c87", value: 150000000000000, hardnessMult: 96.0, slots: 12, body: "pluto", minDrillLv: 29, shape: "crown" },
+    { index: 42, id: "styx_shard", name: "Charon Styxium", color: "#f472b6", shineColor: "#fce7f3", edgeColor: "#9d174d", value: 460000000000000, hardnessMult: 108.0, slots: 13, body: "pluto", minDrillLv: 31, shape: "star" },
+
+    // The Sun ($2.4Q -> $95Q)
+    { index: 43, id: "helios_gem", name: "Photosphere Starcore", color: "#ff7a00", shineColor: "#fef08a", edgeColor: "#9a3412", value: 2400000000000000, hardnessMult: 125.0, slots: 14, body: "sun", minDrillLv: 31, shape: "singularity" },
+    { index: 44, id: "solar_corona_opal", name: "Chromosphere Flare", color: "#f97316", shineColor: "#fff7ed", edgeColor: "#9a3412", value: 8500000000000000, hardnessMult: 145.0, slots: 15, body: "sun", minDrillLv: 33, shape: "prism" },
+    { index: 45, id: "solar_plasma_ruby", name: "Convection Ruby", color: "#ef4444", shineColor: "#fee2e2", edgeColor: "#7f1d1d", value: 28000000000000000, hardnessMult: 170.0, slots: 16, body: "sun", minDrillLv: 34, shape: "crown" },
+    { index: 46, id: "helios_heart", name: "Singularity Starheart", color: "#fde047", shineColor: "#ffffff", edgeColor: "#b45309", value: 95000000000000000, hardnessMult: 205.0, slots: 18, body: "sun", minDrillLv: 35, shape: "singularity" },
   ];
 
   const SPACE_MINERAL_BY_IDX = Object.create(null);
@@ -491,16 +541,58 @@
     SPACE_MINERAL_BY_IDX[m.index] = m;
   });
 
+  // Generate ~20% ultra-rare EXCLUSIVE moon ores (index = 100 + body.idx, ONLY 1 small vein of 1-10 ores in entire Solar System!)
+  const EXCLUSIVE_MOON_ORES = [];
+  const EXCLUSIVE_PALETTE = [
+    ["#f472b6", "#fce7f3", "#9d174d"],
+    ["#34d399", "#d1fae5", "#065f46"],
+    ["#a78bfa", "#ede9fe", "#5b21b6"],
+    ["#fbbf24", "#fef3c7", "#92400e"],
+    ["#22d3ee", "#cffafe", "#155e75"],
+    ["#fb7185", "#ffe4e6", "#9f1239"],
+  ];
+  for (let i = 0; i < SOLAR_BODIES.length; i++) {
+    const b = SOLAR_BODIES[i];
+    if (!b.hasExclusiveOre || !b.parentId) continue;
+    const parent = BODY_BY_ID[b.parentId];
+    const pMins = parent && parent.minerals ? parent.minerals : [21];
+    const topIdx = pMins[pMins.length - 1];
+    const topMin = SPACE_MINERAL_BY_IDX[topIdx] || SPACE_MINERALS[0];
+    const h = hash32(`excl_ore::${b.id}`);
+    const mult = 5 + (h % 8); // 5x..12x parent top ore!
+    const pal = EXCLUSIVE_PALETTE[h % EXCLUSIVE_PALETTE.length];
+    const exOre = {
+      index: 100 + b.idx,
+      id: `excl_${b.id}`,
+      name: `${b.name} Relic-Gem`,
+      color: pal[0],
+      shineColor: pal[1],
+      edgeColor: pal[2],
+      value: Math.round(topMin.value * mult),
+      hardnessMult: Math.round(topMin.hardnessMult * 1.15),
+      slots: Math.min(18, (topMin.slots || 4) + 1),
+      body: b.id,
+      isExclusiveMoonOre: true,
+      minDrillLv: Math.min(35, getBodySurfaceDrillLv(b, 1337)),
+      shape: "singularity",
+    };
+    EXCLUSIVE_MOON_ORES.push(exOre);
+    SPACE_MINERAL_BY_IDX[exOre.index] = exOre;
+    b.exclusiveOreIndex = exOre.index;
+  }
+
   function getAnyMineralByIndex(idx) {
     if (idx <= 20) return C.getMineralByIndex(idx);
     return SPACE_MINERAL_BY_IDX[idx] || null;
   }
 
   function isCosmicMineralUnlocked(min, state) {
+    if (min.isExclusiveMoonOre) {
+      return (state.mineralsMined && state.mineralsMined[min.id]) > 0;
+    }
     const visited = state.visitedBodies || [];
     if (visited.includes(min.body)) return true;
     if ((state.mineralsMined && state.mineralsMined[min.id]) > 0) return true;
-    // Also check if any moon of that planet was visited
     for (let i = 0; i < visited.length; i++) {
       const b = BODY_BY_ID[visited[i]];
       if (b && b.parentId === min.body && b.minerals && b.minerals.includes(min.index)) return true;
@@ -518,114 +610,206 @@
 
   // Separate Space Engine track (unlocked ONLY after buying WALL-E Extinguisher Flight)
   // Exact 4.0× Earth Lift Power scaling across Lv.0 -> Lv.1 -> Lv.2 -> Lv.3 (+0.04 -> +0.16 -> +0.64 -> +2.56 blk/s²)
-  // ODE verified (G0=6.0, v0=1.5, burnRate=40): E2+F3 peaks 12,669 blk, E3+F2 peaks 162 blk, ONLY E3+F3 reaches Moon (~6.22m at 1x)
+  // Only 2 post-Earth unlocks: core:moon (for Mars/Venus/Mercury) & core:mercury (final, for Jupiter->Sun)!
   const SPACE_ENGINE_TIERS = [
     { name: "Starter CO₂ Nozzle", thrust: 6.04, cost: 0, family: "starter" },
     { name: "Spacery Pressure Valve I", thrust: 6.16, cost: 14000000, family: "spacery", req: "walle_owned" },
     { name: "Spacery Twin-Jet Thruster II", thrust: 6.64, cost: 48000000, family: "spacery", req: "walle_owned" },
     { name: "Spacery Orbital Escape Drive III", thrust: 8.56, cost: 352000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Booster IV", thrust: 14.0, cost: 950000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Sun-Baffle Jet V", thrust: 22.0, cost: 4200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Sulfur Thruster VI", thrust: 32.0, cost: 18000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Cryo-Booster VII", thrust: 46.0, cost: 78000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Gravity Lifter VIII", thrust: 66.0, cost: 420000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring Thruster IX", thrust: 96.0, cost: 2100000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Superconduct Jet X", thrust: 140.0, cost: 9800000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Ablative Drive XI", thrust: 210.0, cost: 48000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Star-Drive XII", thrust: 360.0, cost: 260000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Lunar Ion Booster IV", thrust: 18.0, cost: 950000000, family: "lunar", req: "core:moon" },
+    { name: "Inner-System Plasma Drive V", thrust: 34.0, cost: 2400000000, family: "lunar", req: "core:moon" },
+    { name: "Outer-System Fusion Drive VI", thrust: 90.0, cost: 160000000000, family: "mercurian", req: "core:mercury" },
+    { name: "Helios Star-Vector Drive VII", thrust: 220.0, cost: 420000000000, family: "mercurian", req: "core:mercury" },
   ];
 
   // Separate Space Fuel Tank track (unlocked ONLY after buying WALL-E Extinguisher Flight)
   // Exact 4.0× scaling across Lv.0 -> Lv.1 -> Lv.2 -> Lv.3 (20 -> 80 -> 320 -> 1,280 sF; burn = 0.5s -> 2.0s -> 8.0s -> 32.0s)
+  // Lv.4 locked strictly until Moon Core is broken (core:moon)! Final tier unlocks at core:mercury!
   const SPACE_FUEL_TIERS = [
     { name: "Built-In CO₂ Canister", maxSpaceFuel: 20, cost: 0, family: "starter" },
     { name: "Spacery Pressurized Tank I", maxSpaceFuel: 80, cost: 18000000, family: "spacery", req: "walle_owned" },
     { name: "Spacery Cryo-Orbital Tank II", maxSpaceFuel: 320, cost: 56000000, family: "spacery", req: "walle_owned" },
     { name: "Spacery Trans-Lunar Bay III", maxSpaceFuel: 1280, cost: 362000000, family: "spacery", req: "walle_owned" },
-    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 2800, cost: 980000000, family: "lunar", req: "visit:moon" },
-    { name: "Lunar Trans-Solar Reserve", maxSpaceFuel: 5600, cost: 2400000000, family: "lunar", req: "core:moon" },
-    { name: "Mercurian Plasma Cell", maxSpaceFuel: 11000, cost: 9200000000, family: "mercurian", req: "core:mercury" },
-    { name: "Venusian Pressure Reserve", maxSpaceFuel: 22000, cost: 36000000000, family: "venusian", req: "core:venus" },
-    { name: "Martian Interplanetary Bay", maxSpaceFuel: 44000, cost: 145000000000, family: "martian", req: "core:mars" },
-    { name: "Jovian Heavy Fusion Tank", maxSpaceFuel: 88000, cost: 820000000000, family: "jovian", req: "core:jupiter" },
-    { name: "Saturnian Ring-Drive Tank", maxSpaceFuel: 175000, cost: 4200000000000, family: "saturnian", req: "core:saturn" },
-    { name: "Uranian Deep-Space Cell", maxSpaceFuel: 350000, cost: 19000000000000, family: "uranian", req: "core:uranus" },
-    { name: "Neptunian Void Reservoir", maxSpaceFuel: 700000, cost: 88000000000000, family: "neptunian", req: "core:neptune" },
-    { name: "Plutonian Antimatter Core", maxSpaceFuel: 1400000, cost: 420000000000000, family: "plutonian", req: "core:pluto" },
+    { name: "Lunar Ion Fuel Tank", maxSpaceFuel: 4000, cost: 980000000, family: "lunar", req: "core:moon" },
+    { name: "Inner-System Reserve Bay", maxSpaceFuel: 12000, cost: 2500000000, family: "lunar", req: "core:moon" },
+    { name: "Outer-System Cryo-Bay", maxSpaceFuel: 45000, cost: 170000000000, family: "mercurian", req: "core:mercury" },
+    { name: "Interstellar Antimatter Tank", maxSpaceFuel: 180000, cost: 450000000000, family: "mercurian", req: "core:mercury" },
   ];
 
-  // Pure thermal/radiation shielding tiers (Heat Radiator stays 6 levels on Earth!)
+  // Multi-tier Thermal/Radiation Shielding (every Moon tier strictly > Earth Planetary max $120M-$152M!)
   const EXTRA_COOLER_TIERS = [
-    { name: "Lunar Thermal Baffle", safeDepth: 12000, lavaMult: 0.05, cost: 42000000, family: "lunar", req: "visit:moon" },
-    { name: "Mercurian Sun-Baffle Shield", safeDepth: 15000, lavaMult: 0.04, cost: 160000000, family: "mercurian", req: "visit:mercury" },
-    { name: "Venusian Sulfur Heat-Sink", safeDepth: 18000, lavaMult: 0.03, cost: 640000000, family: "venusian", req: "visit:venus" },
-    { name: "Martian Cryo-Loop Shield", safeDepth: 22000, lavaMult: 0.025, cost: 2400000000, family: "martian", req: "visit:mars" },
-    { name: "Jovian Pressure Sink", safeDepth: 30000, lavaMult: 0.02, cost: 14000000000, family: "jovian", req: "visit:jupiter" },
-    { name: "Saturnian Cryo-Ringsink", safeDepth: 40000, lavaMult: 0.015, cost: 68000000000, family: "saturnian", req: "visit:saturn" },
-    { name: "Uranian Superconduct Sink", safeDepth: 55000, lavaMult: 0.01, cost: 320000000000, family: "uranian", req: "visit:uranus" },
-    { name: "Neptunian Ablative Shell", safeDepth: 75000, lavaMult: 0.008, cost: 1600000000000, family: "neptunian", req: "visit:neptune" },
-    { name: "Helios Solar Corona Shield", safeDepth: 999999, lavaMult: 0.001, cost: 14000000000000, family: "helios", req: "core:pluto", solarShield: true },
+    { name: "Lunar Thermal Baffle I", safeDepth: 10000, lavaMult: 0.08, cost: 165000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Cryo-Shield II", safeDepth: 16000, lavaMult: 0.06, cost: 460000000, family: "lunar", req: "visit:moon" },
+    { name: "Martian Cryo-Loop I", safeDepth: 22000, lavaMult: 0.05, cost: 1280000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Martian Polar Jacket II", safeDepth: 30000, lavaMult: 0.04, cost: 3600000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Venusian Sulfur Sink I", safeDepth: 38000, lavaMult: 0.032, cost: 6800000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Venusian Acid Shield II", safeDepth: 48000, lavaMult: 0.026, cost: 19000000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Mercurian Sun-Baffle I", safeDepth: 58000, lavaMult: 0.022, cost: 36000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Mercurian Mirror Sink II", safeDepth: 68000, lavaMult: 0.018, cost: 98000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Jovian Pressure Sink I", safeDepth: 80000, lavaMult: 0.014, cost: 250000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Storm Mantle II", safeDepth: 92000, lavaMult: 0.012, cost: 740000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Deep Cryo-Shell III", safeDepth: 105000, lavaMult: 0.010, cost: 2150000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Saturnian Ring-Sink I", safeDepth: 120000, lavaMult: 0.008, cost: 5000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Titan Jacket II", safeDepth: 138000, lavaMult: 0.007, cost: 14500000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Core Shield III", safeDepth: 158000, lavaMult: 0.006, cost: 43000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Uranian Superconduct I", safeDepth: 180000, lavaMult: 0.005, cost: 98000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Uranian Cryo-Barrier II", safeDepth: 205000, lavaMult: 0.004, cost: 285000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Neptunian Ablative I", safeDepth: 235000, lavaMult: 0.0035, cost: 640000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Neptunian Abyss Sink II", safeDepth: 270000, lavaMult: 0.003, cost: 1850000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Plutonian Zero-Point I", safeDepth: 310000, lavaMult: 0.0025, cost: 4400000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Plutonian Kuiper Shell II", safeDepth: 360000, lavaMult: 0.002, cost: 12500000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Helios Corona Shield I", safeDepth: 120000, lavaMult: 0.001, cost: 28000000000000000, family: "helios", req: "core:pluto", solarShield: true },
+    { name: "Helios Photosphere Sink II", safeDepth: 240000, lavaMult: 0.0008, cost: 65000000000000000, family: "helios", req: "core:pluto&visit:sun", solarShield: true },
+    { name: "Helios Chromosphere Sink III", safeDepth: 380000, lavaMult: 0.0006, cost: 210000000000000000, family: "helios", req: "core:pluto&visit:sun", solarShield: true },
+    { name: "Helios Convection Sink IV", safeDepth: 500000, lavaMult: 0.0004, cost: 700000000000000000, family: "helios", req: "core:pluto&visit:sun", solarShield: true },
+    { name: "Helios Starcore Aegis V", safeDepth: 999999, lavaMult: 0.0002, cost: 2400000000000000000, family: "helios", req: "core:pluto&visit:sun", solarShield: true },
   ];
 
+  // Drill Bit Lv.12..35 (strictly increasing > $152M Earth Planetary, reaching 15w at Mercury, 25w at Jupiter, 65w at Sun!)
   const EXTRA_DRILL_TIERS = [
-    { name: "Lunar Plasma Auger", speed: 1650, digWidth: 3, boulder: true, cost: 38000000, family: "lunar", req: "visit:moon", unlocks: "3-Wide · Lunar Pearl & Deep Regolith (Lv.12)" },
-    { name: "Mercurian Sun-Lance", speed: 3200, digWidth: 5, boulder: true, cost: 185000000, family: "mercurian", req: "visit:mercury", unlocks: "5-Wide · Mercury Core & Baked Iridium (Lv.13)" },
-    { name: "Venusian Acid-Diamond Bit", speed: 6400, digWidth: 5, boulder: true, cost: 820000000, family: "venusian", req: "visit:venus", unlocks: "5-Wide · Venusian Pyro-Gem & Core (Lv.14)" },
-    { name: "Martian Oxide Ripper", speed: 13500, digWidth: 7, boulder: true, cost: 3400000000, family: "martian", req: "visit:mars", unlocks: "7-Wide · Mars Core & Olympus Craterite (Lv.15)" },
-    { name: "Jovian Storm-Core Cutter", speed: 29000, digWidth: 9, boulder: true, cost: 22000000000, family: "jovian", req: "visit:jupiter", unlocks: "9-Wide · Jovian Core & Deep Voidite (Lv.16)" },
-    { name: "Saturnian Ring-Shear Bit", speed: 64000, digWidth: 11, boulder: true, cost: 110000000000, family: "saturnian", req: "visit:saturn", unlocks: "11-Wide · Saturn Core & Methane Amber (Lv.17)" },
-    { name: "Uranian Cryo-Laser Drill", speed: 145000, digWidth: 11, boulder: true, cost: 520000000000, family: "uranian", req: "visit:uranus", unlocks: "11-Wide · Uranian Cryo-Core & Mantle (Lv.18)" },
-    { name: "Neptunian Abyss-Bore", speed: 340000, digWidth: 13, boulder: true, cost: 2400000000000, family: "neptunian", req: "visit:neptune", unlocks: "13-Wide · Neptunian Abyss Core (Lv.19)" },
-    { name: "Plutonian Singularity Bit", speed: 820000, digWidth: 13, boulder: true, cost: 11000000000000, family: "plutonian", req: "visit:pluto", unlocks: "13-Wide · Pluto & Charon Cores (Lv.20)" },
-    { name: "Helios Starbreaker Bit", speed: 2600000, digWidth: 15, boulder: true, cost: 85000000000000, family: "helios", req: "visit:sun", unlocks: "15-Wide · Solar Photosphere & Star Core (Lv.21)" },
+    // Moon (Lv.12-13)
+    { name: "Lunar Plasma Auger I", speed: 1850, digWidth: 3, boulder: true, cost: 195000000, family: "lunar", req: "visit:moon", unlocks: "3-Wide · Lunar Helium-3 & Deep Regolith (Lv.12)" },
+    { name: "Lunar Core-Bore II", speed: 3400, digWidth: 5, boulder: true, cost: 580000000, family: "lunar", req: "visit:moon", unlocks: "5-Wide · Mare Tranquil Pearl & Moon Core (Lv.13)" },
+    // Mars (Lv.14-15)
+    { name: "Martian Oxide Ripper I", speed: 6200, digWidth: 7, boulder: true, cost: 1500000000, family: "martian", req: "core:moon&visit:mars", unlocks: "7-Wide · Martian Mantle (Lv.14)" },
+    { name: "Martian Core Cutter II", speed: 11500, digWidth: 9, boulder: true, cost: 4200000000, family: "martian", req: "core:moon&visit:mars", unlocks: "9-Wide · Olympus Craterite & Mars Core (Lv.15)" },
+    // Venus (Lv.16-17)
+    { name: "Venusian Sulfur Drill I", speed: 21000, digWidth: 11, boulder: true, cost: 8200000000, family: "venusian", req: "core:mars&visit:venus", unlocks: "11-Wide · Venusian Deep Crust (Lv.16)" },
+    { name: "Venusian Acid-Diamond II", speed: 39000, digWidth: 13, boulder: true, cost: 22000000000, family: "venusian", req: "core:mars&visit:venus", unlocks: "13-Wide · Venusian Pyro-Gem & Venus Core (Lv.17)" },
+    // Mercury (Lv.18-19 -> unlocks 15-wide ready for Jupiter!)
+    { name: "Mercurian Sun-Lance I", speed: 74000, digWidth: 13, boulder: true, cost: 42000000000, family: "mercurian", req: "core:venus&visit:mercury", unlocks: "13-Wide · Sun-Baked Iridium (Lv.18)" },
+    { name: "Mercurian Caloris Bore II", speed: 140000, digWidth: 15, boulder: true, cost: 115000000000, family: "mercurian", req: "core:venus&visit:mercury", unlocks: "15-Wide · Caloris Star-Pearl & Mercury Core (Lv.19)" },
+    // Jupiter (Lv.20-22 -> 17 -> 21 -> 25 wide peak!)
+    { name: "Jovian Storm Cutter I", speed: 265000, digWidth: 17, boulder: true, cost: 290000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "17-Wide · Ionian Sulfur Opal (Lv.20)" },
+    { name: "Jovian Pressure Auger II", speed: 510000, digWidth: 21, boulder: true, cost: 860000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "21-Wide · Jovian Deep Mantle (Lv.21)" },
+    { name: "Jovian Core Breaker III", speed: 980000, digWidth: 25, boulder: true, cost: 2400000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "25-Wide · Europan Abyss Gem & Jupiter Core (Lv.22)" },
+    // Saturn (Lv.23-25 -> 25 -> 27 -> 29 wide)
+    { name: "Saturnian Ring-Shear I", speed: 1900000, digWidth: 25, boulder: true, cost: 5400000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "25-Wide · Saturn Upper Mantle (Lv.23)" },
+    { name: "Saturnian Titan Lance II", speed: 3700000, digWidth: 27, boulder: true, cost: 15500000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "27-Wide · Titanian Methane Amber (Lv.24)" },
+    { name: "Saturnian Halo Bore III", speed: 7200000, digWidth: 29, boulder: true, cost: 46000000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "29-Wide · Cassini Halo Opal & Saturn Core (Lv.25)" },
+    // Uranus (Lv.26-27 -> 31 -> 33 wide)
+    { name: "Uranian Cryo-Laser I", speed: 14000000, digWidth: 31, boulder: true, cost: 105000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "31-Wide · Uranian Deep Ice (Lv.26)" },
+    { name: "Uranian Core-Shatter II", speed: 27500000, digWidth: 33, boulder: true, cost: 310000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "33-Wide · Miranda Iceheart & Uranus Core (Lv.27)" },
+    // Neptune (Lv.28-29 -> 35 -> 37 wide)
+    { name: "Neptunian Abyss-Bore I", speed: 54000000, digWidth: 35, boulder: true, cost: 680000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "35-Wide · Neptunian Deep Mantle (Lv.28)" },
+    { name: "Neptunian Vortex Drill II", speed: 108000000, digWidth: 37, boulder: true, cost: 2000000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "37-Wide · Triton Vortex Gem & Neptune Core (Lv.29)" },
+    // Pluto (Lv.30-31 -> 39 -> 41 wide)
+    { name: "Plutonian Singularity I", speed: 215000000, digWidth: 39, boulder: true, cost: 4600000000000000, family: "plutonian", req: "core:neptune&visit:pluto", unlocks: "39-Wide · Pluto Deep Ice (Lv.30)" },
+    { name: "Plutonian Kuiper Bit II", speed: 430000000, digWidth: 41, boulder: true, cost: 13500000000000000, family: "plutonian", req: "core:neptune&visit:pluto", unlocks: "41-Wide · Charon Styxium & Pluto Core (Lv.31)" },
+    // The Sun (Lv.32-35 -> 45 -> 51 -> 57 -> 65 wide!)
+    { name: "Helios Corona Cutter I", speed: 920000000, digWidth: 45, boulder: true, cost: 72000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "45-Wide · Solar Photosphere (Lv.32)" },
+    { name: "Helios Flare Lance II", speed: 2100000000, digWidth: 51, boulder: true, cost: 240000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "51-Wide · Chromosphere Flare (Lv.33)" },
+    { name: "Helios Plasma Saw III", speed: 4800000000, digWidth: 57, boulder: true, cost: 780000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "57-Wide · Convection Ruby (Lv.34)" },
+    { name: "Helios Starbreaker IV", speed: 12000000000, digWidth: 65, boulder: true, cost: 2700000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "65-Wide · Singularity Starheart & Sun Core (Lv.35)" },
   ];
 
   const EXTRA_CARGO_TIERS = [
-    { name: "Lunar Crater Freight Hold", capacity: 150, cost: 14000000, family: "lunar", req: "visit:moon" },
-    { name: "Mercurian Heat-Vault Hold", capacity: 210, cost: 92000000, family: "mercurian", req: "visit:mercury" },
-    { name: "Venusian Lead-Lined Hold", capacity: 290, cost: 410000000, family: "venusian", req: "visit:venus" },
-    { name: "Martian Colony Hauler", capacity: 390, cost: 1800000000, family: "martian", req: "visit:mars" },
-    { name: "Jovian Gravity Barges", capacity: 540, cost: 12000000000, family: "jovian", req: "visit:jupiter" },
-    { name: "Saturnian Ring Freighter", capacity: 740, cost: 58000000000, family: "saturnian", req: "visit:saturn" },
-    { name: "Uranian Deep-Cryo Vault", capacity: 1000, cost: 280000000000, family: "uranian", req: "visit:uranus" },
-    { name: "Neptunian Tide Hold", capacity: 1350, cost: 1400000000000, family: "neptunian", req: "visit:neptune" },
-    { name: "Plutonian Vault Infinity", capacity: 1900, cost: 6800000000000, family: "plutonian", req: "visit:pluto" },
+    { name: "Lunar Freight Hold I", capacity: 140, cost: 160000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Vault Hold II", capacity: 190, cost: 440000000, family: "lunar", req: "visit:moon" },
+    { name: "Martian Colony Hauler I", capacity: 250, cost: 1200000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Martian Heavy Bay II", capacity: 320, cost: 3400000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Venusian Lead Vault I", capacity: 410, cost: 6500000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Venusian Cloud Hold II", capacity: 520, cost: 18000000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Mercurian Heat Hold I", capacity: 650, cost: 34000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Mercurian Core Vault II", capacity: 800, cost: 92000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Jovian Gravity Barge I", capacity: 1000, cost: 240000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Leviathan Bay II", capacity: 1250, cost: 720000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Deep Hold III", capacity: 1550, cost: 2100000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Saturnian Ring Freighter I", capacity: 1900, cost: 4800000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Titan Vault II", capacity: 2300, cost: 14000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Halo Hold III", capacity: 2800, cost: 42000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Uranian Cryo Vault I", capacity: 3400, cost: 95000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Uranian Core Hold II", capacity: 4100, cost: 280000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Neptunian Tide Hold I", capacity: 5000, cost: 620000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Neptunian Abyss Bay II", capacity: 6000, cost: 1800000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Plutonian Kuiper Vault I", capacity: 7200, cost: 4200000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Plutonian Star Vault II", capacity: 8600, cost: 12000000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Helios Solar Hold I", capacity: 11000, cost: 65000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Plasma Vault II", capacity: 14000, cost: 210000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Starcore Bay III", capacity: 18000, cost: 700000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Infinity Vault IV", capacity: 25000, cost: 2400000000000000000, family: "helios", req: "core:pluto&visit:sun" },
   ];
 
   const EXTRA_FUEL_TIERS = [
-    { name: "Lunar Deuterium Tank", maxFuel: 16000, cost: 18000000, family: "lunar", req: "visit:moon" },
-    { name: "Mercurian Solar Tank", maxFuel: 26000, cost: 110000000, family: "mercurian", req: "visit:mercury" },
-    { name: "Venusian Cloud Tank", maxFuel: 40000, cost: 480000000, family: "venusian", req: "visit:venus" },
-    { name: "Martian Polar Reserve", maxFuel: 62000, cost: 2100000000, family: "martian", req: "visit:mars" },
-    { name: "Jovian Gas Collector", maxFuel: 110000, cost: 14000000000, family: "jovian", req: "visit:jupiter" },
-    { name: "Saturnian Hydrocarbon Bay", maxFuel: 185000, cost: 65000000000, family: "saturnian", req: "visit:saturn" },
-    { name: "Uranian Slurry Tank", maxFuel: 310000, cost: 310000000000, family: "uranian", req: "visit:uranus" },
-    { name: "Neptunian Ice Fuel Bay", maxFuel: 520000, cost: 1500000000000, family: "neptunian", req: "visit:neptune" },
-    { name: "Plutonian Deep Reserve", maxFuel: 900000, cost: 7200000000000, family: "plutonian", req: "visit:pluto" },
+    { name: "Lunar Deuterium Tank I", maxFuel: 18000, cost: 175000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Helium-3 Tank II", maxFuel: 36000, cost: 510000000, family: "lunar", req: "visit:moon" },
+    { name: "Martian Polar Reserve I", maxFuel: 72000, cost: 1380000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Martian Deep Tank II", maxFuel: 140000, cost: 3900000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Venusian Cloud Tank I", maxFuel: 260000, cost: 7400000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Venusian Core Reserve II", maxFuel: 480000, cost: 20500000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Mercurian Solar Tank I", maxFuel: 880000, cost: 38000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Mercurian Fusion Bay II", maxFuel: 1600000, cost: 105000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Jovian Gas Collector I", maxFuel: 3200000, cost: 265000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Deep Reserve II", maxFuel: 6400000, cost: 780000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Core Tank III", maxFuel: 12500000, cost: 2250000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Saturnian Hydrocarbon I", maxFuel: 24000000, cost: 5200000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Cryo Bay II", maxFuel: 48000000, cost: 15000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Ring Reserve III", maxFuel: 96000000, cost: 44000000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Uranian Slurry Tank I", maxFuel: 185000000, cost: 100000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Uranian Core Bay II", maxFuel: 360000000, cost: 295000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Neptunian Ice Bay I", maxFuel: 700000000, cost: 650000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Neptunian Void Tank II", maxFuel: 1400000000, cost: 1900000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Plutonian Reserve I", maxFuel: 2800000000, cost: 4400000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Plutonian Star Bay II", maxFuel: 5600000000, cost: 12800000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Helios Plasma Tank I", maxFuel: 14000000000, cost: 68000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Flare Bay II", maxFuel: 35000000000, cost: 220000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Convection Tank III", maxFuel: 90000000000, cost: 740000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Starcore Reservoir IV", maxFuel: 240000000000, cost: 2500000000000000000, family: "helios", req: "core:pluto&visit:sun" },
   ];
 
   const EXTRA_ENGINE_TIERS = [
-    { name: "Lunar Ion Treads", moveSpeed: 18.0, surfaceSpeed: 6.4, fuelEff: 4.0, cost: 15000000, family: "lunar", req: "visit:moon" },
-    { name: "Mercurian Warp Treads", moveSpeed: 22.0, surfaceSpeed: 7.4, fuelEff: 5.0, cost: 96000000, family: "mercurian", req: "visit:mercury" },
-    { name: "Venusian Sulfur Drive", moveSpeed: 27.0, surfaceSpeed: 8.4, fuelEff: 6.2, cost: 430000000, family: "venusian", req: "visit:venus" },
-    { name: "Martian Dune Turbine", moveSpeed: 33.0, surfaceSpeed: 9.6, fuelEff: 7.8, cost: 1900000000, family: "martian", req: "visit:mars" },
-    { name: "Jovian Maglev Track", moveSpeed: 42.0, surfaceSpeed: 11.2, fuelEff: 10.0, cost: 11000000000, family: "jovian", req: "visit:jupiter" },
-    { name: "Saturnian Gyro Drive", moveSpeed: 54.0, surfaceSpeed: 13.0, fuelEff: 13.0, cost: 54000000000, family: "saturnian", req: "visit:saturn" },
-    { name: "Uranian Cryo Thruster", moveSpeed: 68.0, surfaceSpeed: 15.2, fuelEff: 17.0, cost: 260000000000, family: "uranian", req: "visit:uranus" },
-    { name: "Neptunian Vortex Drive", moveSpeed: 86.0, surfaceSpeed: 18.0, fuelEff: 22.0, cost: 1300000000000, family: "neptunian", req: "visit:neptune" },
-    { name: "Plutonian Slipstream", moveSpeed: 112.0, surfaceSpeed: 22.0, fuelEff: 30.0, cost: 6400000000000, family: "plutonian", req: "visit:pluto" },
+    { name: "Lunar Ion Treads I", moveSpeed: 18.0, surfaceSpeed: 6.4, fuelEff: 4.0, cost: 170000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Mag-Track II", moveSpeed: 22.0, surfaceSpeed: 7.2, fuelEff: 5.0, cost: 480000000, family: "lunar", req: "visit:moon" },
+    { name: "Martian Dune Drive I", moveSpeed: 27.0, surfaceSpeed: 8.0, fuelEff: 6.5, cost: 1320000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Martian Storm Track II", moveSpeed: 33.0, surfaceSpeed: 9.0, fuelEff: 8.2, cost: 3700000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Venusian Sulfur Drive I", moveSpeed: 40.0, surfaceSpeed: 10.2, fuelEff: 10.5, cost: 7000000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Venusian Pressure Track II", moveSpeed: 48.0, surfaceSpeed: 11.4, fuelEff: 13.0, cost: 19500000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Mercurian Warp Treads I", moveSpeed: 58.0, surfaceSpeed: 12.8, fuelEff: 16.5, cost: 36500000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Mercurian Solar Drive II", moveSpeed: 70.0, surfaceSpeed: 14.4, fuelEff: 21.0, cost: 100000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Jovian Maglev Track I", moveSpeed: 86.0, surfaceSpeed: 16.5, fuelEff: 27.0, cost: 255000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Storm Drive II", moveSpeed: 106.0, surfaceSpeed: 18.8, fuelEff: 35.0, cost: 750000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Hyper-Rail III", moveSpeed: 130.0, surfaceSpeed: 21.5, fuelEff: 45.0, cost: 2180000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Saturnian Gyro Drive I", moveSpeed: 142.0, surfaceSpeed: 24.0, fuelEff: 58.0, cost: 5050000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Ring Rail II", moveSpeed: 155.0, surfaceSpeed: 27.0, fuelEff: 75.0, cost: 14600000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Flux Drive III", moveSpeed: 170.0, surfaceSpeed: 30.0, fuelEff: 96.0, cost: 43200000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Uranian Cryo Thruster I", moveSpeed: 184.0, surfaceSpeed: 33.0, fuelEff: 122.0, cost: 97000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Uranian Ice Drive II", moveSpeed: 198.0, surfaceSpeed: 36.0, fuelEff: 155.0, cost: 286000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Neptunian Vortex Drive I", moveSpeed: 212.0, surfaceSpeed: 40.0, fuelEff: 200.0, cost: 635000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Neptunian Deep Drive II", moveSpeed: 226.0, surfaceSpeed: 44.0, fuelEff: 260.0, cost: 1840000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Plutonian Slipstream I", moveSpeed: 240.0, surfaceSpeed: 48.0, fuelEff: 340.0, cost: 4300000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Plutonian Void Track II", moveSpeed: 252.0, surfaceSpeed: 52.0, fuelEff: 440.0, cost: 12300000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Helios Solar Treads I", moveSpeed: 260.0, surfaceSpeed: 58.0, fuelEff: 600.0, cost: 67000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Flare Track II", moveSpeed: 270.0, surfaceSpeed: 64.0, fuelEff: 820.0, cost: 215000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Plasma Drive III", moveSpeed: 280.0, surfaceSpeed: 72.0, fuelEff: 1120.0, cost: 720000000000000000, family: "helios", req: "core:pluto&visit:sun" },
+    { name: "Helios Starcore Drive IV", moveSpeed: 300.0, surfaceSpeed: 84.0, fuelEff: 1600.0, cost: 2450000000000000000, family: "helios", req: "core:pluto&visit:sun" },
   ];
 
   const EXTRA_HULL_TIERS = [
-    { name: "Lunar Titanium Shell", maxHull: 2400, cost: 16000000, family: "lunar", req: "visit:moon" },
-    { name: "Mercurian Heat Plate", maxHull: 3600, cost: 98000000, family: "mercurian", req: "visit:mercury" },
-    { name: "Venusian Pressure Hull", maxHull: 5400, cost: 450000000, family: "venusian", req: "visit:venus" },
-    { name: "Martian Oxide Plating", maxHull: 8200, cost: 2000000000, family: "martian", req: "visit:mars" },
-    { name: "Jovian Crush-Proof Hull", maxHull: 12800, cost: 13000000000, family: "jovian", req: "visit:jupiter" },
-    { name: "Saturnian Alloy Frame", maxHull: 19500, cost: 62000000000, family: "saturnian", req: "visit:saturn" },
-    { name: "Uranian Super-Alloy", maxHull: 30000, cost: 300000000000, family: "uranian", req: "visit:uranus" },
-    { name: "Neptunian Deep Armor", maxHull: 48000, cost: 1450000000000, family: "neptunian", req: "visit:neptune" },
-    { name: "Plutonian Starforged Hull", maxHull: 85000, cost: 7200000000000, family: "plutonian", req: "visit:pluto" },
+    { name: "Lunar Titanium Shell I", maxHull: 2400, cost: 162000000, family: "lunar", req: "visit:moon" },
+    { name: "Lunar Reinforced Frame II", maxHull: 3600, cost: 455000000, family: "lunar", req: "visit:moon" },
+    { name: "Martian Oxide Plating I", maxHull: 5400, cost: 1250000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Martian Iron Aegis II", maxHull: 7800, cost: 3500000000, family: "martian", req: "core:moon&visit:mars" },
+    { name: "Venusian Pressure Hull I", maxHull: 11200, cost: 6650000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Venusian Acid Shell II", maxHull: 16000, cost: 18500000000, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Mercurian Heat Plate I", maxHull: 23000, cost: 35000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Mercurian Mirror Armor II", maxHull: 32000, cost: 95000000000, family: "mercurian", req: "core:venus&visit:mercury" },
+    { name: "Jovian Crush Hull I", maxHull: 45000, cost: 245000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Storm Frame II", maxHull: 64000, cost: 730000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Jovian Leviathan Armor III", maxHull: 90000, cost: 2120000000000, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Saturnian Alloy Frame I", maxHull: 110000, cost: 4900000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Titan Hull II", maxHull: 130000, cost: 14200000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Saturnian Halo Shell III", maxHull: 152000, cost: 42500000000000, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Uranian Super-Alloy I", maxHull: 170000, cost: 96000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Uranian Cryo Plate II", maxHull: 185000, cost: 282000000000000, family: "uranian", req: "core:saturn&visit:uranus" },
+    { name: "Neptunian Deep Armor I", maxHull: 196000, cost: 630000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Neptunian Abyss Shell II", maxHull: 205000, cost: 1820000000000000, family: "neptunian", req: "core:uranus&visit:neptune" },
+    { name: "Plutonian Starforged I", maxHull: 212000, cost: 4250000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Plutonian Kuiper Frame II", maxHull: 216000, cost: 12100000000000000, family: "plutonian", req: "core:neptune&visit:pluto" },
+    { name: "Helios Solar Frame I", maxHull: 220000, cost: 26000000000000000, family: "helios", req: "core:pluto", solarHull: true },
+    { name: "Helios Corona Plate II", maxHull: 360000, cost: 66000000000000000, family: "helios", req: "core:pluto&visit:sun", solarHull: true },
+    { name: "Helios Flare Aegis III", maxHull: 580000, cost: 212000000000000000, family: "helios", req: "core:pluto&visit:sun", solarHull: true },
+    { name: "Helios Convection Hull IV", maxHull: 920000, cost: 710000000000000000, family: "helios", req: "core:pluto&visit:sun", solarHull: true },
+    { name: "Helios Starcore Bastion V", maxHull: 1500000, cost: 2420000000000000000, family: "helios", req: "core:pluto&visit:sun", solarHull: true },
   ];
 
   const EXTRA_MAP = {
@@ -647,35 +831,33 @@
     return base.concat(extra);
   }
 
-  const PROGRESSION_ORDER = ["moon", "mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto", "sun"];
+  const PROGRESSION_ORDER = ["moon", "mars", "venus", "mercury", "jupiter", "saturn", "uranus", "neptune", "pluto", "sun"];
 
-  function hasProgressedPast(targetId, list) {
-    if (!Array.isArray(list) || list.length === 0) return false;
-    if (list.includes(targetId)) return true;
-    const tRank = PROGRESSION_ORDER.indexOf(targetId);
-    if (tRank === -1) return false;
-    for (let i = 0; i < list.length; i++) {
-      const b = BODY_BY_ID[list[i]];
-      const checkId = b && b.parentId ? b.parentId : list[i];
-      const r = PROGRESSION_ORDER.indexOf(checkId);
-      if (r >= tRank) return true;
-    }
-    return false;
-  }
-
-  function isRequirementMet(req, state) {
+  function isSingleReqMet(req, state) {
     if (!req) return true;
     if (req === "space") return !!state.spaceUnlocked;
     if (req === "walle_owned") return !!state.spaceUnlocked && (state.upgrades?.walleFlight || 0) >= 1;
     if (req.startsWith("visit:")) {
       const bid = req.slice(6);
-      return hasProgressedPast(bid, state.visitedBodies);
+      return Array.isArray(state.visitedBodies) && state.visitedBodies.includes(bid);
     }
     if (req.startsWith("core:")) {
       const bid = req.slice(5);
-      return hasProgressedPast(bid, state.coredBodies);
+      return Array.isArray(state.coredBodies) && state.coredBodies.includes(bid);
     }
     return true;
+  }
+
+  function isRequirementMet(req, state) {
+    if (!req) return true;
+    if (req.includes("&")) {
+      const parts = req.split("&");
+      for (let i = 0; i < parts.length; i++) {
+        if (!isSingleReqMet(parts[i].trim(), state)) return false;
+      }
+      return true;
+    }
+    return isSingleReqMet(req, state);
   }
 
   function isTierUnlocked(tier, state, curLv, idx) {
@@ -776,50 +958,108 @@
     return _earthExtraTpByCoord.get(`${c},${r}`) || null;
   }
 
-  // 4-Way Axis Teleports for non-Earth bodies (radius >= 200)
+  // 4-Corner Surface Rim Gates + Size/Speed-Scaled 4-Axis Underground Teleports for non-Earth bodies
   const _bodyTpCache = new Map();
 
   function getBodyAxisTeleports(body, seed = 1337) {
-    if (!body || body.id === "earth" || body.radius < 200) return [];
+    if (!body || body.id === "earth" || body.radius < 35) return [];
     const key = `${body.id}|${seed}`;
     if (_bodyTpCache.has(key)) return _bodyTpCache.get(key).list;
 
     const list = [];
     const byCoord = new Map();
-    const step = body.radius >= 900 ? 200 : Math.max(80, Math.floor(body.radius / 2));
-    const maxTiers = Math.min(4, Math.max(1, Math.floor((body.radius - 30) / step)));
-    const jitterMax = Math.min(40, Math.floor(step * 0.2));
+    const pushTp = (tp) => {
+      list.push(tp);
+      byCoord.set(`${tp.col},${tp.row}`, tp);
+    };
 
-    for (let t = 1; t <= maxTiers; t++) {
-      const h = coordHash(seed || 1337, body.idx, t * 71, 911);
-      const depthFromSurf = Math.max(25, Math.min(body.radius - 20, t * step + ((h % (jitterMax * 2 + 1)) - jitterMax)));
-      const dCore = Math.max(16, body.radius - depthFromSurf);
-      const latOff = (((h >>> 8) % 37) - 18);
-      const depthM = Math.round(depthFromSurf * 5);
+    // Cardinal surface rim gates outside collisionRadius (4-corner N/S/W/E for R>=90, N/S for 35<=R<90)
+    const surfR = Math.ceil(body.collisionRadius);
+    const surfAxes = body.radius >= 90
+      ? [
+          ["north", "North", 0, -surfR - 1],
+          ["south", "South", 0, surfR + 1],
+          ["west", "West", -surfR - 1, 0],
+          ["east", "East", surfR + 1, 0],
+        ]
+      : [
+          ["north", "North", 0, -surfR - 1],
+          ["south", "South", 0, surfR + 1],
+        ];
+    for (let i = 0; i < surfAxes.length; i++) {
+      const [axis, label, col, row] = surfAxes[i];
+      pushTp({
+        id: `ctp_${body.id}_surf_${axis}`,
+        bodyId: body.id,
+        sub: 94 + i,
+        tier: 0,
+        index: 1 + i,
+        col,
+        row,
+        depthM: 0,
+        axis,
+        isSurface: true,
+        name: `${body.name} ${label} Surface Gate (0m)`,
+      });
+    }
 
-      const axes = [
-        ["north", "N", latOff, -dCore],
-        ["south", "S", latOff, dCore],
-        ["west", "W", -dCore, latOff],
-        ["east", "E", dCore, latOff],
-      ];
-      for (let a = 0; a < axes.length; a++) {
-        const [axis, abbr, col, row] = axes[a];
-        const tp = {
-          id: `ctp_${body.id}_${t}_${axis}`,
-          bodyId: body.id,
-          sub: 40 + t * 4 + a,
-          tier: t,
-          index: t * 4 + a,
-          col: Math.round(col),
-          row: Math.round(row),
-          depthM,
-          axis,
-          name: `${body.name} ${abbr}-Gate #${t} (${depthM.toLocaleString()}m)`,
-        };
-        list.push(tp);
-        byCoord.set(`${tp.col},${tp.row}`, tp);
+    // Underground 4-axis gates scaled by body size & max speed (small moons < 80 get 0 underground gates)
+    if (body.radius >= 80) {
+      let maxTiers = 2;
+      if (body.id === "sun") maxTiers = 14;
+      else if (body.radius >= 8000) maxTiers = body.id === "jupiter" ? 10 : 8;
+      else if (body.radius >= 3000) maxTiers = 6;
+      else if (body.radius >= 500) maxTiers = 4;
+      else if (body.radius >= 350) maxTiers = 3;
+      else maxTiers = 2;
+
+      const step = Math.max(40, (body.radius - 16) / (maxTiers + 0.5));
+      const jitterMax = Math.min(35, Math.floor(step * 0.16));
+
+      for (let t = 1; t <= maxTiers; t++) {
+        const h = coordHash(seed || 1337, body.idx, t * 71, 911);
+        const depthFromSurf = Math.max(20, Math.min(body.radius - 16, Math.round(t * step) + ((h % (jitterMax * 2 + 1)) - jitterMax)));
+        const dCore = Math.max(12, body.radius - depthFromSurf);
+        const latOff = (((h >>> 8) % 25) - 12);
+        const depthM = Math.round(depthFromSurf * 5);
+
+        const axes = [
+          ["north", "N", latOff, -dCore],
+          ["south", "S", latOff, dCore],
+          ["west", "W", -dCore, latOff],
+          ["east", "E", dCore, latOff],
+        ];
+        for (let a = 0; a < axes.length; a++) {
+          const [axis, abbr, col, row] = axes[a];
+          pushTp({
+            id: `ctp_${body.id}_${t}_${axis}`,
+            bodyId: body.id,
+            sub: 40 + ((t * 4 + a) % 50),
+            tier: t,
+            index: 10 + t * 4 + a,
+            col: Math.round(col),
+            row: Math.round(row),
+            depthM,
+            axis,
+            isSurface: false,
+            name: `${body.name} ${abbr}-Gate #${t} (${depthM.toLocaleString()}m)`,
+          });
+        }
       }
+      // Core Gate right outside the 5x5 core
+      pushTp({
+        id: `ctp_${body.id}_core_n`,
+        bodyId: body.id,
+        sub: 92,
+        tier: maxTiers + 1,
+        index: 10 + (maxTiers + 1) * 4,
+        col: 0,
+        row: -6,
+        depthM: Math.round((body.radius - 6) * 5),
+        axis: "north",
+        isSurface: false,
+        name: `${body.name} Core Gate (${Math.round((body.radius - 6) * 5).toLocaleString()}m)`,
+      });
     }
 
     const entry = { list, byCoord };
@@ -828,14 +1068,31 @@
   }
 
   function getBodyAxisTeleportAt(body, c, r, seed = 1337) {
-    if (!body || body.id === "earth" || body.radius < 200) return null;
+    if (!body || body.id === "earth" || body.radius < 35) return null;
     const key = `${body.id}|${seed}`;
     if (!_bodyTpCache.has(key)) getBodyAxisTeleports(body, seed);
     return _bodyTpCache.get(key)?.byCoord.get(`${c},${r}`) || null;
   }
 
   // O(1) deterministic macro-cell chunked cosmic ore generator (Small 1-10, Medium 11-49, Big 50+)
+  // Plus ~20% ultra-rare exclusive Moon Ores (EXACTLY 1 small vein of 1-10 ores per moon!)
   function getCosmicChunkMineral(body, c, r, seed) {
+    if (body.hasExclusiveOre && body.exclusiveOreIndex) {
+      const eh = coordHash(seed || 1337, body.idx + 333, 17, 53);
+      const maxR = Math.max(6, Math.min(body.radius - 4, Math.round(body.radius * 0.55)));
+      const ang = ((eh & 1023) / 1024) * Math.PI * 2;
+      const distV = Math.max(5, Math.min(maxR, 5 + (((eh >>> 10) & 255) / 255) * (maxR - 5)));
+      const evc = Math.round(Math.cos(ang) * distV);
+      const evr = Math.round(Math.sin(ang) * distV);
+      const edx = c - evc;
+      const edy = r - evr;
+      if (Math.abs(edx) <= 2 && Math.abs(edy) <= 2) {
+        if (Math.hypot(edx, edy) <= 1.45) {
+          return body.exclusiveOreIndex;
+        }
+      }
+    }
+
     const mins = body.minerals && body.minerals.length ? body.minerals : [21];
     const macro = body.radius < 120 ? 10 : 18;
     const mc0 = Math.floor(c / macro);
@@ -906,22 +1163,14 @@
     const dist = Math.hypot(dc, dr);
 
     if (body.id === "earth") {
-      // Check West/East equatorial surface gates right outside solid disk
       const xTp = getEarthExtraTeleportAt(c, r, null, seed);
       if (xTp && xTp.isSurface) return { type: TILE.TELEPORT, sub: xTp.sub };
       if (dist > EARTH_SOLID_R) return { type: TILE.EMPTY, sub: 0 };
       if (xTp) return { type: TILE.TELEPORT, sub: xTp.sub };
-    } else if (dist > body.collisionRadius) {
-      return { type: TILE.EMPTY, sub: 0 };
-    }
-
-    // Surface Teleport Pad on North pole & 4-axis underground gates of non-Earth bodies
-    if (body.id !== "earth") {
-      const tpRow = -Math.floor(body.radius);
-      if (c === 0 && r === tpRow) {
-        return { type: TILE.TELEPORT, sub: 100 + body.idx };
-      }
+    } else {
       const axisTp = getBodyAxisTeleportAt(body, c, r, seed);
+      if (axisTp && axisTp.isSurface) return { type: TILE.TELEPORT, sub: axisTp.sub };
+      if (dist > body.collisionRadius) return { type: TILE.EMPTY, sub: 0 };
       if (axisTp) return { type: TILE.TELEPORT, sub: axisTp.sub };
     }
 
@@ -999,9 +1248,9 @@
       return { type: TILE.DIRT, sub: 0 };
     }
 
-    // Sparse natural pockets inside cosmic bodies (keep interior solid & crisp)
-    const caveChance = body.radius > 1500 ? 10 : body.radius > 300 ? 6 : 3;
-    if (surfDist > 2 && surfDist < body.radius - 10 && (h % 100) < caveChance) {
+    // Sparse natural pockets inside cosmic bodies (ZERO holes inside The Sun!)
+    const caveChance = body.id === "sun" ? 0 : body.radius > 1500 ? 10 : body.radius > 300 ? 6 : 3;
+    if (caveChance > 0 && surfDist > 2 && surfDist < body.radius - 10 && (h % 100) < caveChance) {
       return { type: TILE.EMPTY, sub: 0 };
     }
 
@@ -1023,42 +1272,42 @@
     const depthPct = Math.max(0, Math.min(1, (body.radius - dist) / Math.max(1, body.radius)));
     const surfLv = getBodySurfaceDrillLv(body, seed);
     const coreLv = getBodyCoreDrillLv(body, seed);
+    const midLv = Math.min(coreLv, Math.max(surfLv, Math.round((surfLv + coreLv) * 0.5)));
     const isGiant = body.radius > 1500;
+    const layerRank = depthPct > 0.72 ? 2 : depthPct > 0.35 ? 1 : 0;
+    const bodyOrder = Math.max(0, PROGRESSION_ORDER.indexOf(body.parentId || body.id));
+    const tierFuelBase = 48 * Math.pow(2.05, bodyOrder) * (1 + layerRank * 0.45);
 
     if (tile.type === TILE.MINERAL) {
       const m = getAnyMineralByIndex(tile.sub);
       const reqLv = Math.max(surfLv, m ? m.minDrillLv : surfLv);
       return {
         reqDrillLv: reqLv,
-        durationBase: 0.7 * Math.pow(1.9, Math.max(0, reqLv - 11)),
+        durationBase: 0.7 * Math.pow(1.65, Math.max(0, reqLv - 11)),
+        fuelBase: tierFuelBase * 1.35 * Math.pow(1.12, Math.max(0, reqLv - surfLv)),
         name: m ? m.name : "Cosmic Ore",
-        value: m ? m.value : 500000,
+        value: m ? m.value : 2400000,
         slots: m ? m.slots : 2,
-      };
-    }
-    if (tile.type === TILE.DIRT && tile.sub >= 10) {
-      return {
-        reqDrillLv: coreLv,
-        durationBase: (isGiant ? 0.35 : 1.1) * Math.pow(1.9, Math.max(0, coreLv - 11)),
-        name: `${body.name} Core Crust`,
       };
     }
     if (tile.type === TILE.CORE) {
       const mult = tile.sub === 3 ? 8 : tile.sub === 2 ? 3.5 : 1.8;
       return {
         reqDrillLv: coreLv,
-        durationBase: 3.0 * mult * Math.pow(1.9, Math.max(0, coreLv - 11)),
+        durationBase: 3.0 * mult * Math.pow(1.65, Math.max(0, coreLv - 11)),
+        fuelBase: tierFuelBase * 2.4 * mult * 0.35,
         name: `${body.name} Core`,
       };
     }
-
-    const tierScale = Math.pow(1.9, Math.max(0, surfLv - 11));
-    const depthMult = depthPct > 0.45 ? 1.35 : depthPct > 0.18 ? 1.1 : 0.85;
-    const giantFactor = isGiant ? 0.12 : 0.65;
+    const reqLayerLv = layerRank === 2 ? coreLv : layerRank === 1 ? midLv : surfLv;
+    const tierScale = Math.pow(1.65, Math.max(0, reqLayerLv - 11));
+    const depthMult = layerRank === 2 ? 1.5 : layerRank === 1 ? 1.15 : 0.85;
+    const giantFactor = isGiant ? 0.14 : 0.65;
     return {
-      reqDrillLv: surfLv,
+      reqDrillLv: reqLayerLv,
       durationBase: 0.48 * tierScale * depthMult * giantFactor,
-      name: `${body.name} Crust`,
+      fuelBase: tierFuelBase,
+      name: `${body.name} ${layerRank === 2 ? "Core Crust" : layerRank === 1 ? "Mantle" : "Crust"}`,
     };
   }
 
@@ -1071,11 +1320,15 @@
     const ry = (v) => y + Math.round(v * P);
     const rw = (u0, u1) => Math.max(1, rx(u1) - rx(u0));
     const rh = (v0, v1) => Math.max(1, ry(v1) - ry(v0));
+    const isSun = body.id === "sun";
+    const radialDist = Math.hypot(c, r);
+    const isRimTp = radialDist > body.collisionRadius;
+
     if (tile.type === TILE.EMPTY) {
       // Opaque underground cave interior (never starry space!)
-      ctx.fillStyle = "#111524";
+      ctx.fillStyle = isSun ? "#7c2d12" : "#111524";
       ctx.fillRect(x, y, S, S);
-      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+      ctx.fillStyle = isSun ? "rgba(253, 224, 71, 0.2)" : "rgba(148, 163, 184, 0.14)";
       ctx.fillRect(rx(2), y, rw(2, 3), S);
       ctx.fillRect(rx(13), y, rw(13, 14), S);
       ctx.fillRect(rx(2), ry(4), rw(2, 14), rh(4, 5));
@@ -1086,8 +1339,10 @@
       return;
     }
     if (tile.type === TILE.TELEPORT) {
-      ctx.fillStyle = "#111827";
-      ctx.fillRect(x, y, S, S);
+      if (!isRimTp) {
+        ctx.fillStyle = isSun ? "#7c2d12" : "#111827";
+        ctx.fillRect(x, y, S, S);
+      }
       ctx.fillStyle = "#334155";
       ctx.fillRect(rx(1), ry(13), rw(1, 15), rh(13, 16));
       ctx.fillStyle = "#94a3b8";
@@ -1113,32 +1368,42 @@
       return;
     }
 
+    // Use TRUE RADIAL DEPTH (never mineral index tile.sub!) so ores always match surrounding strata background!
+    const depthPct = Math.max(0, Math.min(1, (body.radius - radialDist) / Math.max(1, body.radius)));
     let base = body.crustColor || "#64748b";
-    if (tile.sub >= 10) base = "#110d1b";
-    else if (tile.sub >= 8) base = body.mantleColor || "#334155";
-    else if (tile.sub >= 5) base = body.mantleColor || "#475569";
+    if (isSun) {
+      base = depthPct > 0.72 ? "#fde047" : depthPct > 0.45 ? "#dc2626" : depthPct > 0.18 ? "#ea580c" : "#f59e0b";
+    } else if (depthPct > 0.72) {
+      base = "#181529";
+    } else if (depthPct > 0.45) {
+      base = body.mantleColor || "#334155";
+    } else if (depthPct > 0.18) {
+      base = body.mantleColor || "#475569";
+    }
 
     ctx.fillStyle = base;
     ctx.fillRect(x, y, S, S);
-    ctx.fillStyle = "rgba(255,255,255,0.10)";
+    ctx.fillStyle = isSun ? "rgba(254, 240, 138, 0.28)" : "rgba(255,255,255,0.10)";
     ctx.fillRect(x, y, S, rh(0, 1));
     ctx.fillRect(x, y, rw(0, 1), S);
-    ctx.fillStyle = "rgba(0,0,0,0.32)";
+    ctx.fillStyle = isSun ? "rgba(154, 52, 18, 0.35)" : "rgba(0,0,0,0.32)";
     ctx.fillRect(x, ry(15), S, y + S - ry(15));
     ctx.fillRect(rx(15), y, x + S - rx(15), S);
 
-    // Deterministic 16x16 rock speckles
+    // Deterministic 16x16 rock/plasma speckles
     const h = coordHash(1337, body.idx, c, r);
     for (let i = 0; i < 6; i++) {
       const gx = 2 + (((h >>> (i * 4)) & 15) % 12);
       const gy = 2 + (((h >>> (i * 4 + 2)) & 15) % 12);
-      ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.28)";
+      ctx.fillStyle = isSun
+        ? (i % 2 === 0 ? "rgba(254,249,195,0.35)" : "rgba(194,65,12,0.38)")
+        : (i % 2 === 0 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.28)");
       ctx.fillRect(rx(gx), ry(gy), rw(gx, gx + (i % 3 === 0 ? 2 : 1)), rh(gy, gy + 1));
     }
 
     // Crisp surface regolith/crust rim on sky-exposed edges
     if (surfaceMask > 0) {
-      const rim = body.color || "#cbd5e1";
+      const rim = isSun ? "#fef08a" : (body.color || "#cbd5e1");
       if (surfaceMask & 1) { ctx.fillStyle = rim; ctx.fillRect(x, y, S, rh(0, 2)); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, y, S, rh(0, 1)); }
       if (surfaceMask & 2) { ctx.fillStyle = rim; ctx.fillRect(x, ry(14), S, y + S - ry(14)); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, ry(15), S, y + S - ry(15)); }
       if (surfaceMask & 4) { ctx.fillStyle = rim; ctx.fillRect(x, y, rw(0, 2), S); ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.fillRect(x, y, rw(0, 1), S); }
@@ -1266,6 +1531,8 @@
       const dx = b.sx - ux;
       const dy = b.sy - uy;
       const dist = Math.sqrt(dx * dx + dy * dy) || 0.001;
+      // Within Earth's Hill sphere, suppress Sun's pull so straight-up liftoffs at high warp stay local
+      if (b.id === "sun" && Math.hypot(ux - EARTH_SX, uy - EARTH_SY) < 250000) return dist;
       const alt = dist - b.collisionRadius;
       if (alt < nearestSurfaceDist) {
         nearestSurfaceDist = alt;
@@ -1307,51 +1574,81 @@
     };
   }
 
-  // Space Navigation Targets matching exact user progression rules:
-  // 1) Low gravity near Earth before Moon Core -> ONLY Moon (+ Earth return)
-  // 2) After Moon Core -> Earth, Moon, all Planets, Sun
-  // 3) Moons of any planet -> ONLY within ~2x planet diameter (dist <= 5 * planet.radius), in distinct lavender color!
+  // Strict Campaign Navigation Targets:
+  // 1) Earth (home)
+  // 2) Bodies where the player has already linked a teleport / landed
+  // 3) The SINGLE next uncored campaign body (Moon -> Mars -> Venus -> Mercury -> Jupiter -> Saturn -> Uranus -> Neptune -> Pluto -> Sun)
+  // 4) Nearby moons (lavender) ONLY when close (~2x planet diameter -> center dist <= 5 * parent.radius)
   function getSpaceNavTargets(ux, uy, state) {
     if (!state || !state.spaceUnlocked) return [];
     const targets = [];
-    const moonCored = (state.coredBodies || []).includes("moon") || (state.visitedBodies || []).length > 2;
+    const seen = new Set();
+    const pushUnique = (entry) => {
+      if (!entry || !entry.body || seen.has(entry.body.id)) return;
+      seen.add(entry.body.id);
+      targets.push(entry);
+    };
 
-    if (!moonCored) {
-      const moon = BODY_BY_ID.moon;
-      const earth = BODY_BY_ID.earth;
-      targets.push({ body: moon, kind: "priority", color: "#fbbf24" });
-      targets.push({ body: earth, kind: "home", color: "#38bdf8" });
-      return targets;
+    const visitedSet = new Set(state.visitedBodies || ["earth"]);
+    const coredSet = new Set(state.coredBodies || []);
+    const tpBodies = new Set((state.bodyTeleports || []).map((t) => t.bodyId));
+
+    // Find the single next uncored campaign target
+    let nextTargetId = null;
+    for (let i = 0; i < PROGRESSION_ORDER.length; i++) {
+      const cid = PROGRESSION_ORDER[i];
+      if (!coredSet.has(cid)) {
+        nextTargetId = cid;
+        break;
+      }
     }
 
-    const nearbyMoons = [];
+    // Always include Earth
+    pushUnique({ body: BODY_BY_ID.earth, kind: "home", color: "#38bdf8" });
+
+    // Include bodies with a teleport / already visited (planets, Moon, dwarf planet, Sun)
     for (let i = 0; i < SOLAR_BODIES.length; i++) {
       const b = SOLAR_BODIES[i];
-      if (!b.parentId) {
-        // Star, Planets, Dwarf Planet Pluto
-        targets.push({
+      if (b.id === "earth") continue;
+      if (b.parentId && b.id !== "moon") continue;
+      if (tpBodies.has(b.id) || visitedSet.has(b.id)) {
+        pushUnique({
           body: b,
-          kind: b.kind === "star" ? "star" : "planet",
-          color: b.id === "earth" ? "#38bdf8" : b.id === "sun" ? "#fb923c" : "#facc15",
+          kind: b.kind === "star" ? "star" : b.id === "moon" ? "moon_home" : "planet",
+          color: b.id === nextTargetId ? "#fbbf24" : b.id === "sun" ? "#fb923c" : b.id === "moon" ? "#e2e8f0" : "#60a5fa",
         });
-      } else if (b.id === "moon") {
-        targets.push({ body: b, kind: "moon_home", color: "#e2e8f0" });
-      } else {
-        // Planet moons appear in lavender ONLY when very close (~2x planet diameter -> center dist <= 5 * parent.radius, or right next to outer moon)
+      }
+    }
+
+    // Always hint the SINGLE next campaign target if not yet visited
+    if (nextTargetId && BODY_BY_ID[nextTargetId]) {
+      pushUnique({
+        body: BODY_BY_ID[nextTargetId],
+        kind: "priority",
+        color: "#fbbf24",
+      });
+    }
+
+    // Nearby moons (lavender) ONLY when close to their parent planet (and after Moon Core!)
+    if (coredSet.has("moon")) {
+      const nearbyMoons = [];
+      for (let i = 0; i < SOLAR_BODIES.length; i++) {
+        const b = SOLAR_BODIES[i];
+        if (!b.parentId || b.id === "moon") continue;
         const parent = BODY_BY_ID[b.parentId];
         if (parent) {
           const pDist = Math.hypot(ux - parent.sx, uy - parent.sy);
           const mDist = Math.hypot(ux - b.sx, uy - b.sy);
           if (pDist <= parent.radius * 5 || mDist <= Math.max(b.radius * 12, 2400)) {
-            nearbyMoons.push({ body: b, kind: "moon", color: "#c084fc", d: mDist }); // distinct lavender moon color!
+            nearbyMoons.push({ body: b, kind: "moon", color: "#c084fc", d: mDist });
           }
         }
       }
-    }
-    if (nearbyMoons.length > 0) {
-      nearbyMoons.sort((a, b) => a.d - b.d);
-      const limit = Math.min(12, nearbyMoons.length);
-      for (let i = 0; i < limit; i++) targets.push(nearbyMoons[i]);
+      if (nearbyMoons.length > 0) {
+        nearbyMoons.sort((a, b) => a.d - b.d);
+        const limit = Math.min(12, nearbyMoons.length);
+        for (let i = 0; i < limit; i++) pushUnique(nearbyMoons[i]);
+      }
     }
     return targets;
   }
@@ -1897,6 +2194,9 @@
     BODY_BY_ID,
     MOONS_BY_PARENT,
     SPACE_MINERALS,
+    EXCLUSIVE_MOON_ORES,
+    PROGRESSION_ORDER,
+    EARTH_BASE_MAX_SPEED,
     SPACE_FUEL_BURN_RATE,
     WALLE_FLIGHT_TIERS,
     SPACE_ENGINE_TIERS,
@@ -1906,6 +2206,7 @@
     getBody,
     getEarthRadialRow,
     getMaxDrillWidthForRadius,
+    getMaxSpeedForBody,
     getBodySurfaceDrillLv,
     getBodyCoreDrillLv,
     getEarthExtraTeleports,

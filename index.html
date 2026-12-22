@@ -3,9 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+    (function () {
+      var h = String(window.location.hostname || "").toLowerCase();
+      var isLocal =
+        h === "localhost" ||
+        h === "127.0.0.1" ||
+        h === "::1" ||
+        h === "[::1]" ||
+        h === "0.0.0.0" ||
+        window.location.protocol === "file:" ||
+        (!h && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|\/|$)/i.test(String(window.location.href || "")));
+      if (isLocal && new URLSearchParams(window.location.search).get("test") === "2") {
+        window.__MINER_REDIRECTING_V1 = true;
+        document.documentElement.style.visibility = "hidden";
+        var target = window.location.protocol === "file:" ? "./v1/index.html" : "./v1/";
+        window.location.replace(target + window.location.search + window.location.hash);
+      }
+    })();
+  </script>
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space10" />
+  <link rel="stylesheet" href="./styles.css?v=space14" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -31,7 +50,10 @@
           <span id="hud-cargo" class="val">0 / 7</span>
         </div>
         <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
-        <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
+        <div class="save-badge-row">
+          <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
+          <button type="button" class="save-badge test-cash-btn hidden" id="btn-test-add-cash" title="Localhost ?test=1 mode: Add $50,000,000">+$50M</button>
+        </div>
       </div>
 
       <div class="hud-center">
@@ -195,12 +217,12 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space10"></script>
-  <script src="./js/space.js?v=space10"></script>
-  <script src="./js/achievements.js?v=space10"></script>
-  <script src="./js/audio.js?v=space10"></script>
-  <script src="./js/world.js?v=space10"></script>
-  <script src="./js/game.js?v=space10"></script>
-  <script src="./js/ui.js?v=space10"></script>
+  <script src="./js/config.js?v=space14"></script>
+  <script src="./js/space.js?v=space14"></script>
+  <script src="./js/achievements.js?v=space14"></script>
+  <script src="./js/audio.js?v=space14"></script>
+  <script src="./js/world.js?v=space14"></script>
+  <script src="./js/game.js?v=space14"></script>
+  <script src="./js/ui.js?v=space14"></script>
 </body>
 </html>
