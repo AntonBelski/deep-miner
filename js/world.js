@@ -1046,7 +1046,7 @@
       }
     }
 
-    drawTileDirect(ctx, type, sub, sIdx, px, py, size, grassMask = 0, flipped = false) {
+    drawTileDirect(ctx, type, sub, sIdx, px, py, sizeW, grassMask = 0, flipped = false, sizeH = sizeW) {
       const atlas = this.ensureAtlas();
       const clampedSIdx = Math.max(0, Math.min(STRATA.length - 1, sIdx | 0));
       let sc = 0;
@@ -1087,25 +1087,26 @@
 
       if (flipped && type === TILE.TELEPORT) {
         ctx.save();
-        ctx.translate(px, py + size);
+        ctx.translate(px, py + sizeH);
         ctx.scale(1, -1);
-        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, size, size);
+        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, sizeW, sizeH);
         ctx.restore();
       } else {
-        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, size, size);
+        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, sizeW, sizeH);
       }
 
       if ((type === TILE.DIRT || type === TILE.MINERAL) && grassMask > 0) {
-        const p = size / 16;
+        const p = sizeW / 16;
+        const pv = sizeH / 16;
         const rx = (u) => px + Math.round(u * p);
-        const ry = (v) => py + Math.round(v * p);
+        const ry = (v) => py + Math.round(v * pv);
         const rw = (u0, u1) => Math.max(1, rx(u1) - rx(u0));
         const rh = (v0, v1) => Math.max(1, ry(v1) - ry(v0));
         if (grassMask & 1) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, py, size, rh(0, 3));
+          ctx.fillRect(px, py, sizeW, rh(0, 3));
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, py, size, rh(0, 1));
+          ctx.fillRect(px, py, sizeW, rh(0, 1));
           ctx.fillStyle = "#15803d";
           for (let x = 0; x < 16; x++) {
             if ((x * 5 + 3) % 3 === 0) ctx.fillRect(rx(x), ry(3), rw(x, x + 1), rh(3, 5));
@@ -1114,9 +1115,9 @@
         }
         if (grassMask & 2) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, ry(13), size, py + size - ry(13));
+          ctx.fillRect(px, ry(13), sizeW, py + sizeH - ry(13));
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, ry(15), size, py + size - ry(15));
+          ctx.fillRect(px, ry(15), sizeW, py + sizeH - ry(15));
           ctx.fillStyle = "#15803d";
           for (let x = 0; x < 16; x++) {
             if ((x * 5 + 3) % 3 === 0) ctx.fillRect(rx(x), ry(11), rw(x, x + 1), rh(11, 13));
@@ -1125,9 +1126,9 @@
         }
         if (grassMask & 4) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(px, py, rw(0, 3), size);
+          ctx.fillRect(px, py, rw(0, 3), sizeH);
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(px, py, rw(0, 1), size);
+          ctx.fillRect(px, py, rw(0, 1), sizeH);
           ctx.fillStyle = "#15803d";
           for (let y = 0; y < 16; y++) {
             if ((y * 5 + 3) % 3 === 0) ctx.fillRect(rx(3), ry(y), rw(3, 5), rh(y, y + 1));
@@ -1136,9 +1137,9 @@
         }
         if (grassMask & 8) {
           ctx.fillStyle = "#16a34a";
-          ctx.fillRect(rx(13), py, px + size - rx(13), size);
+          ctx.fillRect(rx(13), py, px + sizeW - rx(13), sizeH);
           ctx.fillStyle = "#4ade80";
-          ctx.fillRect(rx(15), py, px + size - rx(15), size);
+          ctx.fillRect(rx(15), py, px + sizeW - rx(15), sizeH);
           ctx.fillStyle = "#15803d";
           for (let y = 0; y < 16; y++) {
             if ((y * 5 + 3) % 3 === 0) ctx.fillRect(rx(11), ry(y), rw(11, 13), rh(y, y + 1));
@@ -1151,11 +1152,11 @@
         const m = sub - 1;
         const msx = (m & 15) * ATLAS_STRIDE + ATLAS_PAD;
         const msy = (3 + (m >> 4)) * ATLAS_STRIDE + ATLAS_PAD;
-        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, size, size);
+        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, sizeW, sizeH);
       }
     }
 
-    drawTile(ctx, c, r, px, py, size) {
+    drawTile(ctx, c, r, px, py, sizeW, sizeH = sizeW) {
       const atlas = this.ensureAtlas();
       const idx = r * this.cols + c;
       const type = this.tileType[idx];
@@ -1203,19 +1204,19 @@
 
       if (r === this.rows - 1 && type === TILE.TELEPORT) {
         ctx.save();
-        ctx.translate(px, py + size);
+        ctx.translate(px, py + sizeH);
         ctx.scale(1, -1);
-        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, size, size);
+        ctx.drawImage(atlas, sx, sy, 16, 16, 0, 0, sizeW, sizeH);
         ctx.restore();
       } else {
-        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, size, size);
+        ctx.drawImage(atlas, sx, sy, 16, 16, px, py, sizeW, sizeH);
       }
 
       if (type === TILE.MINERAL && sub >= 1 && sub <= MINERALS.length) {
         const m = sub - 1;
         const msx = (m & 15) * ATLAS_STRIDE + ATLAS_PAD;
         const msy = (3 + (m >> 4)) * ATLAS_STRIDE + ATLAS_PAD;
-        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, size, size);
+        ctx.drawImage(atlas, msx, msy, 16, 16, px, py, sizeW, sizeH);
       }
     }
 

@@ -68,6 +68,7 @@ html, body {
 
 .cash-panel {
   border-color: #f59e0b;
+  align-items: flex-start;
 }
 
 .stat-panel .label {
@@ -83,7 +84,20 @@ html, body {
   color: #f8fafc;
 }
 
-.val.gold { color: #facc15; font-size: 18px; }
+.val.gold {
+  color: #facc15;
+  font-size: 15px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 198px;
+  line-height: 1.22;
+  gap: 0;
+  text-align: right;
+}
+.cash-grp {
+  white-space: nowrap;
+}
 .val.sky { color: #38bdf8; font-size: 11px; white-space: nowrap; }
 #coords-panel .val { font-size: 11px; white-space: nowrap; }
 .hud-left { flex: 0 1 285px; }
@@ -167,7 +181,8 @@ html, body {
 .gauge-val {
   font-size: 12px;
   font-weight: 900;
-  min-width: 86px;
+  min-width: 96px;
+  white-space: nowrap;
   text-align: right;
   color: #e2e8f0;
 }
@@ -508,6 +523,7 @@ kbd {
 
 .modal-body {
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -521,6 +537,61 @@ kbd {
   padding: 10px 12px;
   background: #0f172a;
   border: 2px solid #334155;
+}
+
+.row-card.upg-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  align-items: center;
+  gap: 14px;
+}
+
+.row-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.upg-buy-btn {
+  width: 176px;
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border-width: 3px;
+  border-style: solid;
+  padding: 8px 8px;
+  line-height: 1.25;
+  white-space: normal;
+  word-break: break-word;
+  text-align: center;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.upg-buy-btn:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+
+.upg-buy-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.upg-price-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 900;
+  gap: 0;
+}
+
+.upg-maxed-col {
+  width: 176px;
+  text-align: center;
+  font-weight: 900;
+  font-size: 13px;
 }
 
 .row-card-info h4 {
@@ -537,8 +608,22 @@ kbd {
 
 .pip-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 5px;
+  max-width: 100%;
+}
+
+.drill-cap-pill {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #cbd5e1;
+  background: #0f172a;
+  border: 2px solid #475569;
+  box-shadow: 2px 2px 0 #020617;
 }
 
 .pip {

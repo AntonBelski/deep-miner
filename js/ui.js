@@ -49,7 +49,52 @@
   let tpCanZoomOutSystem = false;
   let tpMoonPage = 0;
   let tpMoonPageParent = null;
-  const MOONS_PER_PAGE = 12;
+  let tpWheelAccum = 0;
+  let tpWheelLastSwitchAt = 0;
+  let tpWheelLastEventAt = 0;
+
+  const CASH_DIGIT_COLORS = ["#f8fafc", "#facc15", "#4ade80", "#38bdf8", "#f472b6"];
+
+  function formatColoredCashHtml(v) {
+    const n = Number(v) || 0;
+    const neg = n < 0;
+    let str = Math.round(Math.abs(n)).toString();
+    if (/[eE]/.test(str)) {
+      const m = str.match(/^(\d+)(?:\.(\d+))?[eE]\+?(-?\d+)$/);
+      if (m) {
+        const exp = parseInt(m[3], 10);
+        const digits = m[1] + (m[2] || "");
+        const decPos = m[1].length + exp;
+        str = decPos >= digits.length
+          ? digits + "0".repeat(decPos - digits.length)
+          : decPos <= 0 ? "0" : digits.slice(0, decPos);
+      }
+    }
+    const groups = [];
+    for (let i = str.length; i > 0; i -= 3) {
+      groups.push(str.slice(Math.max(0, i - 3), i));
+    }
+    // groups[0] is ones/hundreds (color 0), groups[1] is thousands (color 1), repeating every 5 groups
+    const spans = [];
+    for (let g = groups.length - 1; g >= 0; g--) {
+      const col = CASH_DIGIT_COLORS[g % CASH_DIGIT_COLORS.length];
+      const prefix = g === groups.length - 1 ? (neg ? "-$" : "$") : ",";
+      spans.push(`<span class="cash-grp" style="color:${col}">${prefix}${groups[g]}</span>`);
+    }
+    return spans.join("");
+  }
+
+  function formatGaugeNum(v, decimals = 0) {
+    const n = Number(v) || 0;
+    const abs = Math.abs(n);
+    if (abs >= 1e18) return `${(n / 1e18).toFixed(abs >= 1e19 ? 0 : 1)}Qi`;
+    if (abs >= 1e15) return `${(n / 1e15).toFixed(abs >= 1e16 ? 0 : 1)}Q`;
+    if (abs >= 1e12) return `${(n / 1e12).toFixed(abs >= 1e13 ? 0 : 1)}T`;
+    if (abs >= 1e9) return `${(n / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
+    if (abs >= 1e6) return `${(n / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
+    if (abs >= 1e4) return `${(n / 1e3).toFixed(abs >= 1e5 ? 0 : 1)}k`;
+    return decimals > 0 ? n.toFixed(decimals) : String(Math.round(n));
+  }
 
   function formatCashShort(v) {
     const n = Number(v) || 0;
@@ -69,6 +114,7 @@
   const fmZoomPlanetBtn = document.getElementById("fm-zoom-planet");
   const fmZoomSpaceBtn = document.getElementById("fm-zoom-space");
   const btnMap = document.getElementById("btn-map");
+  const btnFullMap = document.getElementById("btn-fullmap");
   const welcomeModal = document.getElementById("welcome-modal");
   const buildingModal = document.getElementById("building-modal");
   const bldCard = document.getElementById("bld-card");
@@ -99,6 +145,7 @@
     dwDec: document.getElementById("dw-dec"),
     dwVal: document.getElementById("dw-val"),
     dwInc: document.getElementById("dw-inc"),
+    drillCap: document.getElementById("hud-drill-cap"),
     testAddCash: document.getElementById("btn-test-add-cash"),
     spaceHud: document.getElementById("space-hud"),
     shBody: document.getElementById("sh-body"),
@@ -109,6 +156,9 @@
     shFuelFill: document.getElementById("sh-fuel-fill"),
     shFuelTxt: document.getElementById("sh-fuel-txt"),
     shWarpWrap: document.getElementById("sh-warp-wrap"),
+    shWarpDec: document.getElementById("space-warp-dec"),
+    shWarpTxt: document.getElementById("sh-warp-txt"),
+    shWarpInc: document.getElementById("space-warp-inc"),
     shFastLand: document.getElementById("space-fast-land"),
     shRescue: document.getElementById("space-rescue"),
     spaceAlert: document.getElementById("space-alert-banner"),
@@ -126,11 +176,13 @@
     const dt = (ts - lastTs) / 1000;
     lastTs = ts;
     game.update(dt);
+    const isZooming = Math.abs(game.worldZoom - game.getTargetWorldZoom()) > 0.0004;
     const hasVisualFx =
       game.particles.length > 0 ||
       game.floatingTexts.length > 0 ||
       game.shakeTimer > 0 ||
-      game.player.teleportFlash > 0;
+      game.player.teleportFlash > 0 ||
+      isZooming;
     if (!game.paused || hasVisualFx || needsPausedRender) {
       game.render();
       needsPausedRender = false;
@@ -161,10 +213,11 @@
   window.addEventListener("resize", resizeCanvas);
 
   function syncFullMapBar() {
-    const isFullScreenMap = game.mapMode === 2;
+    const isFullScreenMap = !!game.fullMapOpen;
     hudEl.classList.toggle("fullmap-active", isFullScreenMap);
     fullmapBar.classList.toggle("hidden", !isFullScreenMap);
-    btnMap.classList.toggle("active", game.mapMode > 0);
+    btnMap.classList.toggle("active", (game.cornerMapMode || 0) > 0);
+    if (btnFullMap) btnFullMap.classList.toggle("active", isFullScreenMap);
     if (isFullScreenMap) {
       const isSpaceMap = !!game.state.spaceUnlocked || game.flight.active || game.getActiveBody().id !== "earth";
       fmZoomPlanetBtn?.classList.toggle("hidden", !isSpaceMap);
@@ -212,7 +265,7 @@
     const moneyTxt = `$${st.money.toLocaleString()}`;
     if (hudCache.money !== moneyTxt) {
       hudCache.money = moneyTxt;
-      HUD.money.textContent = moneyTxt;
+      HUD.money.innerHTML = formatColoredCashHtml(st.money);
     }
 
     const body = game.getActiveBody();
@@ -271,7 +324,7 @@
     const fuelPct = `${Math.max(0, Math.min(100, (st.fuel / stats.maxFuel) * 100)).toFixed(1)}%`;
     const estReturn = game.getEstimatedReturnFuel();
     const lowFuel = game.player.row >= 0 && !isAntipode && st.fuel <= Math.max(estReturn, stats.maxFuel * 0.22);
-    const fuelTxt = `${st.fuel.toFixed(1)} / ${stats.maxFuel} L`;
+    const fuelTxt = `${formatGaugeNum(st.fuel, 1)} / ${formatGaugeNum(stats.maxFuel, 0)} L`;
 
     if (hudCache.fuelPct !== fuelPct) {
       hudCache.fuelPct = fuelPct;
@@ -304,7 +357,7 @@
     const hullRawPct = Math.max(0, Math.min(100, (st.hull / stats.maxHull) * 100));
     const hullPct = `${hullRawPct.toFixed(1)}%`;
     const hullDanger = hullRawPct < 30;
-    const hullTxt = `${Math.ceil(st.hull)} / ${stats.maxHull}`;
+    const hullTxt = `${formatGaugeNum(Math.ceil(st.hull), 0)} / ${formatGaugeNum(stats.maxHull, 0)}`;
     if (hudCache.hullPct !== hullPct) {
       hudCache.hullPct = hullPct;
       HUD.hullFill.style.width = hullPct;
@@ -377,9 +430,19 @@
         const sfMax = Math.max(0, stats.maxSpaceFuel || 0);
         const sfCur = Math.max(0, Math.min(sfMax || 999999, st.spaceFuel || 0));
         HUD.shFuelFill.style.width = `${sfMax > 0 ? Math.min(100, (sfCur / sfMax) * 100).toFixed(1) : 0}%`;
-        HUD.shFuelTxt.textContent = `${Math.round(sfCur)} / ${sfMax} sF`;
-        const showActionBtns = game.flight.active && (!!game.flight.canInstantLand || (st.spaceFuel || 0) <= 0.1);
+        HUD.shFuelTxt.textContent = `${formatGaugeNum(Math.round(sfCur), 0)} / ${formatGaugeNum(sfMax, 0)} sF`;
+        const canWarp = game.flight.active && (stats.maxWarpIdx || 0) > 0;
+        const showActionBtns = game.flight.active && (canWarp || !!game.flight.canInstantLand || (st.spaceFuel || 0) <= 0.1);
         HUD.shWarpWrap.classList.toggle("hidden", !showActionBtns);
+        if (HUD.shWarpDec) HUD.shWarpDec.classList.toggle("hidden", !canWarp);
+        if (HUD.shWarpTxt) {
+          HUD.shWarpTxt.classList.toggle("hidden", !canWarp);
+          if (canWarp) {
+            const wMult = Space.WARP_STEPS[game.flight.warpIdx || 0] || 1;
+            HUD.shWarpTxt.textContent = `WARP ${wMult.toLocaleString()}×`;
+          }
+        }
+        if (HUD.shWarpInc) HUD.shWarpInc.classList.toggle("hidden", !canWarp);
         if (HUD.shFastLand) {
           HUD.shFastLand.classList.toggle("hidden", !(game.flight.active && game.flight.canInstantLand));
         }
@@ -432,6 +495,21 @@
         }
         if (HUD.dwDec) HUD.dwDec.disabled = effW <= 1;
         if (HUD.dwInc) HUD.dwInc.disabled = effW >= maxW;
+      }
+    }
+
+    if (HUD.drillCap) {
+      const showCap = (stats.drillWidth || 1) > 1 || !!st.spaceUnlocked || body.id !== "earth";
+      if (hudCache.showCap !== showCap) {
+        hudCache.showCap = showCap;
+        HUD.drillCap.classList.toggle("hidden", !showCap);
+      }
+      if (showCap) {
+        const capTxt = `${body.name} Cap: ${body.maxDrillWidth || 5}×`;
+        if (hudCache.capTxt !== capTxt) {
+          hudCache.capTxt = capTxt;
+          HUD.drillCap.textContent = capTxt;
+        }
       }
     }
   }
@@ -776,6 +854,12 @@
               icon: "🚀",
               desc: "Increases total [SPACE] thruster burn duration for orbital voyages.",
             });
+            tracks.push({
+              id: "spaceWarp",
+              name: "Warp Drive",
+              icon: "🌀",
+              desc: "Compresses interplanetary coast time ([ / ] in flight) so every campaign hop stays under 3 min.",
+            });
           }
         }
         const activeBody = game.getActiveBody();
@@ -791,13 +875,15 @@
             const visTiers = tiers
               .map((t, idx) => ({ t, idx }))
               .filter(({ t, idx }) => idx > 0 && (idx <= lv || !Space || Space.isTierUnlocked(t, st, lv, idx)));
-            const pips = visTiers
-              .map(({ idx }) => `<span class="pip ${idx <= lv ? "filled" : ""}" style="${idx <= lv ? `background:${curFam.color}` : ""}"></span>`)
-              .join("");
+            const pips = tr.id === "tpScanner"
+              ? ""
+              : visTiers
+                  .map(({ idx }) => `<span class="pip ${idx <= lv ? "filled" : ""}" style="${idx <= lv ? `background:${curFam.color}` : ""}"></span>`)
+                  .join("");
 
             const unlockHint =
               tr.id === "drill"
-                ? `<br/><span style="color:#fde047">Drill Speed: ${cur.speed.toFixed(2)}×${next ? ` → ${next.speed.toFixed(2)}×` : " (MAX)"} · Width: ${cur.digWidth || 1} lines${next && (next.digWidth || 1) !== (cur.digWidth || 1) ? ` → ${next.digWidth} lines` : ""} (${activeBody.name} cap: ${activeBody.maxDrillWidth || 5}×)${next ? `<br/>Unlocks: ${next.unlocks}` : ""}</span>`
+                ? `<br/><span style="color:#fde047">Drill Speed: ${cur.speed.toFixed(2)}×${next ? ` → ${next.speed.toFixed(2)}×` : " (MAX)"} · Width: ${cur.digWidth || 1} lines${next && (next.digWidth || 1) !== (cur.digWidth || 1) ? ` → ${next.digWidth} lines` : ""}${next ? `<br/>Unlocks: ${next.unlocks}` : ""}</span>`
                 : "";
             const fuelHint =
               tr.id === "fuel"
@@ -809,7 +895,7 @@
                 : "";
             const engineHint =
               tr.id === "engine"
-                ? `<br/><span style="color:#4ade80">Underground Speed: ${cur.moveSpeed.toFixed(2)}×${next ? ` → ${next.moveSpeed.toFixed(2)}×` : " (MAX)"} · Fuel Eff: ${cur.fuelEff.toFixed(2)}×</span>`
+                ? `<br/><span style="color:#4ade80">Underground: ${cur.moveSpeed.toFixed(2)}×${next ? ` → ${next.moveSpeed.toFixed(2)}×` : " (MAX)"} · Surface: ${(cur.surfaceSpeed || 1).toFixed(2)}×${next ? ` → ${(next.surfaceSpeed || 1).toFixed(2)}×` : ""} · Fuel Eff: ${cur.fuelEff.toFixed(2)}×</span>`
                 : "";
             const coolerHint =
               tr.id === "cooler"
@@ -817,7 +903,7 @@
                 : "";
             const walleHint =
               tr.id === "walleFlight"
-                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 20 sF / 0.5s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine & Space Fuel Tank"}</span>`
+                ? `<br/><span style="color:#00e5a0">${cur.canFly ? "ACTIVE: [SPACE] Flight Enabled (Built-in 20 sF / 0.5s CO₂ bottle)" : "Unlocks [SPACE] Flight, Space Engine, Space Fuel & Warp Drive"}</span>`
                 : "";
             const burnRate = (Space && Space.SPACE_FUEL_BURN_RATE) || 40;
             const earthG = (Space && Space.GRAVITY_UNIT) || 6.0;
@@ -826,12 +912,16 @@
             const eMultTxt = next && curLift > 0.001 ? ` (${(nextLift / curLift).toFixed(1)}×)` : "";
             const spEngHint =
               tr.id === "spaceEngine"
-                ? `<br/><span style="color:#fb923c">Earth Lift Power: +${curLift.toFixed(2)} blk/s²${next ? ` → +${nextLift.toFixed(2)} blk/s²${eMultTxt}` : " (MAX)"}${lv >= 3 ? ` · Total Thrust: ${(cur.thrust || 0).toFixed(2)}` : ""}</span>`
+                ? `<br/><span style="color:#fb923c">Earth Lift Power: +${curLift.toFixed(2)} blk/s²${next ? ` → +${nextLift.toFixed(2)} blk/s²${eMultTxt}` : " (MAX)"}${lv >= 2 ? ` · Total Thrust: ${(cur.thrust || 0).toFixed(1)}` : ""}</span>`
                 : "";
             const fMultTxt = next && cur.maxSpaceFuel > 0 ? ` · ${(next.maxSpaceFuel / cur.maxSpaceFuel).toFixed(1)}×` : "";
             const spFuelHint =
               tr.id === "spaceFuel"
                 ? `<br/><span style="color:#00e5a0">Capacity: ${cur.maxSpaceFuel.toLocaleString()} sF (${(cur.maxSpaceFuel / burnRate).toFixed(1)}s burn)${next ? ` → ${next.maxSpaceFuel.toLocaleString()} sF (${(next.maxSpaceFuel / burnRate).toFixed(1)}s burn${fMultTxt})` : " (MAX)"}</span>`
+                : "";
+            const spWarpHint =
+              tr.id === "spaceWarp"
+                ? `<br/><span style="color:#c084fc">Max Coast Warp: ${(cur.maxWarp || 1).toLocaleString()}×${next ? ` → ${(next.maxWarp || 1).toLocaleString()}×` : " (MAX)"}</span>`
                 : "";
             const mapHint =
               tr.id === "mapRange"
@@ -839,20 +929,21 @@
                 : "";
             const tpHint =
               tr.id === "tpScanner"
-                ? `<br/><span style="color:#e879f9">Current: ${cur.summary}${next ? ` · Next: ${next.summary}` : ""}</span>`
+                ? `<br/><span style="color:#e879f9">${lv > 0 ? `Current: ~${(cur.depthM || 1000).toLocaleString()}m` : "Current: Inactive"}${next ? ` · Next: ~${(next.depthM || 1000).toLocaleString()}m` : ""}</span>`
                 : "";
+            const titleLvTxt = tr.id === "tpScanner" ? `${tr.icon} ${tr.name} — ${cur.name}` : `${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})`;
 
             return `
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
-                  <h4>${tr.icon} ${tr.name} — Lv.${lv} (${cur.name}) <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${mapHint}${tpHint}</p>
-                  <div class="pip-bar">${pips}</div>
+                  <h4>${titleLvTxt} <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${spWarpHint}${mapHint}${tpHint}</p>
+                  ${pips ? `<div class="pip-bar">${pips}</div>` : ""}
                 </div>
                 ${
                   next
-                    ? `<button class="cta-btn primary" data-upg="${tr.id}" style="border-color:${nextFam.color};" ${st.money < next.cost ? "disabled" : ""}>${next.name}<br/>$${next.cost.toLocaleString()}</button>`
-                    : `<strong style="color:${curFam.color}">MAXED</strong>`
+                    ? `<button class="cta-btn upg-buy-btn" data-upg="${tr.id}" style="border-color:${nextFam.color};" ${st.money < next.cost ? "disabled" : ""}><div>${next.name}</div><div class="upg-price-line">${formatColoredCashHtml(next.cost)}</div></button>`
+                    : `<strong class="upg-maxed-col" style="color:${curFam.color}">MAXED</strong>`
                 }
               </div>
             `;
@@ -866,6 +957,7 @@
               walleFlight: "WALL-E Extinguisher Flight",
               spaceEngine: "Space Engine",
               spaceFuel: "Space Fuel Tank",
+              spaceWarp: "Warp Drive",
             };
             const tr = UPGRADE_TRACKS[tid] || { name: trNames[tid] || tid };
             const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
@@ -1297,16 +1389,10 @@
           (a.row - b.row) ||
           (a.col - b.col);
 
-        // Reset moon pagination whenever inspecting a different parent system
-        if (tpMoonPageParent !== inspectedParent.id) {
-          tpMoonPageParent = inspectedParent.id;
-          tpMoonPage = 0;
-        }
+        // Single-screen ALL moons view (no pagination!) with hover/selected magnified rotating globe loupe
         const totalMoonsCount = (Space.MOONS_BY_PARENT && Space.MOONS_BY_PARENT[inspectedParent.id] ? Space.MOONS_BY_PARENT[inspectedParent.id].length : 0);
-        const totalMoonPages = Math.max(1, Math.ceil(discoveredMoons.length / MOONS_PER_PAGE));
-        if (tpMoonPage >= totalMoonPages) tpMoonPage = totalMoonPages - 1;
-        if (tpMoonPage < 0) tpMoonPage = 0;
-        const pageMoons = discoveredMoons.slice(tpMoonPage * MOONS_PER_PAGE, (tpMoonPage + 1) * MOONS_PER_PAGE);
+        const pageMoons = discoveredMoons;
+        const totalMoonPages = 1;
 
         // Bullet #13: In 3D Teleport Map, include current gate AND default selection to the current teleport where player stands!
         const isAtNonEarthSurface =
@@ -1369,13 +1455,8 @@
           }
         } else if (tpMapViewMode === "planet") {
           toolbarTitle = `🪐 ${inspectedParent.name.toUpperCase()} SYSTEM (${discoveredMoons.length} / ${totalMoonsCount} Moons)`;
-          toolbarHint = totalMoonPages > 1 ? `Page ${tpMoonPage + 1} / ${totalMoonPages} (12 moons/page)` : "Choose a planet or moon below to open its gates or warp";
-          const pageBtns = totalMoonPages > 1
-            ? `<button class="cta-btn" id="tp-moon-prev" ${tpMoonPage <= 0 ? "disabled" : ""}>◀ Prev</button>` +
-              `<button class="cta-btn" id="tp-moon-next" ${tpMoonPage >= totalMoonPages - 1 ? "disabled" : ""}>Next ▶</button>`
-            : "";
+          toolbarHint = "All moons on one screen — hover or navigate to magnify · Click to open gates";
           toolbarButtonsHtml =
-            pageBtns +
             `<button class="cta-btn primary" id="tp-view-back">🔭 Back to ${inspectedBody.name}</button>` +
             (canZoomOutToSystem ? `<button class="cta-btn" id="tp-view-zoom-out">🌌 Zoom Out: Solar System</button>` : "");
         } else {
@@ -1574,19 +1655,30 @@
             const coords = activeList.map((b, idx) => {
               if (count === 1) return { b, x: cx, y: cy, r: 44 };
               if (tpMapViewMode === "planet") {
-                if (idx === 0) return { b, x: 88, y: cy, r: b.id === "earth" ? 40 : 36 };
+                if (idx === 0) return { b, x: 74, y: cy, r: b.id === "earth" ? 38 : 34 };
                 const mIdx = idx - 1;
                 const mCount = Math.max(1, count - 1);
-                if (mCount === 1) return { b, x: cx + 120, y: cy, r: 22 };
-                const cols = Math.min(4, mCount);
-                const rows = Math.ceil(mCount / 4);
-                const col = mIdx % 4;
-                const row = Math.floor(mIdx / 4);
-                const mx = rows === 1 && cols < 4
-                  ? 220 + col * Math.floor(380 / Math.max(1, cols - 1))
-                  : 208 + col * 124;
-                const rowYs = rows === 1 ? [cy] : rows === 2 ? [92, 206] : [58, 148, 238];
-                return { b, x: mx, y: rowYs[row], r: 16 };
+                if (mCount === 1) return { b, x: cx + 115, y: cy, r: 24 };
+                // Fit ALL moons (even Jupiter's 95 or Saturn's 146!) cleanly on ONE canvas!
+                const areaX = 148;
+                const areaW = W - areaX - 18;
+                const areaY = 18;
+                const areaH = H - 36;
+                const aspect = areaW / Math.max(1, areaH);
+                const cols = Math.min(mCount, Math.max(2, Math.ceil(Math.sqrt(mCount * aspect))));
+                const rows = Math.ceil(mCount / cols);
+                const cellW = areaW / cols;
+                const cellH = areaH / rows;
+                const col = mIdx % cols;
+                const row = Math.floor(mIdx / cols);
+                const r = Math.max(5, Math.min(18, Math.floor(Math.min(cellW, cellH) * 0.34)));
+                return {
+                  b,
+                  x: areaX + col * cellW + cellW * 0.5,
+                  y: areaY + row * cellH + cellH * 0.5,
+                  r,
+                  compact: mCount > 16,
+                };
               }
               if (count === 2) return { b, x: cx + (idx === 0 ? -130 : 130), y: cy, r: b.id === "earth" ? 40 : 32 };
               const ang = -Math.PI * 0.5 + (idx / count) * Math.PI * 2;
@@ -1606,25 +1698,39 @@
             }
             ctx.setLineDash([]);
 
+            let focusedMoonCoord = null;
             for (let i = 0; i < coords.length; i++) {
               const it = coords[i];
               const isCurBody = it.b.id === activeBody.id;
               const isSel = i === tpSelectedIdx;
               const isHov = tpMapHoverId === `body:${it.b.id}`;
+              if (tpMapViewMode === "planet" && i > 0 && (isHov || (!tpMapHoverId && isSel))) {
+                focusedMoonCoord = it;
+              }
               if (isCurBody && pulse) {
                 ctx.beginPath();
-                ctx.arc(it.x, it.y, it.r + 9, 0, Math.PI * 2);
+                ctx.arc(it.x, it.y, it.r + (it.compact ? 4 : 9), 0, Math.PI * 2);
                 ctx.strokeStyle = "#22d3ee";
-                ctx.lineWidth = 3;
+                ctx.lineWidth = it.compact ? 2 : 3;
                 ctx.stroke();
               } else if (isSel || isHov) {
                 ctx.beginPath();
-                ctx.arc(it.x, it.y, it.r + 6, 0, Math.PI * 2);
+                ctx.arc(it.x, it.y, it.r + (it.compact ? 3 : 6), 0, Math.PI * 2);
                 ctx.strokeStyle = "#facc15";
                 ctx.lineWidth = 2;
                 ctx.stroke();
               }
-              if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
+              if (it.compact) {
+                // Lightweight shaded pixel sphere (< 0.4ms total for 146 Saturn moons!)
+                ctx.beginPath();
+                ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
+                ctx.fillStyle = it.b.crustColor || it.b.color;
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(it.x - it.r * 0.28, it.y - it.r * 0.28, Math.max(1.5, it.r * 0.45), 0, Math.PI * 2);
+                ctx.fillStyle = it.b.color || "#e2e8f0";
+                ctx.fill();
+              } else if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
                 Space.drawRotatingEarthGlobe(ctx, it.x, it.y, it.r, now, 1.0);
               } else if (Space.drawRotatingBodyGlobe) {
                 if (it.b.hasRings) {
@@ -1644,11 +1750,50 @@
                 ctx.lineWidth = 2;
                 ctx.stroke();
               }
+              if (!it.compact || isCurBody || isSel || isHov) {
+                ctx.font = 'bold 11px "Courier New", monospace';
+                ctx.textAlign = "center";
+                ctx.fillStyle = isCurBody ? "#22d3ee" : isSel ? "#fde047" : "#f8fafc";
+                if (!it.compact) {
+                  ctx.fillText(isCurBody ? `${it.b.name} (YOU)` : it.b.name, it.x, it.y + it.r + 16);
+                }
+              }
+              tpHitTargets.push({ kind: "body", idx: i, id: `body:${it.b.id}`, bodyId: it.b.id, label: `Open ${it.b.name} Teleport Map`, x: it.x, y: it.y, hitR: Math.max(9, it.r + (it.compact ? 4 : 12)) });
+            }
+
+            // Magnified Hover/Selection Rotating Globe Loupe for dense moon systems (Jupiter 95 / Saturn 146!)
+            if (focusedMoonCoord && focusedMoonCoord.compact) {
+              const fm = focusedMoonCoord.b;
+              const lw = 212;
+              const lh = 94;
+              const lx = focusedMoonCoord.x > W * 0.58 ? 14 : W - lw - 14;
+              const ly = focusedMoonCoord.y > H * 0.5 ? 14 : H - lh - 14;
+              ctx.save();
+              ctx.fillStyle = "rgba(9, 13, 24, 0.96)";
+              ctx.fillRect(lx, ly, lw, lh);
+              ctx.strokeStyle = "#facc15";
+              ctx.lineWidth = 2;
+              ctx.strokeRect(lx, ly, lw, lh);
+              if (Space.drawRotatingBodyGlobe) {
+                Space.drawRotatingBodyGlobe(ctx, fm, lx + 42, ly + lh * 0.5, 28, now, 1.0);
+              } else {
+                ctx.beginPath();
+                ctx.arc(lx + 42, ly + lh * 0.5, 28, 0, Math.PI * 2);
+                ctx.fillStyle = fm.color;
+                ctx.fill();
+              }
+              ctx.textAlign = "left";
+              ctx.fillStyle = "#fde047";
+              ctx.font = 'bold 14px "Courier New", monospace';
+              ctx.fillText(fm.name.slice(0, 14), lx + 80, ly + 28);
+              ctx.fillStyle = "#cbd5e1";
               ctx.font = 'bold 11px "Courier New", monospace';
-              ctx.textAlign = "center";
-              ctx.fillStyle = isCurBody ? "#22d3ee" : isSel ? "#fde047" : "#f8fafc";
-              ctx.fillText(isCurBody ? `${it.b.name} (YOU)` : it.b.name, it.x, it.y + it.r + 16);
-              tpHitTargets.push({ kind: "body", idx: i, id: `body:${it.b.id}`, bodyId: it.b.id, label: `Open ${it.b.name} Teleport Map`, x: it.x, y: it.y, hitR: it.r + 12 });
+              ctx.fillText(`Gravity: ${Number(fm.g0).toFixed(3)}g`, lx + 80, ly + 48);
+              ctx.fillText(`Radius: ${Math.round(fm.radius)} blk`, lx + 80, ly + 64);
+              ctx.fillStyle = "#7dd3fc";
+              ctx.font = 'bold 10px "Courier New", monospace';
+              ctx.fillText("Click: Gates · Enter", lx + 80, ly + 82);
+              ctx.restore();
             }
           } else {
             const b = inspectedBody;
@@ -1766,7 +1911,18 @@
 
         tpCvs.addEventListener("wheel", (e) => {
           e.preventDefault();
-          if (e.deltaY > 0) {
+          const nowMs = performance.now();
+          if (nowMs - tpWheelLastEventAt > 260) tpWheelAccum = 0;
+          tpWheelLastEventAt = nowMs;
+          if (nowMs - tpWheelLastSwitchAt < 480) return;
+          const step = Math.max(-80, Math.min(80, e.deltaY));
+          if (Math.sign(step) !== Math.sign(tpWheelAccum) && Math.abs(step) > 4) tpWheelAccum = 0;
+          tpWheelAccum += step;
+          if (Math.abs(tpWheelAccum) < 160) return;
+          const dir = Math.sign(tpWheelAccum);
+          tpWheelAccum = 0;
+          tpWheelLastSwitchAt = nowMs;
+          if (dir > 0) {
             if (tpMapViewMode === "gates" && (canZoomOutToPlanet || canZoomOutToSystem)) {
               sound.playUiZoom?.(true);
               tpSelectedIdx = -1;
@@ -1778,7 +1934,7 @@
               tpMapViewMode = "system";
               renderBuildingModal();
             }
-          } else if (e.deltaY < 0) {
+          } else if (dir < 0) {
             if (tpMapViewMode === "system") {
               sound.playUiZoom?.(false);
               tpSelectedIdx = -1;
@@ -1926,30 +2082,14 @@
               })
               .join("");
 
-        const discoveredSet = new Set(Array.isArray(st.discoveredTeleports) ? st.discoveredTeleports : []);
-        const statusHtml = TELEPORT_GATES.map((g) => {
-          const linked = discoveredSet.has(g.id);
-          return `
-            <div class="row-card">
-              <div class="row-card-info">
-                <h4>${linked ? "✅" : "🔒"} ${g.name}</h4>
-                <p>${linked ? "Linked to Fast Travel Network" : `Hidden around ${g.targetDepthM.toLocaleString()}m (±200m) — step onto gate underground to activate`}</p>
-              </div>
-              <strong style="color:${linked ? "#4ade80" : "#64748b"}">${linked ? "ACTIVE" : "LOCKED"}</strong>
-            </div>
-          `;
-        }).join("");
-
         bldBody.innerHTML = `
           <div class="row-card" style="border-color:#9333ea;">
             <div class="row-card-info">
               <h4>Current Station: ${curNode ? curNode.name : "Surface Hub"} (${game.getDepthMeters().toLocaleString()}m)</h4>
-              <p>${others.length > 0 ? "Use <strong>W / S</strong> or <strong>↑ / ↓</strong> to choose portal, then <strong>ENTER</strong> to warp (or press <strong>1–4</strong>):" : "Discover an underground gate at ~1,000m to unlock surface ↔ deep travel."}</p>
+              <p>${others.length > 0 ? "Use <strong>W / S</strong> or <strong>↑ / ↓</strong> to choose portal, then <strong>ENTER</strong> to warp (or press <strong>1–4</strong>):" : "Discover an underground gate to unlock fast travel between locations."}</p>
             </div>
           </div>
           ${destHtml}
-          <h4 style="margin:6px 0 2px;color:#e879f9;font-size:12px;">DEEP TELEPORT NETWORK STATUS</h4>
-          ${statusHtml}
         `;
       }
 
@@ -2274,8 +2414,8 @@
     if (e.code === "Escape") {
       if (!buildingModal.classList.contains("hidden")) {
         closeBuildingModal();
-      } else if (game.mapMode === 2) {
-        game.setMapMode(0);
+      } else if (game.fullMapOpen) {
+        game.setFullMapOpen(false);
         wakeLoop();
       } else if (welcomeModal.classList.contains("hidden") && deathModal.classList.contains("hidden") && victoryModal.classList.contains("hidden")) {
         openBuilding("hq");
@@ -2351,13 +2491,28 @@
     game.cancelIdleAndLevitation();
 
     if (e.code === "KeyM" && !e.repeat) {
-      game.cycleMapMode();
+      game.cycleCornerMapMode();
       wakeLoop();
       return;
     }
+    if (e.code === "KeyF" && !e.repeat) {
+      game.toggleFullMap();
+      wakeLoop();
+      return;
+    }
+    if (game.flight.active && !e.repeat && (e.code === "BracketLeft" || e.code === "Comma")) {
+      game.adjustSpaceWarp(-1);
+      refreshHUD();
+      return;
+    }
+    if (game.flight.active && !e.repeat && (e.code === "BracketRight" || e.code === "Period")) {
+      game.adjustSpaceWarp(1);
+      refreshHUD();
+      return;
+    }
 
-    // Full-Screen Map scrolling / zoom hotkeys while mapMode === 2
-    if (game.mapMode === 2) {
+    // Full-Screen Map scrolling / zoom hotkeys while fullMapOpen
+    if (game.fullMapOpen) {
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", "Space"].includes(e.code)) {
         e.preventDefault();
       }
@@ -2499,9 +2654,30 @@
   document.getElementById("btn-close-building").onclick = closeBuildingModal;
   btnMap.onclick = () => {
     sound.unlock();
-    game.cycleMapMode();
+    game.cycleCornerMapMode();
     wakeLoop();
   };
+  if (btnFullMap) {
+    btnFullMap.onclick = () => {
+      sound.unlock();
+      game.toggleFullMap();
+      wakeLoop();
+    };
+  }
+  if (HUD.shWarpDec) {
+    HUD.shWarpDec.onclick = () => {
+      sound.unlock();
+      game.adjustSpaceWarp(-1);
+      refreshHUD();
+    };
+  }
+  if (HUD.shWarpInc) {
+    HUD.shWarpInc.onclick = () => {
+      sound.unlock();
+      game.adjustSpaceWarp(1);
+      refreshHUD();
+    };
+  }
 
   // Full-Screen Map toolbar buttons + Wheel & Pointer/Scrollbar Pan
   document.getElementById("fm-zoom-out").onclick = () => {
@@ -2562,7 +2738,7 @@
     wakeLoop();
   };
   document.getElementById("fm-close").onclick = () => {
-    game.setMapMode(0);
+    game.setFullMapOpen(false);
     wakeLoop();
   };
   const btnDieNow = document.getElementById("btn-die-now");
@@ -2737,7 +2913,11 @@
   const hasSave = game.loadSave();
   if (!hasSave) {
     game.world.generate(Date.now());
-    game.resetPlayerToSurface();
+    if (IS_TEST_MODE && IS_LOCALHOST && Space) {
+      game.resetState(false);
+    } else {
+      game.resetPlayerToSurface();
+    }
   }
   game.world.ensureAtlas();
   refreshHUD();
