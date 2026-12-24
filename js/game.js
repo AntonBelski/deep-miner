@@ -845,13 +845,25 @@
         this.achUnlockedCount = Ach.countUnlocked(this.achBits);
         this.markSaveDirty();
         if (!silent) {
+          let totalReward = 0;
+          for (let i = 0; i < unlocked.length; i++) {
+            const t = Ach.ACH_TIERS[unlocked[i].tier];
+            if (t && t.reward) totalReward += t.reward;
+          }
+          if (totalReward > 0) {
+            this.state.money = (this.state.money || 0) + totalReward;
+            if (this.state.money > (this.state.maxCashHeld || 0)) {
+              this.state.maxCashHeld = this.state.money;
+            }
+          }
+          const rewardLabel = totalReward > 0 ? ` (+$${totalReward.toLocaleString()})` : "";
           sound.playUpgrade();
           if (unlocked.length === 1) {
             const a = unlocked[0];
-            this.toast(`🏆 ${a.name}`, `[${Ach.ACH_TIERS[a.tier].name}] ${a.desc}`, "good");
+            this.toast(`🏆 ${a.name}${rewardLabel}`, `[${Ach.ACH_TIERS[a.tier].name}] ${a.desc}`, "good");
           } else {
             const top = unlocked[unlocked.length - 1];
-            this.toast(`🏆 +${unlocked.length} Achievements Unlocked!`, `Latest: ${top.name} (${this.achUnlockedCount}/1,000)`, "good");
+            this.toast(`🏆 +${unlocked.length} Achievements Unlocked!${rewardLabel}`, `Latest: ${top.name} (${this.achUnlockedCount}/1,000)`, "good");
           }
           this.notifyUI("achievements");
         }

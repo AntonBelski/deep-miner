@@ -8,12 +8,12 @@
   const BITFIELD_BYTES = 125; // 125 * 8 = 1000 bits (250 hex chars)
 
   const ACH_TIERS = {
-    1: { id: 1, name: "Common", color: "#22c55e", text: "#86efac" },
-    2: { id: 2, name: "Uncommon", color: "#38bdf8", text: "#7dd3fc" },
-    3: { id: 3, name: "Rare", color: "#a855f7", text: "#d8b4fe" },
-    4: { id: 4, name: "Epic", color: "#f59e0b", text: "#fcd34d" },
-    5: { id: 5, name: "Legendary", color: "#f43f5e", text: "#fda4af" },
-    6: { id: 6, name: "Mythic", color: "#e0f2fe", text: "#ffffff" },
+    1: { id: 1, name: "Common", color: "#22c55e", text: "#86efac", reward: 50 },
+    2: { id: 2, name: "Uncommon", color: "#38bdf8", text: "#7dd3fc", reward: 250 },
+    3: { id: 3, name: "Rare", color: "#a855f7", text: "#d8b4fe", reward: 1250 },
+    4: { id: 4, name: "Epic", color: "#f59e0b", text: "#fcd34d", reward: 6000 },
+    5: { id: 5, name: "Legendary", color: "#f43f5e", text: "#fda4af", reward: 35000 },
+    6: { id: 6, name: "Mythic", color: "#e0f2fe", text: "#ffffff", reward: 200000 },
   };
 
   const ACH_CATEGORIES = [
