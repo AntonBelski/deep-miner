@@ -650,7 +650,7 @@
       desc: "Unlocks harder rock strata, deeper minerals, and faster drilling.",
       tiers: [
         { name: "Starter Auger", cost: 0, speed: 0.95, digWidth: 1, boulder: false, family: "starter", unlocks: "Coal & Topsoil" },
-        { name: "Stone Drill", cost: 260, speed: 1.75, digWidth: 1, boulder: false, family: "stone", unlocks: "Bronze, Iron & Sandstone" },
+        { name: "Stone Drill", cost: 380, speed: 1.75, digWidth: 1, boulder: false, family: "stone", unlocks: "Bronze, Iron & Sandstone" },
         { name: "Bronze Drill", cost: 1650, speed: 2.95, digWidth: 1, boulder: false, family: "bronze", unlocks: "Silver, Gold & Granite" },
         { name: "Silver Drill", cost: 6200, speed: 4.85, digWidth: 1, boulder: true, family: "silver", unlocks: "Sapphire, Platinum, Basalt & Boulders" },
         { name: "Gold Drill", cost: 22000, speed: 7.8, digWidth: 1, boulder: true, family: "gold", unlocks: "Emerald, Ruby & Obsidian" },
@@ -669,8 +669,8 @@
       icon: "⛽",
       desc: "Extends underground expedition range before you must return.",
       tiers: [
-        { name: "20L Starter Tank", cost: 0, maxFuel: 20, family: "starter" },
-        { name: "30L Stone Tank", cost: 240, maxFuel: 30, family: "stone" },
+        { name: "14L Starter Tank", cost: 0, maxFuel: 14, family: "starter" },
+        { name: "24L Stone Tank", cost: 320, maxFuel: 24, family: "stone" },
         { name: "38L Bronze Tank", cost: 1350, maxFuel: 38, family: "bronze" },
         { name: "60L Silver Tank", cost: 5000, maxFuel: 60, family: "silver" },
         { name: "92L Gold Tank", cost: 17500, maxFuel: 92, family: "gold" },
