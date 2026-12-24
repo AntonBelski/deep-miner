@@ -8,7 +8,7 @@
   const BITFIELD_BYTES = 125; // 125 * 8 = 1000 bits (250 hex chars)
 
   const ACH_TIERS = {
-    1: { id: 1, name: "Common", color: "#22c55e", text: "#86efac", reward: 10 },
+    1: { id: 1, name: "Common", color: "#22c55e", text: "#86efac", reward: 5 },
     2: { id: 2, name: "Uncommon", color: "#38bdf8", text: "#7dd3fc", reward: 50 },
     3: { id: 3, name: "Rare", color: "#a855f7", text: "#d8b4fe", reward: 500 },
     4: { id: 4, name: "Epic", color: "#f59e0b", text: "#fcd34d", reward: 3000 },
