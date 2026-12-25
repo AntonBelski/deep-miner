@@ -315,7 +315,12 @@
         usedWalleFlight: !!TEST_WALLE_USED,
         antipodeMonologueDone: !!TEST_EARTH_MAX,
         monologueRelockAppliedV1: true,
+        spaceUpgradesMigrationV2: true,
+        spaceBalanceMigrationV3: true,
+        spaceBalanceMigrationV4: true,
+        spaceBalanceMigrationV5: true,
         spaceBalanceMigrationV6: true,
+        spaceBalanceMigrationV7: true,
         lastTeleportNode: null,
         maxSpaceReach: 1400,
         spaceVisitedBounds: null,
@@ -784,6 +789,24 @@
       this.achBits = new Uint8Array(Ach.BITFIELD_BYTES);
       this.achUnlockedCount = 0;
       this.lastAchCheckDepth = 0;
+      this.selectedDrillWidth = null;
+      this.earthGlobeFirstSeenAt = null;
+      this.landingSettleTimer = 0;
+      this.shakeTimer = 0;
+      this.shakeMag = 0;
+      this.keys = {};
+      this.suppressedKeys = {};
+      this.lastDir = null;
+      this._chunkListCache.clear();
+      this._spaceExploreVersion++;
+      this._spaceEditsVersion++;
+      this._minimapKey = "";
+      this._fullMapKey = "";
+      this._circMapKey = "";
+      this._sparseMapKey = "";
+      this.lastSaveBytes = 0;
+      this.lastSavedTime = 0;
+      this.saveDirty = true;
       this.invalidateStats();
       if (regenerateWorld) {
         this.world.generate(Date.now());
@@ -845,25 +868,13 @@
         this.achUnlockedCount = Ach.countUnlocked(this.achBits);
         this.markSaveDirty();
         if (!silent) {
-          let totalReward = 0;
-          for (let i = 0; i < unlocked.length; i++) {
-            const t = Ach.ACH_TIERS[unlocked[i].tier];
-            if (t && t.reward) totalReward += t.reward;
-          }
-          if (totalReward > 0) {
-            this.state.money = (this.state.money || 0) + totalReward;
-            if (this.state.money > (this.state.maxCashHeld || 0)) {
-              this.state.maxCashHeld = this.state.money;
-            }
-          }
-          const rewardLabel = totalReward > 0 ? ` (+$${totalReward.toLocaleString()})` : "";
           sound.playUpgrade();
           if (unlocked.length === 1) {
             const a = unlocked[0];
-            this.toast(`🏆 ${a.name}${rewardLabel}`, `[${Ach.ACH_TIERS[a.tier].name}] ${a.desc}`, "good");
+            this.toast(`🏆 ${a.name}`, `[${Ach.ACH_TIERS[a.tier].name}] ${a.desc}`, "good");
           } else {
             const top = unlocked[unlocked.length - 1];
-            this.toast(`🏆 +${unlocked.length} Achievements Unlocked!${rewardLabel}`, `Latest: ${top.name} (${this.achUnlockedCount}/1,000)`, "good");
+            this.toast(`🏆 +${unlocked.length} Achievements Unlocked!`, `Latest: ${top.name} (${this.achUnlockedCount}/1,000)`, "good");
           }
           this.notifyUI("achievements");
         }
@@ -2058,31 +2069,7 @@
         if (!IS_TEST_MODE && !parsed.state.monologueRelockAppliedV1) {
           this.state.monologueRelockAppliedV1 = true;
           forceRelockSave = true;
-          // One-time live migration V7: align spaceEngine / spaceFuel / spaceWarp to new 5-tier campaign ladder
-        if (!IS_TEST_MODE && !parsed.state.spaceBalanceMigrationV7) {
-          this.state.spaceBalanceMigrationV7 = true;
-          forceRelockSave = true;
-          const oldE = this.state.upgrades.spaceEngine || 0;
-          const oldF = this.state.upgrades.spaceFuel || 0;
-          const mapOld = (lv) => (lv >= 6 ? 3 : lv >= 4 ? 2 : lv >= 3 ? 1 : 0);
-          this.state.upgrades.spaceEngine = Math.min(4, mapOld(oldE));
-          this.state.upgrades.spaceFuel = Math.min(4, mapOld(oldF));
-          const cored = Array.isArray(this.state.coredBodies) ? this.state.coredBodies : [];
-          const visited = Array.isArray(this.state.visitedBodies) ? this.state.visitedBodies : [];
-          let warpLv = this.state.upgrades.spaceWarp || 0;
-          if (cored.includes("saturn")) warpLv = Math.max(warpLv, 4);
-          else if (cored.includes("mercury")) warpLv = Math.max(warpLv, 3);
-          else if (cored.includes("moon")) warpLv = Math.max(warpLv, 2);
-          else if ((this.state.upgrades.walleFlight || 0) >= 1 && (visited.includes("moon") || this.state.upgrades.spaceEngine >= 1)) {
-            warpLv = Math.max(warpLv, 1);
-          }
-          this.state.upgrades.spaceWarp = Math.min(4, warpLv);
-          const maxSp7 = (this.state.upgrades.walleFlight || 0) >= 1
-            ? (Space ? (Space.SPACE_FUEL_TIERS[this.state.upgrades.spaceFuel]?.maxSpaceFuel || 20) : 20)
-            : 0;
-          this.state.spaceFuel = Math.max(0, Math.min(maxSp7, this.state.spaceFuel || 0));
-        }
-        if (this.state.spaceUnlocked) {
+          if (this.state.spaceUnlocked) {
             let refund = 0;
             const refundAbove = (trackId, maxBaseLv) => {
               const tiers = Space ? Space.getMergedTiers(trackId) : (UPGRADE_TRACKS[trackId]?.tiers || []);

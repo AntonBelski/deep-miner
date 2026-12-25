@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space25" />
+  <link rel="stylesheet" href="./styles.css?v=space27" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -28,7 +28,7 @@
         </div>
         <div class="stat-panel">
           <span class="label">CARGO</span>
-          <span id="hud-cargo" class="val">0 / 7</span>
+          <span id="hud-cargo" class="val">0 / 5</span>
         </div>
         <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
         <div class="save-badge-row">
@@ -50,7 +50,7 @@
             <div class="gauge-fill fuel" id="fuel-fill" style="width:100%"></div>
             <div class="fuel-return-tick hidden" id="fuel-return-tick" title="Minimum fuel needed to fly back"></div>
           </div>
-          <span class="gauge-val" id="hud-fuel">16.0 / 16.0 L</span>
+          <span class="gauge-val" id="hud-fuel">14.0 / 14.0 L</span>
         </div>
 
         <div class="gauge-row">
@@ -136,7 +136,7 @@
           <span class="hot-key">3</span>
           <span class="hot-icon">🧨</span>
           <span class="hot-name">TNT</span>
-          <span class="hot-qty" id="qty-dynamite">1</span>
+          <span class="hot-qty" id="qty-dynamite">0</span>
         </button>
         <button class="hot-slot" data-item="teleporter" title="Teleport to Surface [4]">
           <span class="hot-key">4</span>
@@ -207,12 +207,12 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space26"></script>
-  <script src="./js/space.js?v=space26"></script>
-  <script src="./js/achievements.js?v=space26"></script>
-  <script src="./js/audio.js?v=space26"></script>
-  <script src="./js/world.js?v=space26"></script>
-  <script src="./js/game.js?v=space26"></script>
-  <script src="./js/ui.js?v=space26"></script>
+  <script src="./js/config.js?v=space27"></script>
+  <script src="./js/space.js?v=space27"></script>
+  <script src="./js/achievements.js?v=space27"></script>
+  <script src="./js/audio.js?v=space27"></script>
+  <script src="./js/world.js?v=space27"></script>
+  <script src="./js/game.js?v=space27"></script>
+  <script src="./js/ui.js?v=space27"></script>
 </body>
 </html>

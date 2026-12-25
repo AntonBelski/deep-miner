@@ -165,6 +165,9 @@
     qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
   };
   const hudCache = {};
+  function clearHudCache() {
+    Object.keys(hudCache).forEach((k) => delete hudCache[k]);
+  }
 
   let rafId = null;
   let needsPausedRender = true;
@@ -1188,14 +1191,20 @@
           return;
         }
         clearTimeout(hqResetTimer);
+        hqResetArmed = false;
+        resetBtn.textContent = "🔄 NEW MINE";
+        resetBtn.classList.remove("confirm-wipe");
         if (!IS_TEST_MODE) {
           localStorage.removeItem(C.SAVE_KEY);
           localStorage.removeItem(C.BACKUP_SAVE_KEY);
         }
         game.resetState(true);
+        clearHudCache();
         game.saveNow(true);
         refreshHUD();
         closeBuildingModal();
+        game.render();
+        wakeLoop();
         showToast("Fresh Mine Generated", "Started a clean new mine!", "info");
       };
 
@@ -2954,15 +2963,20 @@
       return;
     }
     clearTimeout(newMineTimer);
+    newMineArmed = false;
+    btnNewGame.textContent = "⛏️ START NEW MINE";
+    btnNewGame.classList.remove("confirm-wipe");
     if (!IS_TEST_MODE) {
       localStorage.removeItem(C.SAVE_KEY);
       localStorage.removeItem(C.BACKUP_SAVE_KEY);
     }
     game.resetState(true);
+    clearHudCache();
     welcomeModal.classList.add("hidden");
     game.paused = false;
     refreshHUD();
     game.saveNow(true);
+    game.render();
     wakeLoop();
   };
 
