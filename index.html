@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space30" />
+  <link rel="stylesheet" href="./styles.css?v=space31" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -36,10 +36,10 @@
           <button type="button" class="save-badge save-action-btn autosave-toggle-btn auto-on" id="btn-hud-autosave" title="Toggle 1-second Auto-Save in real time">⏱️ AUTO: ON</button>
           <button type="button" class="save-badge save-action-btn" id="btn-hud-save-as" title="Save As / Manage 10 Save Slots">📁 SLOTS</button>
           <span class="save-badge diff-badge" id="hud-diff-badge">CANONICAL</span>
-          <div class="drill-width-ctrl hidden" id="drill-width-ctrl" title="Select active Drill Width">
-            <button type="button" class="dw-btn" id="dw-dec" title="Narrower Drill Width">−</button>
+          <div class="drill-width-ctrl hidden" id="drill-width-ctrl" title="Zoom In (+ narrower drill) / Zoom Out (− wider drill)">
+            <button type="button" class="dw-btn" id="dw-dec" title="Zoom In (Narrower Drill Width)">+</button>
             <span class="dw-val" id="dw-val">3b</span>
-            <button type="button" class="dw-btn" id="dw-inc" title="Wider Drill Width">+</button>
+            <button type="button" class="dw-btn" id="dw-inc" title="Zoom Out (Wider Drill Width)">−</button>
           </div>
           <button type="button" class="save-badge test-cash-btn hidden" id="btn-test-add-cash" title="Localhost ?test=1 mode: Add $50,000,000">+$50M</button>
         </div>
@@ -218,13 +218,13 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space30"></script>
-  <script src="./js/space.js?v=space30"></script>
-  <script src="./js/achievements.js?v=space30"></script>
-  <script src="./js/audio.js?v=space30"></script>
-  <script src="./js/world.js?v=space30"></script>
-  <script src="./js/coop.js?v=space30"></script>
-  <script src="./js/game.js?v=space30"></script>
-  <script src="./js/ui.js?v=space30"></script>
+  <script src="./js/config.js?v=space31"></script>
+  <script src="./js/space.js?v=space31"></script>
+  <script src="./js/achievements.js?v=space31"></script>
+  <script src="./js/audio.js?v=space31"></script>
+  <script src="./js/world.js?v=space31"></script>
+  <script src="./js/coop.js?v=space31"></script>
+  <script src="./js/game.js?v=space31"></script>
+  <script src="./js/ui.js?v=space31"></script>
 </body>
 </html>

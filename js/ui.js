@@ -206,17 +206,96 @@
     }
   }
 
+  const STD_DPRS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+  function closestStdDpr(val) {
+    let best = STD_DPRS[0];
+    let bestDiff = Math.abs(val - best);
+    for (let i = 1; i < STD_DPRS.length; i++) {
+      const d = Math.abs(val - STD_DPRS[i]);
+      if (d < bestDiff) { bestDiff = d; best = STD_DPRS[i]; }
+    }
+    return best;
+  }
+
+  let _nativeDpr = null;
+  let _lastPageZoom = 1;
+  function calibrateNativeDpr() {
+    if (_nativeDpr !== null) return _nativeDpr;
+    const dpr = Number(window.devicePixelRatio) || 1;
+    const key = `deep_miner_native_dpr_${window.screen?.width || 0}x${window.screen?.height || 0}`;
+    try {
+      const cached = Number(sessionStorage.getItem(key));
+      if (cached >= 0.75 && cached <= 4) {
+        _nativeDpr = cached;
+        return _nativeDpr;
+      }
+    } catch {}
+    const ow = Number(window.outerWidth) || 0;
+    const iw = Number(window.innerWidth) || 0;
+    if (ow > 200 && iw > 200) {
+      const ratio = ow / iw;
+      const est = dpr / ratio;
+      if (Math.abs(ratio - 1) <= 0.06) {
+        _nativeDpr = closestStdDpr(dpr);
+        try { sessionStorage.setItem(key, String(_nativeDpr)); } catch {}
+        return _nativeDpr;
+      }
+      const snapped = closestStdDpr(est);
+      if (Math.abs(est - snapped) <= 0.14) {
+        _nativeDpr = snapped;
+        try { sessionStorage.setItem(key, String(_nativeDpr)); } catch {}
+        return _nativeDpr;
+      }
+    }
+    _nativeDpr = closestStdDpr(dpr);
+    return _nativeDpr;
+  }
+
+  function computeZoomInvariantCanvasSize(innerW, innerH, curDpr, nativeDpr, vvScale = 1) {
+    const safeNative = Math.max(0.5, Number(nativeDpr) || 1);
+    const safeCur = Math.max(0.25, Number(curDpr) || safeNative);
+    const safeVv = Math.max(0.25, Math.min(5, Number(vvScale) || 1));
+    const pageZoom = Math.max(0.25, Math.min(5, (safeCur / safeNative) * safeVv));
+    return {
+      width: Math.max(320, Math.round((Number(innerW) || 1280) * pageZoom)),
+      height: Math.max(240, Math.round((Number(innerH) || 720) * pageZoom)),
+      pageZoom,
+    };
+  }
+
   function resizeCanvas() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    const nat = calibrateNativeDpr();
+    const curDpr = Number(window.devicePixelRatio) || nat;
+    const vvScale = window.visualViewport?.scale || 1;
+    const sz = computeZoomInvariantCanvasSize(window.innerWidth, window.innerHeight, curDpr, nat, vvScale);
+    _lastPageZoom = sz.pageZoom;
+    canvas.width = sz.width;
+    canvas.height = sz.height;
     if (game.mapMode === 2 && !fullmapBar.classList.contains("hidden")) {
       const rect = fullmapBar.getBoundingClientRect();
-      if (rect.bottom > 0) game._fullMapTopPx = Math.ceil(rect.bottom + 8);
+      if (rect.bottom > 0) game._fullMapTopPx = Math.ceil((rect.bottom + 8) * sz.pageZoom);
     }
     wakeLoop();
   }
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
+  if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+    window.visualViewport.addEventListener("resize", resizeCanvas);
+  }
+  function watchDprChange() {
+    if (typeof window.matchMedia !== "function") return;
+    const dpr = Number(window.devicePixelRatio) || 1;
+    try {
+      const mq = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      const onChange = () => {
+        resizeCanvas();
+        watchDprChange();
+      };
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange, { once: true });
+      else if (typeof mq.addListener === "function") mq.addListener(onChange);
+    } catch {}
+  }
+  watchDprChange();
 
   function syncFullMapBar() {
     const isFullScreenMap = !!game.fullMapOpen;
@@ -1787,17 +1866,7 @@
                 ctx.lineWidth = 2;
                 ctx.stroke();
               }
-              if (it.compact) {
-                // Lightweight shaded pixel sphere (< 0.4ms total for 146 Saturn moons!)
-                ctx.beginPath();
-                ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
-                ctx.fillStyle = it.b.crustColor || it.b.color;
-                ctx.fill();
-                ctx.beginPath();
-                ctx.arc(it.x - it.r * 0.28, it.y - it.r * 0.28, Math.max(1.5, it.r * 0.45), 0, Math.PI * 2);
-                ctx.fillStyle = it.b.color || "#e2e8f0";
-                ctx.fill();
-              } else if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
+              if (it.b.id === "earth" && Space.drawRotatingEarthGlobe) {
                 Space.drawRotatingEarthGlobe(ctx, it.x, it.y, it.r, now, 1.0);
               } else if (Space.drawRotatingBodyGlobe) {
                 if (it.b.hasRings) {
@@ -3144,8 +3213,8 @@
     if (game.mapMode !== 2 || game.paused || !game._fullMapLayout) return;
     const lay = game._fullMapLayout;
     const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
     game.fullMapDragVelX = 0;
     game.fullMapDragVelY = 0;
     fmDragVelX = 0;
@@ -3167,8 +3236,8 @@
     if (!fmDragMode || game.mapMode !== 2 || !game._fullMapLayout) return;
     const lay = game._fullMapLayout;
     const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
     const nowT = performance.now();
     const dtSec = Math.max(0.008, Math.min(0.1, (nowT - fmLastT) / 1000));
     if (fmDragMode === "scrollbar") {
@@ -3315,6 +3384,7 @@
           return `<button type="button" class="diff-card${selectedNewDiff === id ? " selected" : ""}" data-pick-diff="${id}" style="border-color:${d.color};">
             <strong style="color:${d.color};">${d.name}</strong>
             <span>${d.summary}</span>
+            ${d.lostHint ? `<p class="diff-lost-hint">${d.lostHint}</p>` : ""}
           </button>`;
         }).join("")}
       </div>
@@ -3560,5 +3630,15 @@
     setMapMode: (m) => { game.setMapMode(m); wakeLoop(); },
     getMaxExploredRow: () => game.world.maxExploredRow,
     saveNow: () => game.saveNow(true),
+    computeZoomInvariantCanvasSize,
+    getCanvasZoomInfo: () => ({
+      width: canvas.width,
+      height: canvas.height,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      dpr: Number(window.devicePixelRatio) || 1,
+      nativeDpr: _nativeDpr,
+      pageZoom: _lastPageZoom,
+    }),
   };
 })();

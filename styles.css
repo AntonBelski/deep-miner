@@ -1323,6 +1323,14 @@ kbd {
   display: block;
 }
 
+.diff-lost-hint {
+  margin: 6px 0 0;
+  font-size: 10px;
+  line-height: 1.35;
+  font-style: italic;
+  color: #94a3b8;
+}
+
 .save-slot-grid {
   display: flex;
   flex-direction: column;

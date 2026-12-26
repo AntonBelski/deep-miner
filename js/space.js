@@ -1144,8 +1144,38 @@
     return _bodyTpCache.get(key)?.byCoord.get(`${c},${r}`) || null;
   }
 
-  // Distinct per-layer visual tint + exact matching required drill level (same look = same drill level!)
-  const SUN_LAYER_COLORS = ["#f59e0b", "#ea580c", "#dc2626", "#b91c1c", "#991b1b", "#ca8a04", "#fde047"];
+  // Distinct rich multi-band strata palettes for big planets & The Sun + exact matching required drill level
+  const BODY_STRATA_PALETTES = {
+    sun: [
+      "#f59e0b", "#f97316", "#ea580c", "#dc2626", "#b91c1c", "#991b1b", "#be123c",
+      "#9d174d", "#7e22ce", "#a16207", "#ca8a04", "#eab308", "#facc15", "#fde047",
+    ],
+    jupiter: [
+      "#d97736", "#c2632b", "#b45309", "#9a3412", "#7c2d12", "#57534e",
+      "#475569", "#334155", "#1e3a5f", "#1e293b", "#2e1065", "#181529",
+    ],
+    saturn: [
+      "#d4a359", "#c08d42", "#a87632", "#8f6126", "#734d20", "#5b4228",
+      "#473b33", "#3b3742", "#2d2d44", "#24223d", "#1d1a33", "#151226",
+    ],
+    uranus: [
+      "#67e8f9", "#38bdf8", "#0ea5e9", "#0284c7", "#0369a1",
+      "#075985", "#1e40af", "#1e3a8a", "#1e1b4b", "#151226",
+    ],
+    neptune: [
+      "#3b82f6", "#2563eb", "#1d4ed8", "#1e40af", "#1e3a8a",
+      "#312e81", "#3730a3", "#4c1d95", "#2e1065", "#141124",
+    ],
+    mars: [
+      "#c25934", "#a84426", "#8c3520", "#732d22", "#5c2726", "#45232a", "#2e1c2b", "#1a1423",
+    ],
+    venus: [
+      "#e0a448", "#c88735", "#ab6c28", "#8f5422", "#703f20", "#522f21", "#362020", "#1e141c",
+    ],
+    moon: [
+      "#94a3b8", "#7b8799", "#64748b", "#475569", "#334155", "#1e293b",
+    ],
+  };
 
   function blendRgbHex(hexA, hexB, t) {
     const a = hexToRgb(hexA, [100, 116, 139]);
@@ -1162,7 +1192,10 @@
       return { layerIdx: 0, nLayers: 1, reqDrillLv: 1, color: body?.crustColor || "#6e4726", name: "Crust" };
     }
     const mins = body.minerals && body.minerals.length ? body.minerals : [21];
-    const nLayers = body.kind === "moon" && body.id !== "moon" ? Math.min(3, Math.max(2, mins.length)) : Math.max(1, mins.length);
+    const palette = BODY_STRATA_PALETTES[body.id] || null;
+    const nLayers = palette
+      ? palette.length
+      : (body.kind === "moon" && body.id !== "moon" ? Math.min(3, Math.max(2, mins.length)) : Math.max(1, mins.length));
     const surfLv = getBodySurfaceDrillLv(body, seed);
     const coreLv = getBodyCoreDrillLv(body, seed);
     const layerIdx = Math.min(nLayers - 1, Math.max(0, Math.floor(Math.max(0, Math.min(0.9999, depthPct)) * nLayers)));
@@ -1170,10 +1203,9 @@
     const reqDrillLv = nLayers <= 1
       ? surfLv
       : Math.min(coreLv, Math.round(surfLv + t * Math.max(0, coreLv - surfLv)));
-    const isSun = body.id === "sun";
     let color;
-    if (isSun) {
-      color = SUN_LAYER_COLORS[layerIdx % SUN_LAYER_COLORS.length];
+    if (palette) {
+      color = palette[layerIdx];
     } else if (t < 0.5) {
       color = blendRgbHex(body.crustColor || "#64748b", body.mantleColor || "#334155", t * 2);
     } else {
@@ -1181,6 +1213,30 @@
     }
     const name = layerIdx === 0 ? "Crust" : layerIdx === nLayers - 1 ? "Deep Core Crust" : `Mantle L${layerIdx + 1}`;
     return { layerIdx, nLayers, reqDrillLv, color, name };
+  }
+
+  const _layerColorLutCache = new Map();
+  function getBodyLayerColorLut(body, seed) {
+    if (!body) return null;
+    const key = `${body.id}|${seed || 1337}`;
+    const hit = _layerColorLutCache.get(key);
+    if (hit) return hit;
+    if (_layerColorLutCache.size >= 40) {
+      const oldest = _layerColorLutCache.keys().next().value;
+      if (oldest !== undefined) _layerColorLutCache.delete(oldest);
+    }
+    const lut = new Uint8Array(1024 * 3);
+    for (let i = 0; i < 1024; i++) {
+      const dPct = i / 1023;
+      const li = getBodyLayerInfo(body, dPct, seed);
+      const rgb = hexToRgb(li.color, [100, 116, 139]);
+      const o = i * 3;
+      lut[o] = rgb[0];
+      lut[o + 1] = rgb[1];
+      lut[o + 2] = rgb[2];
+    }
+    _layerColorLutCache.set(key, lut);
+    return lut;
   }
 
   // Item #11: Cross-planet ores strictly from earlier campaign worlds on PLANETS ONLY
@@ -1503,11 +1559,13 @@
     const surfLv = getBodySurfaceDrillLv(body, seed);
     const li = getBodyLayerInfo(body, depthPct, seed);
     const bodyOrder = Math.max(0, PROGRESSION_ORDER.indexOf(body.parentId || body.id));
-    // Smooth intra-layer fuel ramp (rises 65% of gap across the layer, steps remaining 35% into next layer!)
-    const layerPos = Math.max(0, Math.min(li.nLayers - 0.0001, depthPct * li.nLayers));
-    const inLayerFrac = Math.max(0, Math.min(1, layerPos - li.layerIdx));
-    const curLayerF = 1 + li.layerIdx * 0.36;
-    const nextLayerF = 1 + (li.layerIdx + 1) * 0.36;
+    // Normalize fuel progression across base mineral layers so richer visual strata don't inflate fuel cost
+    const baseLayers = Math.max(1, (body.minerals && body.minerals.length) || 1);
+    const normPos = Math.max(0, Math.min(baseLayers - 0.0001, depthPct * baseLayers));
+    const normLayerIdx = Math.min(baseLayers - 1, Math.floor(normPos));
+    const inLayerFrac = Math.max(0, Math.min(1, normPos - normLayerIdx));
+    const curLayerF = 1 + normLayerIdx * 0.36;
+    const nextLayerF = 1 + (normLayerIdx + 1) * 0.36;
     const smoothLayerF = curLayerF + (nextLayerF - curLayerF) * (inLayerFrac * 0.65);
     const tierFuelBase = 48 * Math.pow(2.45, bodyOrder) * smoothLayerF;
     const depthNorm = li.layerIdx / Math.max(1, li.nLayers - 1);
@@ -2107,12 +2165,112 @@
   }
 
   // =========================================================================
-  // Rotating 3D-Shaded Pixel Globes for ALL Planets, Moons & Sun (LRU Cached)
+  // Rotating 3D-Shaded Pixel Globes for ALL Planets, Moons & Sun (Cached)
   // =========================================================================
   const _bodyGlobeCache = new Map();
   const BODY_GLOBE_SZ = 64;
-  const BODY_GLOBE_MINOR_SZ = 32;
-  const BODY_GLOBE_MAX_CACHE = 64;
+  const BODY_GLOBE_MINOR_SZ = 28;
+  const BODY_GLOBE_MAX_CACHE = 360;
+  const MINOR_TEX_W = 64;
+  const MINOR_TEX_H = 32;
+  let _minorSphereLut = null;
+
+  function getMinorSphereLut() {
+    if (_minorSphereLut) return _minorSphereLut;
+    const SZ = BODY_GLOBE_MINOR_SZ;
+    const half = SZ * 0.5;
+    const lut = [];
+    for (let py = 0; py < SZ; py++) {
+      const ny = (py + 0.5) / half - 1;
+      for (let px = 0; px < SZ; px++) {
+        const nx = (px + 0.5) / half - 1;
+        const r2 = nx * nx + ny * ny;
+        if (r2 > 1.0) continue;
+        const nz = Math.sqrt(1 - r2);
+        const lat = Math.asin(Math.max(-1, Math.min(1, ny)));
+        const rawLon = Math.atan2(nx, nz);
+        const uOff = (((rawLon / (Math.PI * 2) + 0.5) * MINOR_TEX_W) | 0) & (MINOR_TEX_W - 1);
+        const vRow = Math.max(0, Math.min(MINOR_TEX_H - 1, ((lat / Math.PI + 0.5) * MINOR_TEX_H) | 0));
+        const shade = Math.max(0.48, Math.min(1.0, 0.52 + 0.48 * Math.max(0, nz * 0.88 - nx * 0.22 - ny * 0.18)));
+        lut.push({ out: (py * SZ + px) * 4, uOff, vOff: vRow * MINOR_TEX_W, shade });
+      }
+    }
+    _minorSphereLut = lut;
+    return lut;
+  }
+
+  function buildMinorMoonEquirect(entry, body) {
+    const tex = new Uint8Array(MINOR_TEX_W * MINOR_TEX_H * 3);
+    const cMain = entry.colMain;
+    const cCrust = entry.colCrust;
+    const cMantle = entry.colMantle;
+    const style = entry.moonStyle || 0;
+    const feats = entry.features;
+    const mName = (body.name || "").toLowerCase();
+
+    for (let vy = 0; vy < MINOR_TEX_H; vy++) {
+      const lat = ((vy + 0.5) / MINOR_TEX_H - 0.5) * Math.PI;
+      const cosLat = Math.max(0.2, Math.cos(lat));
+      for (let ux = 0; ux < MINOR_TEX_W; ux++) {
+        const rawLon = ((ux + 0.5) / MINOR_TEX_W - 0.5) * Math.PI * 2;
+        let rr = cCrust[0], gg = cCrust[1], bb = cCrust[2];
+        if (mName === "io") {
+          const p = Math.sin(rawLon * 5.0 + lat * 4.0) * 0.5 + Math.cos(rawLon * 3.0 - lat * 6.0) * 0.5;
+          rr = p > 0.25 ? 250 : p > -0.2 ? 234 : 180;
+          gg = p > 0.25 ? 215 : p > -0.2 ? 150 : 72;
+          bb = p > 0.25 ? 60 : p > -0.2 ? 32 : 24;
+        } else if (mName === "europa" || mName === "enceladus") {
+          const crack = Math.abs(Math.sin(rawLon * 6 + lat * 9) + Math.cos(rawLon * 4 - lat * 5));
+          rr = crack < 0.14 ? 175 : 220;
+          gg = crack < 0.14 ? 128 : 238;
+          bb = crack < 0.14 ? 110 : 252;
+        } else if (mName === "triton") {
+          const cap = lat > 0.25 + Math.sin(rawLon * 3) * 0.15;
+          const n = Math.sin(rawLon * 5.2 + lat * 4.1) * 0.5 + 0.5;
+          rr = cap ? 228 : 96 + n * 58;
+          gg = cap ? 196 : 148 + n * 54;
+          bb = cap ? 192 : 188 + n * 48;
+        } else if (style === 1) {
+          const ridge = Math.abs(Math.sin(rawLon * 5.0 + lat * 7.0));
+          const mix = ridge > 0.85 ? 0.95 : ridge * 0.65;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        } else if (style === 2) {
+          const band = Math.sin(lat * 8.0 + Math.sin(rawLon * 3.0) * 0.35) * 0.5 + 0.5;
+          rr = cCrust[0] * (1 - band) + cMain[0] * band;
+          gg = cCrust[1] * (1 - band) + cMain[1] * band;
+          bb = cCrust[2] * (1 - band) + cMain[2] * band;
+        } else {
+          const n = Math.sin(rawLon * 4.5 + lat * 3.8) * 0.5 + Math.cos(rawLon * 6.2 - lat * 5.1) * 0.5;
+          const mix = n * 0.5 + 0.5;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        }
+        for (let fi = 0; fi < feats.length; fi++) {
+          const ft = feats[fi];
+          const d = Math.hypot(wrapAngleDiff(rawLon, ft.lon) * cosLat, lat - ft.lat);
+          if (d < ft.rad) {
+            if (ft.kind === 3) {
+              rr = rr * 0.6 + cCrust[0] * 0.4;
+              gg = gg * 0.6 + cCrust[1] * 0.4;
+              bb = bb * 0.6 + cCrust[2] * 0.4;
+            } else if (d > ft.rad * 0.72) {
+              rr += 24; gg += 24; bb += 24;
+            } else {
+              rr -= 28; gg -= 28; bb -= 28;
+            }
+          }
+        }
+        const o = (vy * MINOR_TEX_W + ux) * 3;
+        tex[o] = Math.max(0, Math.min(255, Math.round(rr)));
+        tex[o + 1] = Math.max(0, Math.min(255, Math.round(gg)));
+        tex[o + 2] = Math.max(0, Math.min(255, Math.round(bb)));
+      }
+    }
+    return tex;
+  }
 
   const MOON_PALETTES = [
     [[148, 163, 184], [100, 116, 139], [51, 65, 85]],   // Slate grey cratered
@@ -2202,6 +2360,9 @@
       ctx: gCtx,
       img,
       sz,
+      isMinorMoon,
+      minorTex: null,
+      phaseOff: isMinorMoon ? ((baseIdx * 7) & (MINOR_TEX_W - 1)) : 0,
       moonStyle: isMinorMoon ? (mh % 4) : 0, // 0 cratered, 1 icy ridges, 2 banded/striped, 3 mottled volcanic
       phaseStep: -999999,
       features,
@@ -2211,6 +2372,9 @@
       colCore: hexToRgb(body.coreColor, [245, 158, 11]),
       colAtmo: parseRgbaPrefix(body.atmoColor),
     };
+    if (isMinorMoon) {
+      entry.minorTex = buildMinorMoonEquirect(entry, body);
+    }
     _bodyGlobeCache.set(body.id, entry);
     return entry;
   }
@@ -2219,6 +2383,26 @@
     const entry = getOrCreateBodyGlobeEntry(body);
     if (entry.phaseStep === phaseStep) return entry.canvas;
     entry.phaseStep = phaseStep;
+
+    // Ultra-fast pre-baked equirectangular LUT projection for minor moons (95 Jupiter / 146 Saturn moons @ 60 FPS!)
+    if (entry.minorTex) {
+      const lut = getMinorSphereLut();
+      const tex = entry.minorTex;
+      const data = entry.img.data;
+      const rotShift = (phaseStep + entry.phaseOff) & (MINOR_TEX_W - 1);
+      for (let i = 0; i < lut.length; i++) {
+        const p = lut[i];
+        const tIdx = (p.vOff + ((p.uOff + rotShift) & (MINOR_TEX_W - 1))) * 3;
+        const sh = p.shade;
+        const o = p.out;
+        data[o] = (tex[tIdx] * sh) | 0;
+        data[o + 1] = (tex[tIdx + 1] * sh) | 0;
+        data[o + 2] = (tex[tIdx + 2] * sh) | 0;
+        data[o + 3] = 255;
+      }
+      entry.ctx.putImageData(entry.img, 0, 0);
+      return entry.canvas;
+    }
 
     const SZ = entry.sz || BODY_GLOBE_SZ;
     const half = SZ * 0.5;
@@ -2539,7 +2723,11 @@
     isCosmicMineralUnlocked,
     getImportedMineralsForBody,
     isNativeMineralForBody,
+    coordHash,
+    evalMacroVein,
     buildCosmicVeinMapRect,
+    getBodyLayerColorLut,
+    BODY_GLOBE_MAX_CACHE,
     getMergedTiers,
     isRequirementMet,
     isTierUnlocked,

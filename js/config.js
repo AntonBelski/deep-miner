@@ -1028,7 +1028,8 @@
       fuelUseMult: 0.65,
       rescueFee: 0.15,
       maxStage: "earth_core",
-      summary: "Parts of the expedition are locked · +80% ores · -45% upgrade prices",
+      summary: "+80% ores · -45% upgrade prices",
+      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
     },
     medium: {
       id: "medium",
@@ -1040,7 +1041,8 @@
       fuelUseMult: 0.80,
       rescueFee: 0.25,
       maxStage: "levitation",
-      summary: "Some late-game content is unavailable · +45% ores · -28% upgrade prices",
+      summary: "+45% ores · -28% upgrade prices",
+      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
     },
     hard: {
       id: "hard",
@@ -1052,7 +1054,8 @@
       fuelUseMult: 0.90,
       rescueFee: 0.30,
       maxStage: "moon_core",
-      summary: "Select endgame content remains locked · +22% ores · -15% upgrade prices",
+      summary: "+22% ores · -15% upgrade prices",
+      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
     },
     extreme: {
       id: "extreme",
@@ -1064,7 +1067,8 @@
       fuelUseMult: 0.95,
       rescueFee: 0.35,
       maxStage: "solar_system",
-      summary: "Some future endgame content is unavailable · +10% ores · -8% upgrade prices",
+      summary: "+10% ores · -8% upgrade prices",
+      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
     },
     canonical: {
       id: "canonical",
@@ -1077,6 +1081,7 @@
       rescueFee: 0.35,
       maxStage: "interstellar",
       summary: "Original hardcore balance, in which the game is intended to be played · Full content & Ironman auto-save",
+      lostHint: null,
     },
   };
 
