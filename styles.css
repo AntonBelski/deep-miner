@@ -1233,6 +1233,25 @@ kbd {
   color: #86efac;
 }
 
+.autosave-toggle-btn.auto-on {
+  border-color: #22c55e;
+  color: #86efac;
+  background: #052e16;
+}
+
+.autosave-toggle-btn.auto-off {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: #1e293b;
+}
+
+.autosave-toggle-btn.ironman-locked {
+  border-color: #f43f5e;
+  color: #fda4af;
+  background: #4c0519;
+  cursor: not-allowed;
+}
+
 .diff-badge {
   border-color: #f43f5e;
   color: #fda4af;
@@ -1311,13 +1330,17 @@ kbd {
 }
 
 .save-slot-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
   background: #0f172a;
   border: 2px solid #334155;
+  cursor: pointer;
+}
+
+.save-slot-card:hover {
+  border-color: #64748b;
 }
 
 .save-slot-card.active {
@@ -1326,6 +1349,33 @@ kbd {
 
 .save-slot-card.coop {
   border-color: #22d3ee;
+}
+
+.save-slot-card.selected {
+  border-color: #facc15;
+  background: #172036;
+  box-shadow: 0 0 0 1px #facc15 inset;
+}
+
+.save-slot-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.save-slot-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #334155;
+}
+
+.save-slot-edit-bar .save-input {
+  flex: 1;
+  min-width: 150px;
 }
 
 .save-slot-actions {

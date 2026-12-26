@@ -187,6 +187,7 @@
     const tracks = Object.values(UPGRADE_TRACKS);
     for (let t = 0; t < tracks.length; t++) {
       const tr = tracks[t];
+      if (tr.id === "mapZoom") continue;
       for (let lv = 1; lv < tr.tiers.length; lv++) {
         const tierObj = tr.tiers[lv];
         const frac = lv / (tr.tiers.length - 1);

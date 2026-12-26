@@ -858,6 +858,14 @@
     { name: "Helios Starcore Bastion V", maxHull: 1500000, cost: 2420000000000000000, family: "helios", req: "core:pluto&visit:sun", solarHull: true },
   ];
 
+  const EXTRA_MAP_ZOOM_TIERS = [
+    { name: "Lunar +20 Wide Optics", cost: 480000000, pad: 20, family: "lunar", req: "visit:moon" },
+    { name: "Venusian +32 Wide Optics", cost: 24000000000, pad: 32, family: "venusian", req: "core:mars&visit:venus" },
+    { name: "Jovian +48 Wide Optics", cost: 2800000000000, pad: 48, family: "jovian", req: "core:mercury&visit:jupiter" },
+    { name: "Kronos +70 Wide Optics", cost: 140000000000000, pad: 70, family: "saturnian", req: "core:jupiter&visit:saturn" },
+    { name: "Helios +100 Cosmic Optics", cost: 9500000000000000, pad: 100, family: "neptunian", req: "core:uranus&visit:neptune" },
+  ];
+
   const EXTRA_MAP = {
     walleFlight: WALLE_FLIGHT_TIERS,
     spaceEngine: SPACE_ENGINE_TIERS,
@@ -869,6 +877,7 @@
     fuel: EXTRA_FUEL_TIERS,
     engine: EXTRA_ENGINE_TIERS,
     hull: EXTRA_HULL_TIERS,
+    mapZoom: EXTRA_MAP_ZOOM_TIERS,
   };
 
   function getMergedTiers(trackId) {
@@ -1174,8 +1183,92 @@
     return { layerIdx, nLayers, reqDrillLv, color, name };
   }
 
+  // Item #11: Cross-planet ores strictly from earlier campaign worlds on PLANETS ONLY
+  // (Excludes Earth, The Moon, all moons, and The Sun!)
+  const EARTH_IMPORT_POOL = [11, 13, 15, 17, 19, 20];
+  const _importedPoolCache = Object.create(null);
+  function getImportedMineralsForBody(body) {
+    if (!body || body.id === "earth" || body.id === "moon" || body.id === "sun" || body.parentId || body.kind !== "planet") {
+      return [];
+    }
+    if (_importedPoolCache[body.id]) return _importedPoolCache[body.id];
+    const myIdx = PROGRESSION_ORDER.indexOf(body.id);
+    if (myIdx <= 0) {
+      _importedPoolCache[body.id] = [];
+      return [];
+    }
+    const pool = EARTH_IMPORT_POOL.slice();
+    for (let i = 0; i < myIdx; i++) {
+      const prevBody = BODY_BY_ID[PROGRESSION_ORDER[i]];
+      if (!prevBody || !Array.isArray(prevBody.minerals) || prevBody.minerals.length === 0) continue;
+      // Weight more recent prior worlds slightly higher while preserving earlier campaign ores
+      const picks = i >= myIdx - 2 ? prevBody.minerals : prevBody.minerals.slice(-2);
+      for (let p = 0; p < picks.length; p++) {
+        pool.push(picks[p]);
+      }
+    }
+    _importedPoolCache[body.id] = pool;
+    return pool;
+  }
+
+  function isNativeMineralForBody(body, mineralIdx) {
+    if (!body) return true;
+    if (body.id === "earth") return mineralIdx >= 1 && mineralIdx <= 20;
+    if (body.hasExclusiveOre && body.exclusiveOreIndex === mineralIdx) return true;
+    return Array.isArray(body.minerals) && body.minerals.includes(mineralIdx);
+  }
+
+  function evalMacroVein(body, mc, mr, macro, mins, imported, densityMult, seed, oreMult) {
+    const vh = coordHash(seed || 1337, body.idx + 77, mc * 31 + 13, mr * 47 + 29);
+    const vc = mc * macro + 3 + (vh % Math.max(2, macro - 6));
+    const vr = mr * macro + 3 + ((vh >>> 8) % Math.max(2, macro - 6));
+    const vDist = Math.hypot(vc, vr);
+    if (vDist > body.radius - 2 || vDist < 4) return null;
+    const vDepthPct = Math.max(0, Math.min(0.9999, (body.radius - vDist) / Math.max(1, body.radius)));
+
+    const isImported = imported.length > 0 && ((vh >>> 12) % 100) < 28;
+    let mineralIdx = 0;
+    let rank = 0;
+    let baseChance = 0;
+
+    if (isImported) {
+      mineralIdx = imported[(vh >>> 6) % imported.length];
+      rank = 1;
+      baseChance = 95;
+    } else {
+      const rankRoll = (vh >>> 16) % 100;
+      rank = Math.min(mins.length - 1, Math.floor(vDepthPct * mins.length));
+      if (rankRoll < 12 && rank > 0) rank--;
+      mineralIdx = mins[rank];
+      baseChance = rank === 0 ? 150 : rank === 1 ? 105 : rank === 2 ? 75 : rank === 3 ? 52 : rank === 4 ? 38 : 28;
+    }
+
+    const spawnChance = Math.min(850, Math.round(baseChance * densityMult * Math.max(0.5, oreMult)));
+    if (((vh >>> 20) % 1000) >= spawnChance) return null;
+
+    const sizeRoll = ((vh >>> 4) ^ (vh >>> 14)) % 100;
+    let veinR = 1.4;
+    if (isImported) {
+      veinR = sizeRoll < 65 ? 1.05 + ((vh & 7) / 10) : 1.9 + ((vh & 15) / 11);
+    } else if (rank === 0) {
+      if (sizeRoll < 35) veinR = 1.05 + ((vh & 7) / 10);
+      else if (sizeRoll < 75) veinR = 2.0 + ((vh & 15) / 9);
+      else veinR = 4.2 + ((vh & 11) / 10);
+    } else if (rank === 1) {
+      if (sizeRoll < 52) veinR = 1.05 + ((vh & 7) / 10);
+      else if (sizeRoll < 88) veinR = 2.0 + ((vh & 15) / 9);
+      else veinR = 4.2 + ((vh & 11) / 10);
+    } else {
+      if (sizeRoll < 70) veinR = 1.05 + ((vh & 7) / 10);
+      else if (sizeRoll < 95) veinR = 2.0 + ((vh & 15) / 9);
+      else veinR = 4.2 + ((vh & 11) / 10);
+    }
+    return { vc, vr, veinR, phase: vh & 63, mineralIdx };
+  }
+
   // O(1) deterministic macro-cell chunked cosmic ore generator (Small 1-10, Medium 11-49, Big 50+)
   // Plus ~20% ultra-rare exclusive Moon Ores (EXACTLY 1 small vein of 1-10 ores per moon!)
+  // Plus cross-planet imported prior-campaign ores on eligible planets (Item #11)
   function getCosmicChunkMineral(body, c, r, seed, oreMult = 1.0) {
     if (body.hasExclusiveOre && body.exclusiveOreIndex) {
       const eh = coordHash(seed || 1337, body.idx + 333, 17, 53);
@@ -1186,14 +1279,13 @@
       const evr = Math.round(Math.sin(ang) * distV);
       const edx = c - evc;
       const edy = r - evr;
-      if (Math.abs(edx) <= 2 && Math.abs(edy) <= 2) {
-        if (Math.hypot(edx, edy) <= 1.45) {
-          return body.exclusiveOreIndex;
-        }
+      if (Math.abs(edx) <= 2 && Math.abs(edy) <= 2 && Math.hypot(edx, edy) <= 1.45) {
+        return body.exclusiveOreIndex;
       }
     }
 
     const mins = body.minerals && body.minerals.length ? body.minerals : [21];
+    const imported = getImportedMineralsForBody(body);
     const macro = body.radius < 120 ? 10 : 18;
     const mc0 = Math.floor(c / macro);
     const mr0 = Math.floor(r / macro);
@@ -1201,55 +1293,94 @@
 
     for (let dm = -1; dm <= 1; dm++) {
       for (let dn = -1; dn <= 1; dn++) {
-        const mc = mc0 + dm;
-        const mr = mr0 + dn;
-        const vh = coordHash(seed || 1337, body.idx + 77, mc * 31 + 13, mr * 47 + 29);
-        const vc = mc * macro + 3 + (vh % Math.max(2, macro - 6));
-        const vr = mr * macro + 3 + ((vh >>> 8) % Math.max(2, macro - 6));
-
-        const dx = c - vc;
-        const dy = r - vr;
+        const vein = evalMacroVein(body, mc0 + dm, mr0 + dn, macro, mins, imported, densityMult, seed, oreMult);
+        if (!vein) continue;
+        const dx = c - vein.vc;
+        const dy = r - vein.vr;
         if (Math.abs(dx) > 6 || Math.abs(dy) > 6) continue;
-
-        const vDist = Math.hypot(vc, vr);
-        if (vDist > body.radius - 2 || vDist < 4) continue;
-        const vDepthPct = Math.max(0, Math.min(0.9999, (body.radius - vDist) / Math.max(1, body.radius)));
-
-        // Every rock layer introduces its own unique ore cleanly (tiny scatter only downward to prior layer)
-        const rankRoll = (vh >>> 16) % 100;
-        let rank = Math.min(mins.length - 1, Math.floor(vDepthPct * mins.length));
-        if (rankRoll < 12 && rank > 0) rank--;
-
-        const baseChance = rank === 0 ? 150 : rank === 1 ? 105 : rank === 2 ? 75 : rank === 3 ? 52 : rank === 4 ? 38 : 28;
-        const spawnChance = Math.min(850, Math.round(baseChance * densityMult * Math.max(0.5, oreMult))); // out of 1000
-        if (((vh >>> 20) % 1000) >= spawnChance) continue;
-
-        const sizeRoll = ((vh >>> 4) ^ (vh >>> 14)) % 100;
-        let veinR = 1.4;
-        if (rank === 0) {
-          if (sizeRoll < 35) veinR = 1.05 + ((vh & 7) / 10); // Small 1-10
-          else if (sizeRoll < 75) veinR = 2.0 + ((vh & 15) / 9); // Medium 11-49
-          else veinR = 4.2 + ((vh & 11) / 10); // Big 50+
-        } else if (rank === 1) {
-          if (sizeRoll < 52) veinR = 1.05 + ((vh & 7) / 10);
-          else if (sizeRoll < 88) veinR = 2.0 + ((vh & 15) / 9);
-          else veinR = 4.2 + ((vh & 11) / 10);
-        } else {
-          if (sizeRoll < 70) veinR = 1.05 + ((vh & 7) / 10);
-          else if (sizeRoll < 95) veinR = 2.0 + ((vh & 15) / 9);
-          else veinR = 4.2 + ((vh & 11) / 10);
-        }
-
-        const wob = 0.78 + 0.38 * Math.sin(Math.atan2(dy, dx) * 3 + (vh & 63));
-        if (Math.hypot(dx, dy) <= veinR * wob) {
+        const wob = 0.78 + 0.38 * Math.sin(Math.atan2(dy, dx) * 3 + vein.phase);
+        const dH = Math.hypot(dx, dy);
+        if (dH <= vein.veinR * wob) {
           const edgeNoise = coordHash(seed || 1337, body.idx, c, r) % 100;
-          if (edgeNoise < 92 || Math.hypot(dx, dy) < 1.2) {
-            return mins[rank];
+          if (edgeNoise < 92 || dH < 1.2) {
+            return vein.mineralIdx;
           }
         }
       }
     }
     return 0;
+  }
+
+  // Ultra-fast viewport macro-cell vein pre-pass (100x+ faster than calling getCosmicChunkMineral per tile!)
+  // Produces EXACT same mineral index per cell as getCosmicChunkMineral.
+  function buildCosmicVeinMapRect(body, startC, endC, startR, endR, seed, oreMult = 1.0, outBuf = null) {
+    const visCols = Math.max(1, endC - startC + 1);
+    const visRows = Math.max(1, endR - startR + 1);
+    const need = visCols * visRows;
+    const buf = outBuf && outBuf.length >= need ? outBuf : new Uint16Array(need);
+    buf.fill(0, 0, need);
+    if (!body || body.id === "earth") return buf;
+
+    const mins = body.minerals && body.minerals.length ? body.minerals : [21];
+    const imported = getImportedMineralsForBody(body);
+    const macro = body.radius < 120 ? 10 : 18;
+    const densityMult = body.id === "moon" ? 1.4 : 1.0;
+
+    const mcMin = Math.floor(startC / macro) - 1;
+    const mcMax = Math.floor(endC / macro) + 1;
+    const mrMin = Math.floor(startR / macro) - 1;
+    const mrMax = Math.floor(endR / macro) + 1;
+
+    // Note: iterate in exact same order as getCosmicChunkMineral (first match wins, overwrite only if empty)
+    for (let mc = mcMin; mc <= mcMax; mc++) {
+      for (let mr = mrMin; mr <= mrMax; mr++) {
+        const vein = evalMacroVein(body, mc, mr, macro, mins, imported, densityMult, seed, oreMult);
+        if (!vein) continue;
+        const r0 = Math.max(startR, vein.vr - 6);
+        const r1 = Math.min(endR, vein.vr + 6);
+        const c0 = Math.max(startC, vein.vc - 6);
+        const c1 = Math.min(endC, vein.vc + 6);
+        if (c0 > c1 || r0 > r1) continue;
+        for (let r = r0; r <= r1; r++) {
+          const dy = r - vein.vr;
+          const rowOff = (r - startR) * visCols;
+          for (let c = c0; c <= c1; c++) {
+            const idx = rowOff + (c - startC);
+            if (buf[idx] !== 0) continue;
+            const dx = c - vein.vc;
+            const wob = 0.78 + 0.38 * Math.sin(Math.atan2(dy, dx) * 3 + vein.phase);
+            const dH = Math.hypot(dx, dy);
+            if (dH <= vein.veinR * wob) {
+              const edgeNoise = coordHash(seed || 1337, body.idx, c, r) % 100;
+              if (edgeNoise < 92 || dH < 1.2) {
+                buf[idx] = vein.mineralIdx;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (body.hasExclusiveOre && body.exclusiveOreIndex) {
+      const eh = coordHash(seed || 1337, body.idx + 333, 17, 53);
+      const maxR = Math.max(6, Math.min(body.radius - 4, Math.round(body.radius * 0.55)));
+      const ang = ((eh & 1023) / 1024) * Math.PI * 2;
+      const distV = Math.max(5, Math.min(maxR, 5 + (((eh >>> 10) & 255) / 255) * (maxR - 5)));
+      const evc = Math.round(Math.cos(ang) * distV);
+      const evr = Math.round(Math.sin(ang) * distV);
+      for (let edy = -2; edy <= 2; edy++) {
+        const rr = evr + edy;
+        if (rr < startR || rr > endR) continue;
+        for (let edx = -2; edx <= 2; edx++) {
+          const cc = evc + edx;
+          if (cc < startC || cc > endC) continue;
+          if (Math.hypot(edx, edy) <= 1.45) {
+            buf[(rr - startR) * visCols + (cc - startC)] = body.exclusiveOreIndex;
+          }
+        }
+      }
+    }
+    return buf;
   }
 
   // O(1) Procedural Cell Generator for any circular planet/moon (and Earth outside its core 42x2000 strip)
@@ -1482,6 +1613,32 @@
 
     ctx.fillStyle = base;
     ctx.fillRect(x, y, W, H);
+
+    // Fast LOD path when tiles are tiny (max-width drills 7b..60b -> smooth 60 FPS!)
+    if (W < 14) {
+      if (surfaceMask > 0) {
+        const rim = isSun ? "#fef08a" : (body.color || "#cbd5e1");
+        ctx.fillStyle = rim;
+        if (surfaceMask & 1) ctx.fillRect(x, y, W, 1);
+        if (surfaceMask & 2) ctx.fillRect(x, y + H - 1, W, 1);
+        if (surfaceMask & 4) ctx.fillRect(x, y, 1, H);
+        if (surfaceMask & 8) ctx.fillRect(x + W - 1, y, 1, H);
+      }
+      if (tile.type === TILE.MINERAL) {
+        const m = getAnyMineralByIndex(tile.sub);
+        if (m) {
+          const isNat = isNativeMineralForBody(body, tile.sub);
+          const flicker = isNat
+            ? Math.sin(time * 7.2 + c * 1.1 + r * 1.7) > 0.25
+            : Math.sin(time * 1.3 + c * 1.1 + r * 1.7) > 0.35;
+          ctx.fillStyle = flicker ? (m.shineColor || "#ffffff") : m.color;
+          const gs = Math.max(2, Math.round(W * 0.55));
+          ctx.fillRect(x + Math.floor((W - gs) * 0.5), y + Math.floor((H - gs) * 0.5), gs, gs);
+        }
+      }
+      return;
+    }
+
     ctx.fillStyle = isSun ? "rgba(254, 240, 138, 0.28)" : "rgba(255,255,255,0.10)";
     ctx.fillRect(x, y, W, rh(0, 1));
     ctx.fillRect(x, y, rw(0, 1), H);
@@ -1512,7 +1669,10 @@
     if (tile.type === TILE.MINERAL) {
       const m = getAnyMineralByIndex(tile.sub);
       if (m) {
-        const flicker = Math.sin(time * 7.5 + c * 1.1 + r * 1.7) > 0.25;
+        const isNat = isNativeMineralForBody(body, tile.sub);
+        const flicker = isNat
+          ? Math.sin(time * 7.5 + c * 1.1 + r * 1.7) > 0.25
+          : Math.sin(time * 1.4 + c * 1.1 + r * 1.7) > 0.35;
         const mainC = flicker ? m.shineColor : m.color;
         const drawGem = (cx, cy) => {
           if (m.shape === "bar") {
@@ -2377,6 +2537,9 @@
     getBodyAxisTeleportAt,
     getAnyMineralByIndex,
     isCosmicMineralUnlocked,
+    getImportedMineralsForBody,
+    isNativeMineralForBody,
+    buildCosmicVeinMapRect,
     getMergedTiers,
     isRequirementMet,
     isTierUnlocked,

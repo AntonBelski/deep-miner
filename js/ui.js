@@ -22,6 +22,8 @@
     MISSIONS,
     TELEPORT_GATES,
     CASH_DIGIT_COLORS,
+    expandIntegerString,
+    getCashGroupColor,
     DIFFICULTY_ORDER,
     DIFFICULTIES,
     MAX_SAVE_SLOTS,
@@ -36,6 +38,7 @@
   const game = new MinerGame(canvas);
 
   let activeShopTab = "upgrades";
+  let selectedSaveSlot = null;
   let currentBuildingId = null;
   let achFilterStatus = "all";
   let achFilterCat = "all";
@@ -62,26 +65,15 @@
   function formatColoredCashHtml(v) {
     const n = Number(v) || 0;
     const neg = n < 0;
-    let str = Math.round(Math.abs(n)).toString();
-    if (/[eE]/.test(str)) {
-      const m = str.match(/^(\d+)(?:\.(\d+))?[eE]\+?(-?\d+)$/);
-      if (m) {
-        const exp = parseInt(m[3], 10);
-        const digits = m[1] + (m[2] || "");
-        const decPos = m[1].length + exp;
-        str = decPos >= digits.length
-          ? digits + "0".repeat(decPos - digits.length)
-          : decPos <= 0 ? "0" : digits.slice(0, decPos);
-      }
-    }
+    const str = expandIntegerString(v);
     const groups = [];
     for (let i = str.length; i > 0; i -= 3) {
       groups.push(str.slice(Math.max(0, i - 3), i));
     }
-    // groups[0] is ones/hundreds (color 0), groups[1] is thousands (color 1), repeating every 5 groups
+    // Item #6: < 1B pure white; >= 1B rightmost 9 digits white, billions start yellow & loop 5 colors
     const spans = [];
     for (let g = groups.length - 1; g >= 0; g--) {
-      const col = CASH_DIGIT_COLORS[g % CASH_DIGIT_COLORS.length];
+      const col = getCashGroupColor(g, groups.length, "#f8fafc");
       const prefix = g === groups.length - 1 ? (neg ? "-$" : "$") : ",";
       spans.push(`<span class="cash-grp" style="color:${col}">${prefix}${groups[g]}</span>`);
     }
@@ -145,6 +137,7 @@
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
     btnHudSave: document.getElementById("btn-hud-save"),
+    btnHudAutoSave: document.getElementById("btn-hud-autosave"),
     btnHudSaveAs: document.getElementById("btn-hud-save-as"),
     diffBadge: document.getElementById("hud-diff-badge"),
     coopPill: document.getElementById("hud-coop-pill"),
@@ -476,24 +469,36 @@
     if (HUD.btnHudSave) {
       const justSaved = Date.now() - lastSavedFlashAt < 2000;
       const dirty = !!game.saveDirty;
-      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
       const txt = justSaved
         ? "✅ SAVED"
         : IS_TEST_MODE
-          ? (autoOn ? "⏱️ AUTO 1s (T)" : "🧪 TEST SAVE")
-          : autoOn
-            ? (dirty ? "⏱️ AUTO 1s*" : "⏱️ AUTO 1s")
-            : dirty ? "💾 SAVE*" : "💾 SAVE";
+          ? "🧪 TEST SAVE"
+          : dirty ? "💾 SAVE*" : "💾 SAVE";
       if (hudCache.btnHudSave !== txt) {
         hudCache.btnHudSave = txt;
         HUD.btnHudSave.textContent = txt;
       }
-      HUD.btnHudSave.title = autoOn
-        ? "Auto-Save (1s) is ON — click to force an immediate manual save"
-        : "Auto-Save is OFF — click to save current slot (toggle Auto-Save 1s in Slots or Settings)";
-      HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !autoOn && !IS_TEST_MODE);
-      HUD.btnHudSave.classList.toggle("just-saved", justSaved || (autoOn && !dirty && !IS_TEST_MODE));
-      HUD.btnHudSave.classList.toggle("test-mode", IS_TEST_MODE && !autoOn);
+      HUD.btnHudSave.title = "Save to active slot now";
+      HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !IS_TEST_MODE);
+      HUD.btnHudSave.classList.toggle("just-saved", justSaved);
+      HUD.btnHudSave.classList.toggle("test-mode", IS_TEST_MODE);
+    }
+    if (HUD.btnHudAutoSave) {
+      const locked = !!(game.isCanonicalIronman && game.isCanonicalIronman());
+      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
+      const aTxt = locked ? "🔒 AUTO: ON" : autoOn ? "⏱️ AUTO: ON" : "⏱️ AUTO: OFF";
+      if (hudCache.btnHudAutoSave !== aTxt) {
+        hudCache.btnHudAutoSave = aTxt;
+        HUD.btnHudAutoSave.textContent = aTxt;
+      }
+      HUD.btnHudAutoSave.title = locked
+        ? "Canonical Ironman: Auto-Save (1s) cannot be disabled!"
+        : autoOn
+          ? "Auto-Save (1s) is ON — click to disable in real time"
+          : "Auto-Save (1s) is OFF — click to enable in real time";
+      HUD.btnHudAutoSave.classList.toggle("ironman-locked", locked);
+      HUD.btnHudAutoSave.classList.toggle("auto-on", autoOn && !locked);
+      HUD.btnHudAutoSave.classList.toggle("auto-off", !autoOn && !locked);
     }
     if (HUD.diffBadge) {
       const dDef = game.getDifficultyDef ? game.getDifficultyDef() : DIFFICULTIES.canonical;
@@ -714,6 +719,9 @@
       }
     }
     currentBuildingId = id;
+    if (id === "saves") {
+      selectedSaveSlot = game.getActiveSlotIndex() ?? 0;
+    }
     if (id === "teleport") {
       tpSelectedIdx = -1;
       tpLastMouseX = null;
@@ -967,6 +975,10 @@
               tr.id === "tpScanner"
                 ? `<br/><span style="color:#e879f9">${lv > 0 ? `Current: ~${(cur.depthM || 1000).toLocaleString()}m` : "Current: Inactive"}${next ? ` · Next: ~${(next.depthM || 1000).toLocaleString()}m` : ""}</span>`
                 : "";
+            const mapZoomHint =
+              tr.id === "mapZoom"
+                ? `<br/><span style="color:#38bdf8">Extra Radius: +${cur.pad || 0} blk${next ? ` → +${next.pad || 0} blk` : " (MAX)"} · Cycle with [Z]</span>`
+                : "";
             const titleLvTxt = tr.id === "tpScanner" ? `${tr.icon} ${tr.name} — ${cur.name}` : `${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})`;
             const nextCost = next ? game.getAdjustedUpgradeCost(next.cost) : 0;
 
@@ -974,7 +986,7 @@
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${titleLvTxt} <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${spWarpHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${spWarpHint}${tpHint}${mapZoomHint}</p>
                   ${pips ? `<div class="pip-bar">${pips}</div>` : ""}
                 </div>
                 ${
@@ -1965,6 +1977,7 @@
         tpMapRafId = requestAnimationFrame(drawTpMap);
 
         tpCvs.addEventListener("wheel", (e) => {
+          if (e.ctrlKey || e.metaKey) return;
           e.preventDefault();
           const nowMs = performance.now();
           if (nowMs - tpWheelLastEventAt > 260) tpWheelAccum = 0;
@@ -2351,73 +2364,66 @@
       gridEl.addEventListener("mouseover", onSquareInspect);
       gridEl.addEventListener("click", onSquareInspect);
     } else if (currentBuildingId === "saves") {
-      bldTitle.textContent = "📁 SAVE SLOTS (UP TO 10) — MANUAL SAVE ONLY";
+      // Item #13: Clean normal-game Save Slots menu (no header count row, no auto-save toggle; click row to select & edit inline!)
+      const isIronman = !!(game.isCanonicalIronman && game.isCanonicalIronman());
+      bldTitle.textContent = isIronman ? "📁 SAVE SLOTS (IRONMAN LOCKED)" : "📁 SAVE SLOTS";
       const slots = game.getSaveSlotsIndex();
       const activeIdx = game.getActiveSlotIndex();
-      const usedCount = slots.filter((s) => s && !s.empty).length;
+      if (selectedSaveSlot === null || selectedSaveSlot < 0 || selectedSaveSlot >= MAX_SAVE_SLOTS) {
+        selectedSaveSlot = activeIdx !== null ? activeIdx : 0;
+      }
       const cardsHtml = slots.map((slot, i) => {
         const isActive = activeIdx === i;
+        const isSelected = selectedSaveSlot === i;
+        const isEmpty = !slot || slot.empty;
         const dDef = DIFFICULTIES[slot?.difficulty || "canonical"] || DIFFICULTIES.canonical;
-        if (!slot || slot.empty) {
-          return `
-            <div class="save-slot-card">
-              <div>
-                <strong style="color:#64748b;">Slot #${i + 1} — Empty</strong>
-                <div style="font-size:10px;color:#475569;">Click Save Here to store your current run.</div>
-              </div>
-              <div class="save-slot-actions">
-                <button class="cta-btn primary" data-slot-save="${i}">💾 Save Here</button>
-              </div>
-            </div>`;
-        }
-        const dateStr = slot.savedAt ? new Date(slot.savedAt).toLocaleString() : "Saved";
-        return `
-          <div class="save-slot-card${isActive ? " active" : ""}${slot.isCoop ? " coop" : ""}">
-            <div>
-              <strong>Slot #${i + 1} · ${slot.name || `Mine #${i + 1}`}${isActive ? ` <span style="color:#4ade80;font-size:10px;">[ACTIVE]</span>` : ""}${slot.isCoop ? ` <span style="color:#22d3ee;font-size:10px;">[CO-OP: ${slot.coopRoomName || slot.coopRoomKey}]</span>` : ""}</strong>
-              <div style="font-size:10px;color:#94a3b8;">
-                <span style="color:${dDef.color};font-weight:900;">${dDef.name.toUpperCase()}</span> · Depth: ${(slot.depthM || 0).toLocaleString()}m · Cash: ${formatCashShort(slot.money || 0)} · ${dateStr}
-              </div>
-            </div>
-            <div class="save-slot-actions">
-              <button class="cta-btn" data-slot-save="${i}">${isActive ? "💾 Overwrite" : "💾 Save"}</button>
-              <button class="cta-btn primary" data-slot-load="${i}">▶ Load</button>
-              <button class="cta-btn" data-slot-rename="${i}" title="Rename">✏️</button>
-              <button class="cta-btn" data-slot-del="${i}" style="border-color:#ef4444;color:#fca5a5;" title="Delete">🗑️</button>
-            </div>
-          </div>`;
+        const slotLocked = isIronman && activeIdx !== null && i !== activeIdx;
+        const dateStr = !isEmpty && slot.savedAt ? new Date(slot.savedAt).toLocaleString() : "";
+        const editNameVal = (!isEmpty ? (slot.name || `Mine #${i + 1}`) : (st.saveName || `Mine #${i + 1}`)).replace(/"/g, "&quot;");
+        const headHtml = isEmpty
+          ? `<div class="save-slot-row-head">
+               <div><strong style="color:${isSelected ? "#f8fafc" : "#64748b"};">Slot #${i + 1} — Empty</strong>${isActive ? ` <span style="color:#4ade80;font-size:10px;">[ACTIVE]</span>` : ""}</div>
+               <span style="font-size:10px;color:#475569;">${isSelected ? "SELECTED" : "Click to select"}</span>
+             </div>`
+          : `<div class="save-slot-row-head">
+               <div>
+                 <strong>Slot #${i + 1} · ${slot.name || `Mine #${i + 1}`}${isActive ? ` <span style="color:#4ade80;font-size:10px;">[ACTIVE]</span>` : ""}${slot.isCoop ? ` <span style="color:#22d3ee;font-size:10px;">[CO-OP: ${slot.coopRoomName || slot.coopRoomKey}]</span>` : ""}</strong>
+                 <div style="font-size:10px;color:#94a3b8;">
+                   <span style="color:${dDef.color};font-weight:900;">${dDef.name.toUpperCase()}</span> · Depth: ${(slot.depthM || 0).toLocaleString()}m · Cash: ${formatCashShort(slot.money || 0)} · ${dateStr}
+                 </div>
+               </div>
+             </div>`;
+        const controlsHtml = isSelected
+          ? `<div class="save-slot-edit-bar">
+               <input type="text" id="selected-slot-name" class="save-input" maxlength="32" value="${editNameVal}" placeholder="Save name..." />
+               <button class="cta-btn${isEmpty ? " primary" : ""}" id="sel-slot-save" data-slot-save="${i}" ${slotLocked ? "disabled" : ""}>${slotLocked ? "🔒 Locked (Canonical)" : isActive ? "💾 Overwrite" : "💾 Save"}</button>
+               ${!isEmpty ? `<button class="cta-btn primary" id="sel-slot-load" data-slot-load="${i}">▶ Load</button>` : ""}
+               ${!isEmpty ? `<button class="cta-btn" id="sel-slot-del" data-slot-del="${i}" style="border-color:#ef4444;color:#fca5a5;" title="Delete">🗑️ Delete</button>` : ""}
+             </div>`
+          : "";
+        return `<div class="save-slot-card${isActive ? " active" : ""}${!isEmpty && slot.isCoop ? " coop" : ""}${isSelected ? " selected" : ""}" data-select-slot="${i}">${headHtml}${controlsHtml}</div>`;
       }).join("");
 
-      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
-      bldBody.innerHTML = `
-        <div class="row-card" style="border-color:#38bdf8;">
-          <div class="row-card-info">
-            <h4>${usedCount} / ${MAX_SAVE_SLOTS} Slots Used · Active: ${activeIdx !== null ? `Slot #${activeIdx + 1}` : "Unsaved Run"}</h4>
-            <p>Auto-save is <strong>${autoOn ? "ON (every 1s)" : "OFF"}</strong>. Click <strong>💾 SAVE</strong> anytime to overwrite your active slot${st.isCoop ? " (syncs BOTH Co-op players!)" : ""}.</p>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-            <button class="cta-btn${autoOn ? " primary" : ""}" id="act-toggle-autosave">⏱️ Auto-Save (1s): ${autoOn ? "ON" : "OFF"}</button>
-            <input type="text" id="save-slot-name-input" class="save-input" maxlength="32" value="${(st.saveName || "").replace(/"/g, "&quot;")}" placeholder="Save name..." />
-          </div>
-        </div>
-        <div class="save-slot-grid">${cardsHtml}</div>
-      `;
+      bldBody.innerHTML = `<div class="save-slot-grid">${cardsHtml}</div>`;
 
-      const toggleAutoBtn = document.getElementById("act-toggle-autosave");
-      if (toggleAutoBtn) {
-        toggleAutoBtn.onclick = () => {
-          sound.unlock();
-          const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
-          refreshHUD();
-          renderBuildingModal();
-          showToast(next ? "Auto-Save Enabled" : "Auto-Save Disabled", next ? "Your active slot now saves automatically every 1 second!" : "Manual save only — click 💾 SAVE anytime.", next ? "good" : "info");
+      bldBody.querySelectorAll("[data-select-slot]").forEach((card) => {
+        card.onclick = (e) => {
+          const t = e && e.target;
+          if (t && (t.tagName === "INPUT" || t.tagName === "BUTTON")) return;
+          const idx = Number(card.dataset.selectSlot);
+          if (selectedSaveSlot !== idx) {
+            selectedSaveSlot = idx;
+            renderBuildingModal();
+          }
         };
-      }
+      });
 
-      bldBody.querySelectorAll("[data-slot-save]").forEach((btn) => {
-        btn.onclick = () => {
-          const i = Number(btn.dataset.slotSave);
-          const nm = document.getElementById("save-slot-name-input")?.value?.trim() || null;
+      const selSaveBtn = bldBody.querySelector("[data-slot-save]") || document.getElementById("sel-slot-save");
+      if (selSaveBtn) {
+        selSaveBtn.onclick = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          const i = Number(selSaveBtn.dataset.slotSave);
+          const nm = document.getElementById("selected-slot-name")?.value?.trim() || null;
           const res = game.saveToSlot(i, nm);
           if (!res.ok) {
             sound.playDenied();
@@ -2430,10 +2436,12 @@
           renderBuildingModal();
           showToast("Saved!", `Progress saved to Slot #${i + 1}${st.isCoop ? " & synced to Co-op room!" : "!"}`, "good");
         };
-      });
-      bldBody.querySelectorAll("[data-slot-load]").forEach((btn) => {
-        btn.onclick = () => {
-          const i = Number(btn.dataset.slotLoad);
+      }
+      const selLoadBtn = bldBody.querySelector("[data-slot-load]") || document.getElementById("sel-slot-load");
+      if (selLoadBtn) {
+        selLoadBtn.onclick = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          const i = Number(selLoadBtn.dataset.slotLoad);
           const res = game.loadFromSlot(i);
           if (!res.ok) {
             sound.playDenied();
@@ -2453,21 +2461,16 @@
           wakeLoop();
           showToast("Loaded!", `Resumed Slot #${i + 1} (${res.state.saveName || "Mine"}).`, "good");
         };
-      });
-      bldBody.querySelectorAll("[data-slot-rename]").forEach((btn) => {
-        btn.onclick = () => {
-          const i = Number(btn.dataset.slotRename);
-          const next = window.prompt(`Rename Slot #${i + 1}:`, slots[i]?.name || "");
-          if (next && game.renameSlot(i, next)) renderBuildingModal();
-        };
-      });
-      bldBody.querySelectorAll("[data-slot-del]").forEach((btn) => {
-        btn.onclick = () => {
-          const i = Number(btn.dataset.slotDel);
-          if (btn.dataset.armed !== "1") {
-            btn.dataset.armed = "1";
-            btn.textContent = "Confirm?";
-            setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = "0"; btn.textContent = "🗑️"; } }, 3500);
+      }
+      const selDelBtn = bldBody.querySelector("[data-slot-del]") || document.getElementById("sel-slot-del");
+      if (selDelBtn) {
+        selDelBtn.onclick = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          const i = Number(selDelBtn.dataset.slotDel);
+          if (selDelBtn.dataset.armed !== "1") {
+            selDelBtn.dataset.armed = "1";
+            selDelBtn.textContent = "Confirm?";
+            setTimeout(() => { if (selDelBtn.isConnected) { selDelBtn.dataset.armed = "0"; selDelBtn.textContent = "🗑️ Delete"; } }, 3500);
             return;
           }
           game.deleteSlot(i);
@@ -2476,7 +2479,7 @@
           renderBuildingModal();
           showToast("Slot Cleared", `Deleted Slot #${i + 1}.`, "info");
         };
-      });
+      }
     }
   }
 
@@ -2753,6 +2756,15 @@
       wakeLoop();
       return;
     }
+    if (e.code === "KeyZ" && !e.repeat && !game.fullMapOpen && !e.metaKey && !e.ctrlKey) {
+      if (game.getMaxCornerMapZoomLv() > 0) {
+        const lv = game.cycleCornerMapZoom();
+        const pad = game.getCornerMapZoomPad();
+        showToast("Map Zoom", lv === 0 ? "Corner minimap: Screen View" : `Corner minimap: +${pad} blk zoom`, "info", 1600);
+        wakeLoop();
+      }
+      return;
+    }
     if (game.flight.active && !e.repeat && (e.code === "BracketLeft" || e.code === "Comma")) {
       game.adjustSpaceWarp(-1);
       refreshHUD();
@@ -2791,12 +2803,12 @@
         wakeLoop();
         return;
       }
-      if (e.code === "Equal" || e.code === "NumpadAdd") {
+      if (!e.metaKey && !e.ctrlKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
         game.adjustFullMapZoom(1);
         wakeLoop();
         return;
       }
-      if (e.code === "Minus" || e.code === "NumpadSubtract") {
+      if (!e.metaKey && !e.ctrlKey && (e.code === "Minus" || e.code === "NumpadSubtract")) {
         game.adjustFullMapZoom(-1);
         wakeLoop();
         return;
@@ -3058,6 +3070,20 @@
       openBuilding("saves");
     };
   }
+  if (HUD.btnHudAutoSave) {
+    HUD.btnHudAutoSave.onclick = () => {
+      sound.unlock();
+      if (HUD.btnHudAutoSave.blur) HUD.btnHudAutoSave.blur();
+      if (game.isCanonicalIronman && game.isCanonicalIronman()) {
+        sound.playDenied();
+        showToast("Ironman Auto-Save Locked", "Canonical difficulty requires Auto-Save ON (no going back in time!).", "warn", 4200);
+        return;
+      }
+      const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
+      refreshHUD();
+      showToast(next ? "Auto-Save ON" : "Auto-Save OFF", next ? "Saving active slot automatically every 1 second." : "Auto-save paused — click 💾 SAVE to save manually.", next ? "good" : "info", 2400);
+    };
+  }
   if (HUD.btnCoopGift) {
     HUD.btnCoopGift.onclick = () => {
       sound.unlock();
@@ -3099,6 +3125,7 @@
 
   canvas.addEventListener("wheel", (e) => {
     if (game.mapMode !== 2 || game.paused) return;
+    if (e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
     const mx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;

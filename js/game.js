@@ -22,12 +22,15 @@
     SLOT_DATA_PREFIX,
     ACTIVE_SLOT_KEY,
     CASH_DIGIT_COLORS,
+    expandIntegerString,
+    getCashGroupColor,
     DRILL_WIDTH_LADDER,
     snapDrillWidthToLadder,
     getSwathRange,
     DIFFICULTIES,
     IS_LOCALHOST,
     IS_TEST_MODE,
+    IS_FULL_SANDBOX_TEST,
     IS_UNLOCK_ALL_TEST,
     TEST_START_CASH,
     TEST_DISCOVERED_TPS,
@@ -263,11 +266,31 @@
       this._pendingCoopEdits = [];
       this._pendingCoopBodyId = "earth";
       this._lastCornerMapRect = null;
-      this.autoSaveEnabled = false;
+      this.cornerMapZoomLv = 0;
+      this._bodyOverviewCache = new Map();
+      this._circMiniCanvas = null;
+      this._circMiniCtx = null;
+      this._circMiniImg = null;
+      this._circMiniKey = "";
+      this._circMiniOres = [];
+      this._worldLodCanvas = null;
+      this._worldLodCtx = null;
+      this._worldLodImg = null;
+      this._worldLodKey = "";
+      this._worldLodC0 = 0;
+      this._worldLodC1 = -1;
+      this._worldLodR0 = 0;
+      this._worldLodR1 = -1;
+      this._worldLodRes = 1;
+      this._worldLodOres = [];
+      this._worldLodTps = [];
+      this._worldLodCore = [];
+      this.autoSaveEnabled = true;
       this.autoSaveTimer = 0;
       if (!IS_TEST_MODE) {
         try {
-          this.autoSaveEnabled = localStorage.getItem(AUTO_SAVE_PREF_KEY) === "1";
+          const pref = localStorage.getItem(AUTO_SAVE_PREF_KEY);
+          this.autoSaveEnabled = pref !== "0";
         } catch {}
       }
 
@@ -276,12 +299,29 @@
 
     createInitialState(opts = {}) {
       const maxUpg = (id) => Math.max(0, UPGRADE_TRACKS[id].tiers.length - 1);
+      const maxMerged = (id) => (Space ? Math.max(0, Space.getMergedTiers(id).length - 1) : (UPGRADE_TRACKS[id] ? maxUpg(id) : 0));
       const startBody = TEST_BODY && Space && Space.BODY_BY_ID[TEST_BODY] ? TEST_BODY : "earth";
       const unlockAllTest = !!(IS_UNLOCK_ALL_TEST && Space);
-      const spUnlocked = !!TEST_SPACE_UNLOCKED || startBody !== "earth" || unlockAllTest;
+      const fullSandbox = !!(IS_FULL_SANDBOX_TEST && Space);
+      const spUnlocked = fullSandbox || !!TEST_SPACE_UNLOCKED || startBody !== "earth" || unlockAllTest;
       const difficulty = (opts.difficulty && DIFFICULTIES[opts.difficulty]) ? opts.difficulty : "canonical";
       const isCoop = !!opts.isCoop;
-      const upgrades = TEST_MAX_GEAR
+      const upgrades = fullSandbox
+        ? {
+            drill: maxMerged("drill"),
+            fuel: maxMerged("fuel"),
+            cargo: maxMerged("cargo"),
+            engine: maxMerged("engine"),
+            hull: maxMerged("hull"),
+            cooler: maxMerged("cooler"),
+            tpScanner: maxUpg("tpScanner"),
+            mapZoom: maxMerged("mapZoom"),
+            walleFlight: maxMerged("walleFlight"),
+            spaceEngine: maxMerged("spaceEngine"),
+            spaceFuel: maxMerged("spaceFuel"),
+            spaceWarp: maxMerged("spaceWarp"),
+          }
+        : TEST_MAX_GEAR
         ? {
             drill: spUnlocked ? Math.max(maxUpg("drill"), startBody === "mars" ? 14 : startBody === "jupiter" ? 23 : 11) : maxUpg("drill"),
             fuel: maxUpg("fuel"),
@@ -290,6 +330,7 @@
             hull: maxUpg("hull"),
             cooler: spUnlocked ? 6 : maxUpg("cooler"),
             tpScanner: maxUpg("tpScanner"),
+            mapZoom: 0,
             walleFlight: spUnlocked ? 1 : 0,
             spaceEngine: spUnlocked ? 1 : 0,
             spaceFuel: spUnlocked ? 1 : 0,
@@ -304,6 +345,7 @@
             hull: maxUpg("hull"),
             cooler: 6,
             tpScanner: maxUpg("tpScanner"),
+            mapZoom: 0,
             walleFlight: spUnlocked && TEST_WALLE_USED ? 1 : 0,
             spaceEngine: 0,
             spaceFuel: 0,
@@ -317,6 +359,7 @@
             hull: 0,
             cooler: spUnlocked && !unlockAllTest ? 6 : 0,
             tpScanner: 0,
+            mapZoom: 0,
             walleFlight: spUnlocked && TEST_WALLE_USED ? 1 : 0,
             spaceEngine: 0,
             spaceFuel: 0,
@@ -367,11 +410,11 @@
         blocksDug: 0,
         deaths: 0,
         foundHeartRelic: false,
-        planetCoreBroken: !!TEST_EARTH_MAX,
+        planetCoreBroken: !!(TEST_EARTH_MAX || IS_FULL_SANDBOX_TEST),
         coreProximityWarned: false,
         spaceUnlocked: spUnlocked,
-        usedWalleFlight: !!TEST_WALLE_USED,
-        antipodeMonologueDone: !!TEST_EARTH_MAX,
+        usedWalleFlight: !!(TEST_WALLE_USED || IS_FULL_SANDBOX_TEST),
+        antipodeMonologueDone: !!(TEST_EARTH_MAX || IS_FULL_SANDBOX_TEST),
         monologueRelockAppliedV1: true,
         spaceUpgradesMigrationV2: true,
         spaceBalanceMigrationV3: true,
@@ -386,7 +429,7 @@
         exploredChunks: {},
         currentBodyId: startBody,
         visitedBodies: initVisited,
-        coredBodies: startBody !== "earth" && startBody !== "moon" ? ["moon"] : [],
+        coredBodies: (IS_FULL_SANDBOX_TEST && Space) ? Space.SOLAR_BODIES.map((b) => b.id) : (startBody !== "earth" && startBody !== "moon" ? ["moon"] : []),
         bodyTeleports: initTp,
         spaceEdits: {},
         unlockedSpaceAch: [],
@@ -408,10 +451,10 @@
         upgrades,
         discoveredTeleports: TEST_DISCOVERED_TPS > 0 ? TELEPORT_GATES.slice(0, TEST_DISCOVERED_TPS).map((g) => g.id) : [],
         consumables: {
-          reserve_fuel: TEST_MAX_GEAR ? 10 : 0,
-          repair_kit: TEST_MAX_GEAR ? 5 : 0,
-          dynamite: TEST_MAX_GEAR ? 5 : 0,
-          teleporter: TEST_MAX_GEAR ? 2 : 0,
+          reserve_fuel: IS_FULL_SANDBOX_TEST ? 25 : TEST_MAX_GEAR ? 10 : 0,
+          repair_kit: IS_FULL_SANDBOX_TEST ? 15 : TEST_MAX_GEAR ? 5 : 0,
+          dynamite: IS_FULL_SANDBOX_TEST ? 25 : TEST_MAX_GEAR ? 5 : 0,
+          teleporter: IS_FULL_SANDBOX_TEST ? 10 : TEST_MAX_GEAR ? 2 : 0,
         },
         cargo: [],
         mineralsSold: {},
@@ -942,6 +985,7 @@
       this.achUnlockedCount = 0;
       this.lastAchCheckDepth = 0;
       this.selectedDrillWidth = null;
+      this.cornerMapZoomLv = 0;
       this.earthGlobeFirstSeenAt = null;
       this.landingSettleTimer = 0;
       this.shakeTimer = 0;
@@ -950,11 +994,14 @@
       this.suppressedKeys = {};
       this.lastDir = null;
       this._chunkListCache.clear();
+      if (this._bodyOverviewCache) this._bodyOverviewCache.clear();
       this._spaceExploreVersion++;
       this._spaceEditsVersion++;
       this._minimapKey = "";
       this._fullMapKey = "";
       this._circMapKey = "";
+      this._circMiniKey = "";
+      this._worldLodKey = "";
       this._sparseMapKey = "";
       this.lastSaveBytes = 0;
       this.lastSavedTime = 0;
@@ -974,6 +1021,11 @@
         this.world.version++;
         const allBodies = Space.SOLAR_BODIES;
         this.state.visitedBodies = allBodies.map((b) => b.id);
+        if (IS_FULL_SANDBOX_TEST) {
+          this.state.coredBodies = allBodies.map((b) => b.id);
+          this.state.planetCoreBroken = true;
+          this.state.spaceUnlocked = true;
+        }
         this.state.bodyTeleports = allBodies
           .filter((b) => b.id !== "earth")
           .map((b) => ({
@@ -2533,6 +2585,10 @@
       if (Number.isNaN(sIdx) || sIdx < 0 || sIdx >= MAX_SAVE_SLOTS) {
         return { ok: false, error: "Invalid save slot (0–9)." };
       }
+      // Item #15: Canonical Ironman cannot save into a different slot (anti-time-travel lock)
+      if (!isInitialSlot && !fromCoopSync && this.isCanonicalIronman() && this.activeSlotIdx !== null && sIdx !== this.activeSlotIdx) {
+        return { ok: false, error: "Canonical Ironman: Cannot save to a different slot (no time travel!)." };
+      }
       if (customName && String(customName).trim()) {
         this.state.saveName = String(customName).trim().slice(0, 32);
       }
@@ -2673,11 +2729,20 @@
       return false;
     }
 
+    isCanonicalIronman() {
+      return this.getDifficultyDef().id === "canonical";
+    }
+
     isAutoSaveEnabled() {
+      if (this.isCanonicalIronman()) return true;
       return !!this.autoSaveEnabled;
     }
 
     setAutoSaveEnabled(enabled) {
+      if (this.isCanonicalIronman() && !enabled) {
+        this.toast("Ironman Auto-Save Locked", "Canonical difficulty requires Auto-Save ON (no going back in time!).", "warn", 4200);
+        return true;
+      }
       this.autoSaveEnabled = !!enabled;
       this.autoSaveTimer = 0;
       if (!IS_TEST_MODE) {
@@ -2689,9 +2754,29 @@
       return this.autoSaveEnabled;
     }
 
-    // Manual save by default; supports opt-in 1-second silent local auto-save
+    getMaxCornerMapZoomLv() {
+      return Math.max(0, Number(this.state?.upgrades?.mapZoom) || 0);
+    }
+
+    getCornerMapZoomPad() {
+      const maxLv = this.getMaxCornerMapZoomLv();
+      if (maxLv <= 0) return 0;
+      const lv = Math.max(0, Math.min(maxLv, this.cornerMapZoomLv || 0));
+      const tiers = Space ? Space.getMergedTiers("mapZoom") : (UPGRADE_TRACKS.mapZoom?.tiers || []);
+      return tiers[lv]?.pad || 0;
+    }
+
+    cycleCornerMapZoom() {
+      const maxLv = this.getMaxCornerMapZoomLv();
+      if (maxLv <= 0) return 0;
+      this.cornerMapZoomLv = ((this.cornerMapZoomLv || 0) + 1) % (maxLv + 1);
+      this.notifyUI("map_zoom");
+      return this.cornerMapZoomLv;
+    }
+
+    // Manual save by default; supports opt-in 1-second silent local auto-save (locked ON in Canonical Ironman)
     saveNow(forceExplicit = false) {
-      if (!forceExplicit && !this.autoSaveEnabled) return false;
+      if (!forceExplicit && !this.isAutoSaveEnabled()) return false;
       const target = this.getActiveSlotIndex();
       const slot = target !== null ? target : 0;
       if (!forceExplicit) {
@@ -2991,6 +3076,65 @@
       return min.color;
     }
 
+    spawnOreFloatText(oreId, oreName, slotsPerUnit, pricePerUnit, color) {
+      const lineGapPx = 17;
+      const maxStackPx = lineGapPx * 13;
+      const fmtVal = (val) => {
+        const s = expandIntegerString(val);
+        return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      };
+      const buildTxt = (cnt, sl, pr) => `x${cnt} ${oreName} [${sl} ${sl === 1 ? "slot" : "slots"}] ($${fmtVal(pr)})`;
+
+      // Item #10: Merge identical ore types into one row with multiplier (x1, x2, ...)
+      for (let i = 0; i < this.floatingTexts.length; i++) {
+        const ex = this.floatingTexts[i];
+        if (ex.stackAboveRig && ex.oreKey === oreId && ex.life > 0) {
+          ex.count = (ex.count || 1) + 1;
+          ex.totalSlots = (ex.totalSlots || slotsPerUnit) + slotsPerUnit;
+          ex.totalPrice = (ex.totalPrice || 0) + pricePerUnit;
+          ex.text = buildTxt(ex.count, ex.totalSlots, ex.totalPrice);
+          ex.life = 2.0;
+          const oldStackPx = ex.stackPx || 0;
+          if (oldStackPx > 0) {
+            ex.stackPx = 0;
+            for (let j = 0; j < this.floatingTexts.length; j++) {
+              const other = this.floatingTexts[j];
+              if (other !== ex && other.stackAboveRig && other.stackPx < oldStackPx) {
+                other.stackPx += lineGapPx;
+              }
+            }
+          }
+          return;
+        }
+      }
+
+      if (this.floatingTexts.length >= 40) {
+        this.floatingTexts.shift();
+      }
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const ex = this.floatingTexts[i];
+        if (ex.stackAboveRig) {
+          ex.stackPx += lineGapPx;
+          if (ex.stackPx > maxStackPx) {
+            this.floatingTexts.splice(i, 1);
+          }
+        }
+      }
+      this.floatingTexts.push({
+        x: this.player ? this.player.x : 0,
+        y: this.player ? this.player.y : 0,
+        stackPx: 0,
+        oreKey: oreId,
+        count: 1,
+        totalSlots: slotsPerUnit,
+        totalPrice: pricePerUnit,
+        text: buildTxt(1, slotsPerUnit, pricePerUnit),
+        color,
+        life: 2.0,
+        stackAboveRig: true,
+      });
+    }
+
     spawnFloatText(x, y, text, color = "#fef08a", stackAboveRig = false) {
       if (this.floatingTexts.length >= 40) {
         this.floatingTexts.shift();
@@ -3115,6 +3259,11 @@
       this.paused = true;
       this.modalOpen = true;
       this.markSaveDirty();
+      // Item #15: Persist post-death state immediately in Canonical Ironman / Auto-Save mode!
+      if (this.isCanonicalIronman() || this.isAutoSaveEnabled()) {
+        const s = this.getActiveSlotIndex() ?? 0;
+        this.saveToSlot(s, null, true, true);
+      }
       this.notifyUI("death");
 
       if (this.onDeath) {
@@ -3161,8 +3310,7 @@
               slots: itemSlots,
             });
             sound.playMineralPickup(Math.min(20, min.index));
-            const slotNote = itemSlots > 1 ? ` [${itemSlots} slots]` : "";
-            this.spawnFloatText(wx, wy - 14, `+${min.name}${slotNote} ($${adjVal.toLocaleString()})`, this.getOreTextColor(min), true);
+            this.spawnOreFloatText(min.id, min.name, itemSlots, adjVal, this.getOreTextColor(min));
           } else {
             sound.playDenied();
             this.spawnFloatText(wx, wy - 14, `CARGO FULL! (${itemSlots} slots)`, "#f87171", true);
@@ -4157,7 +4305,7 @@
         return;
       }
 
-      if (this.autoSaveEnabled) {
+      if (this.isAutoSaveEnabled()) {
         this.autoSaveTimer += dt;
         if (this.autoSaveTimer >= 1.0) {
           this.autoSaveTimer = this.autoSaveTimer % 1.0;
@@ -5257,91 +5405,286 @@
       const curDrillLv = this.state.upgrades.drill || 0;
       const pScr = Math.max(1, Math.round(tilePx / 16));
 
-      for (let r = r0; r <= r1; r++) {
-        const py0 = Math.floor(r * tileF - camScrY);
-        const py1 = Math.floor((r + 1) * tileF - camScrY);
-        const th = Math.max(1, py1 - py0);
-        const py = py0;
-        for (let c = c0; c <= c1; c++) {
-          const px0 = Math.floor(c * tileF - camScrX);
-          const px1 = Math.floor((c + 1) * tileF - camScrX);
-          const tw = Math.max(1, px1 - px0);
-          const px = px0;
-          let t = TILE.EMPTY;
-          let sub = 0;
-
-          if (activeBody.id === "earth" && this.isEarthCoreStrip(c, r)) {
-            this.world.drawTile(ctx, c, r, px, py, tw, th);
-            t = this.world.getType(c, r);
-            sub = this.world.getSub(c, r);
-            if (r === 0 && t === TILE.EMPTY) {
-              ctx.fillStyle = "#94a3b8";
-              ctx.fillRect(px, py, tw, pScr);
-              ctx.fillStyle = "#334155";
-              ctx.fillRect(px, py + pScr, tw, pScr);
-            }
-          } else if (activeBody.id === "earth") {
-            const tile = this.getActiveTile(c, r, "earth");
-            const inDisk = this.isInsideSolidDisk(c, r, activeBody);
-            if (!inDisk && tile.type !== TILE.TELEPORT) continue;
-            const sIdx = getStratumIndexForEarthCell(c, r);
-            const grassMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, activeBody) : 0;
-            this.world.drawTileDirect(ctx, tile.type, tile.sub, sIdx, px, py, tw, grassMask, false, th);
-            t = tile.type;
-            sub = tile.sub;
-          } else {
-            const tile = this.getActiveTile(c, r, activeBody.id);
-            const inDisk = this.isInsideSolidDisk(c, r, activeBody);
-            if (!inDisk && tile.type !== TILE.TELEPORT) continue;
-            const sMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, activeBody) : 0;
-            Space.drawCosmicTile(ctx, px, py, tile, activeBody, this.time, c, r, sMask, tw, th);
-            if (tile.type === TILE.MINERAL) {
-              const m = Space.getAnyMineralByIndex(tile.sub);
-              const req = Math.max(Space.getBodySurfaceDrillLv(activeBody, this.world.seed), m ? m.minDrillLv : 11);
-              if (req > curDrillLv) {
-                ctx.fillStyle = "#090a0f";
-                ctx.fillRect(px + tw - pScr * 4, py + th - pScr * 4, pScr * 3, pScr * 3);
-                ctx.fillStyle = "#ef4444";
-                ctx.fillRect(px + tw - pScr * 3, py + th - pScr * 3, pScr, pScr);
-              }
-            }
-            continue;
+      // Item #9: Ultra-fast 60 FPS LOD viewport cache when tiles are tiny (max-width drills 7b..60b!)
+      if (tilePx < 14 && !(activeBody.id === "earth" && !this.state.spaceUnlocked)) {
+        const lodRes = tilePx >= 7 ? 2 : 1;
+        const margin = 4;
+        const needRebuild =
+          this._worldLodKey !== `${activeBody.id}|${lodRes}|${this.world.version}|${this._spaceEditsVersion}` ||
+          c0 < this._worldLodC0 || c1 > this._worldLodC1 || r0 < this._worldLodR0 || r1 > this._worldLodR1 ||
+          !this._worldLodCanvas;
+        if (needRebuild) {
+          const lc0 = c0 - margin;
+          const lc1 = c1 + margin;
+          const lr0 = r0 - margin;
+          const lr1 = r1 + margin;
+          const vCols = Math.max(1, lc1 - lc0 + 1);
+          const vRows = Math.max(1, lr1 - lr0 + 1);
+          const imgW = vCols * lodRes;
+          const imgH = vRows * lodRes;
+          if (!this._worldLodCanvas) {
+            this._worldLodCanvas = document.createElement("canvas");
+            this._worldLodCtx = this._worldLodCanvas.getContext("2d");
           }
+          if (this._worldLodCanvas.width !== imgW || this._worldLodCanvas.height !== imgH) {
+            this._worldLodCanvas.width = imgW;
+            this._worldLodCanvas.height = imgH;
+            this._worldLodImg = this._worldLodCtx.createImageData(imgW, imgH);
+          }
+          const data = this._worldLodImg.data;
+          data.fill(0);
+          const cxB = activeBody.id === "earth" ? Space.EARTH_CX : 0;
+          const cyB = activeBody.id === "earth" ? Space.EARTH_CY : 0;
+          const solidR = activeBody.id === "earth" ? Space.EARTH_SOLID_R : activeBody.collisionRadius;
+          const edits = this.state.spaceEdits && this.state.spaceEdits[activeBody.id];
+          const veinBuf = activeBody.id !== "earth"
+            ? Space.buildCosmicVeinMapRect(activeBody, lc0, lc1, lr0, lr1, this.world.seed, this.getOreFreqMultiplier(), this._worldLodVeinBuf)
+            : null;
+          if (veinBuf) this._worldLodVeinBuf = veinBuf;
+          const layerRgbCache = {};
+          const hexToRgb = (hex) => {
+            if (layerRgbCache[hex]) return layerRgbCache[hex];
+            const n = parseInt(String(hex || "#475569").replace("#", ""), 16) || 0x475569;
+            const out = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            layerRgbCache[hex] = out;
+            return out;
+          };
+          const lodOres = [];
+          const lodTps = [];
+          const lodCore = [];
+          const oreStep = Math.max(1, Math.ceil((vCols * vRows) / 20000));
+          const isSun = activeBody.id === "sun";
+          const isEarth = activeBody.id === "earth";
+          const rimRgb = hexToRgb(isSun ? "#fef08a" : (activeBody.color || "#cbd5e1"));
+          const bodyRad = Math.max(1, activeBody.radius);
 
-          // Pixel sparkle "+" on precious ores & lock badge on minerals above current Drill Lv
-          if (t === TILE.TELEPORT) {
-            const pulse = Math.floor(this.time * 4) % 2 === 0;
-            ctx.strokeStyle = pulse ? "#22d3ee" : "#e879f9";
-            ctx.lineWidth = pScr;
-            ctx.strokeRect(px + pScr, py + pScr, tilePx - pScr * 2, tilePx - pScr * 2);
-          } else if (t === TILE.CORE) {
-            const pulse = Math.floor(this.time * 6 + c + r) % 2 === 0;
-            if (pulse) {
-              ctx.strokeStyle = sub === 3 ? "#ffffff" : sub === 2 ? "#ffedd5" : "#fef9c3";
-              ctx.lineWidth = pScr;
-              ctx.strokeRect(px + pScr * 0.5, py + pScr * 0.5, tilePx - pScr, tilePx - pScr);
-            }
-          } else if (t === TILE.MINERAL || t === TILE.RELIC) {
-            const min = t === TILE.MINERAL ? getMineralByIndex(sub) : null;
-            const phase = (c * 17 + r * 29) * 0.6 + this.time * 6.0;
-            if (Math.sin(phase) > 0.25) {
-              ctx.fillStyle = min ? (sub >= 13 ? min.shineColor : "#ffffff") : "#fef08a";
-              const gx = px + Math.round((3 + ((c * 3) % 9)) * (tilePx / 16));
-              const gy = py + Math.round((3 + ((r * 5) % 9)) * (tilePx / 16));
-              ctx.fillRect(gx - pScr, gy, pScr * 3, pScr);
-              ctx.fillRect(gx, gy - pScr, pScr, pScr * 3);
-            }
-            if (min) {
-              if (sub >= 19 && Math.floor(this.time * 4 + c + r) % 2 === 0) {
-                ctx.strokeStyle = min.shineColor;
-                ctx.lineWidth = pScr;
-                ctx.strokeRect(px + pScr, py + pScr, tilePx - pScr * 2, tilePx - pScr * 2);
+          for (let ry = 0; ry < vRows; ry++) {
+            const r = lr0 + ry;
+            const rowOff = ry * vCols;
+            const drB = r - cyB;
+            for (let cxIdx = 0; cxIdx < vCols; cxIdx++) {
+              const c = lc0 + cxIdx;
+              const dcB = c - cxB;
+              const dist = Math.hypot(dcB, drB);
+              let tType = TILE.DIRT;
+              let tSub = 0;
+              const ed = edits && edits[`${c},${r}`];
+              if (ed !== undefined) {
+                tType = ed.type;
+                tSub = ed.sub || 0;
+              } else if (isEarth && this.isEarthCoreStrip(c, r)) {
+                tType = this.world.getType(c, r);
+                tSub = this.world.getSub(c, r);
+              } else if (dist > solidR) {
+                const rimTp = isEarth
+                  ? Space.getEarthExtraTeleportAt(c, r, null, this.world.seed)
+                  : Space.getBodyAxisTeleportAt(activeBody, c, r, this.world.seed);
+                if (rimTp && rimTp.isSurface) {
+                  tType = TILE.TELEPORT;
+                  tSub = rimTp.sub;
+                } else {
+                  continue;
+                }
+              } else if (Math.abs(dcB) <= 2 && Math.abs(drB) <= 2) {
+                tType = TILE.CORE;
+                tSub = dcB === 0 && drB === 0 ? 3 : (Math.abs(dcB) <= 1 && Math.abs(drB) <= 1 ? 2 : 1);
+              } else if (isEarth) {
+                const et = this.getActiveTile(c, r, "earth");
+                tType = et.type;
+                tSub = et.sub;
+              } else {
+                const mIdx = veinBuf[rowOff + cxIdx];
+                if (mIdx > 0 && (bodyRad - dist) >= 1.5) {
+                  tType = TILE.MINERAL;
+                  tSub = mIdx;
+                } else {
+                  const caveChance = isSun ? 0 : activeBody.radius > 1500 ? 10 : activeBody.radius > 300 ? 6 : 3;
+                  if (caveChance > 0 && (bodyRad - dist) > 2 && (bodyRad - dist) < bodyRad - 10) {
+                    const hh = ((this.world.seed ^ Math.imul(activeBody.idx + 1, 374761393)) ^ Math.imul(c + 200000, 668265263) ^ Math.imul(r + 200000, 2246822519)) >>> 0;
+                    if ((hh % 100) < caveChance) tType = TILE.EMPTY;
+                  }
+                }
               }
-              if (min.minDrillLv > curDrillLv) {
-                ctx.fillStyle = "#090a0f";
-                ctx.fillRect(px + tilePx - pScr * 4, py + tilePx - pScr * 4, pScr * 3, pScr * 3);
-                ctx.fillStyle = "#ef4444";
-                ctx.fillRect(px + tilePx - pScr * 3, py + tilePx - pScr * 3, pScr, pScr);
+
+              let rr = 60, gg = 68, bb = 84;
+              if (tType === TILE.EMPTY) {
+                rr = isSun ? 124 : 17; gg = isSun ? 45 : 21; bb = isSun ? 18 : 36;
+              } else if (tType === TILE.TELEPORT) {
+                rr = 168; gg = 85; bb = 247;
+                lodTps.push({ c, r });
+              } else if (tType === TILE.CORE) {
+                if (tSub === 3) { rr = 255; gg = 31; bb = 61; }
+                else if (tSub === 2) { rr = 255; gg = 115; bb = 0; }
+                else { rr = 253; gg = 224; bb = 71; }
+                lodCore.push({ c, r, sub: tSub });
+              } else if (tType === TILE.LAVA || tType === TILE.GAS) {
+                rr = 220; gg = 38; bb = 38;
+              } else if (tType === TILE.RELIC) {
+                rr = 253; gg = 224; bb = 71;
+                if (lodOres.length < 360) lodOres.push({ c, r, col: "#f97316", isNat: true });
+              } else if (tType === TILE.MINERAL) {
+                const m = Space.getAnyMineralByIndex(tSub);
+                const rgb = m ? hexToRgb(m.color) : [250, 204, 21];
+                rr = rgb[0]; gg = rgb[1]; bb = rgb[2];
+                if (lodOres.length < 360 && ((c + r * 3) % oreStep === 0)) {
+                  lodOres.push({ c, r, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(activeBody, tSub) });
+                }
+              } else if (tType === TILE.BOULDER) {
+                rr = 100; gg = 116; bb = 139;
+              } else if (tType === TILE.CONCRETE) {
+                rr = 148; gg = 163; bb = 184;
+              } else if (isEarth) {
+                const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
+                rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2];
+                if (solidR - dist < 1.5) { rr = 34; gg = 197; bb = 94; }
+              } else {
+                const dPct = Math.max(0, Math.min(1, (bodyRad - dist) / bodyRad));
+                const li = Space.getBodyLayerInfo(activeBody, dPct, this.world.seed);
+                const rgb = hexToRgb(li.color);
+                rr = rgb[0]; gg = rgb[1]; bb = rgb[2];
+                if (solidR - dist < 1.2) { rr = rimRgb[0]; gg = rimRgb[1]; bb = rimRgb[2]; }
+              }
+
+              for (let sy = 0; sy < lodRes; sy++) {
+                const pRow = (ry * lodRes + sy) * imgW;
+                for (let sx = 0; sx < lodRes; sx++) {
+                  const di = (pRow + cxIdx * lodRes + sx) * 4;
+                  data[di] = rr; data[di + 1] = gg; data[di + 2] = bb; data[di + 3] = 255;
+                }
+              }
+            }
+          }
+          this._worldLodCtx.putImageData(this._worldLodImg, 0, 0);
+          this._worldLodC0 = lc0;
+          this._worldLodC1 = lc1;
+          this._worldLodR0 = lr0;
+          this._worldLodR1 = lr1;
+          this._worldLodRes = lodRes;
+          this._worldLodOres = lodOres;
+          this._worldLodTps = lodTps;
+          this._worldLodCore = lodCore;
+          this._worldLodKey = `${activeBody.id}|${lodRes}|${this.world.version}|${this._spaceEditsVersion}`;
+        }
+
+        const dx = Math.floor(this._worldLodC0 * tileF - camScrX);
+        const dy = Math.floor(this._worldLodR0 * tileF - camScrY);
+        const dw = Math.ceil((this._worldLodC1 - this._worldLodC0 + 1) * tileF);
+        const dh = Math.ceil((this._worldLodR1 - this._worldLodR0 + 1) * tileF);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this._worldLodCanvas, dx, dy, dw, dh);
+
+        // Sparkling native (fast) vs imported (slow) ores, teleports & core pulses
+        const spSz = Math.max(2, Math.round(tilePx * 0.6));
+        for (let i = 0; i < this._worldLodOres.length; i++) {
+          const o = this._worldLodOres[i];
+          const hit = o.isNat
+            ? Math.sin(this.time * 7.2 + o.c * 1.1 + o.r * 1.7) > 0.25
+            : Math.sin(this.time * 1.3 + o.c * 1.1 + o.r * 1.7) > 0.35;
+          if (hit) {
+            ctx.fillStyle = o.col;
+            ctx.fillRect(Math.floor(o.c * tileF - camScrX), Math.floor(o.r * tileF - camScrY), spSz, spSz);
+          }
+        }
+        const pulse = Math.floor(this.time * 4) % 2 === 0;
+        for (let i = 0; i < this._worldLodTps.length; i++) {
+          const tp = this._worldLodTps[i];
+          ctx.fillStyle = pulse ? "#22d3ee" : "#e879f9";
+          ctx.fillRect(Math.floor(tp.c * tileF - camScrX), Math.floor(tp.r * tileF - camScrY), Math.max(2, Math.ceil(tilePx)), Math.max(2, Math.ceil(tilePx)));
+        }
+        for (let i = 0; i < this._worldLodCore.length; i++) {
+          const cr = this._worldLodCore[i];
+          if (Math.floor(this.time * 6 + cr.c + cr.r) % 2 === 0) {
+            ctx.fillStyle = cr.sub === 3 ? "#ffffff" : cr.sub === 2 ? "#ffedd5" : "#fef9c3";
+            ctx.fillRect(Math.floor(cr.c * tileF - camScrX), Math.floor(cr.r * tileF - camScrY), Math.max(2, Math.ceil(tilePx)), Math.max(2, Math.ceil(tilePx)));
+          }
+        }
+      } else {
+        for (let r = r0; r <= r1; r++) {
+          const py0 = Math.floor(r * tileF - camScrY);
+          const py1 = Math.floor((r + 1) * tileF - camScrY);
+          const th = Math.max(1, py1 - py0);
+          const py = py0;
+          for (let c = c0; c <= c1; c++) {
+            const px0 = Math.floor(c * tileF - camScrX);
+            const px1 = Math.floor((c + 1) * tileF - camScrX);
+            const tw = Math.max(1, px1 - px0);
+            const px = px0;
+            let t = TILE.EMPTY;
+            let sub = 0;
+
+            if (activeBody.id === "earth" && this.isEarthCoreStrip(c, r)) {
+              this.world.drawTile(ctx, c, r, px, py, tw, th);
+              t = this.world.getType(c, r);
+              sub = this.world.getSub(c, r);
+              if (r === 0 && t === TILE.EMPTY) {
+                ctx.fillStyle = "#94a3b8";
+                ctx.fillRect(px, py, tw, pScr);
+                ctx.fillStyle = "#334155";
+                ctx.fillRect(px, py + pScr, tw, pScr);
+              }
+            } else if (activeBody.id === "earth") {
+              const tile = this.getActiveTile(c, r, "earth");
+              const inDisk = this.isInsideSolidDisk(c, r, activeBody);
+              if (!inDisk && tile.type !== TILE.TELEPORT) continue;
+              const sIdx = getStratumIndexForEarthCell(c, r);
+              const grassMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, activeBody) : 0;
+              this.world.drawTileDirect(ctx, tile.type, tile.sub, sIdx, px, py, tw, grassMask, false, th);
+              t = tile.type;
+              sub = tile.sub;
+            } else {
+              const tile = this.getActiveTile(c, r, activeBody.id);
+              const inDisk = this.isInsideSolidDisk(c, r, activeBody);
+              if (!inDisk && tile.type !== TILE.TELEPORT) continue;
+              const sMask = tile.type === TILE.DIRT || tile.type === TILE.MINERAL ? this.getBodySurfaceSkyMask(c, r, activeBody) : 0;
+              Space.drawCosmicTile(ctx, px, py, tile, activeBody, this.time, c, r, sMask, tw, th);
+              if (tile.type === TILE.MINERAL) {
+                const m = Space.getAnyMineralByIndex(tile.sub);
+                const req = Math.max(Space.getBodySurfaceDrillLv(activeBody, this.world.seed), m ? m.minDrillLv : 11);
+                if (req > curDrillLv) {
+                  ctx.fillStyle = "#090a0f";
+                  ctx.fillRect(px + tw - pScr * 4, py + th - pScr * 4, pScr * 3, pScr * 3);
+                  ctx.fillStyle = "#ef4444";
+                  ctx.fillRect(px + tw - pScr * 3, py + th - pScr * 3, pScr, pScr);
+                }
+              }
+              continue;
+            }
+
+            // Pixel sparkle "+" on precious ores & lock badge on minerals above current Drill Lv
+            if (t === TILE.TELEPORT) {
+              const pulse = Math.floor(this.time * 4) % 2 === 0;
+              ctx.strokeStyle = pulse ? "#22d3ee" : "#e879f9";
+              ctx.lineWidth = pScr;
+              ctx.strokeRect(px + pScr, py + pScr, tilePx - pScr * 2, tilePx - pScr * 2);
+            } else if (t === TILE.CORE) {
+              const pulse = Math.floor(this.time * 6 + c + r) % 2 === 0;
+              if (pulse) {
+                ctx.strokeStyle = sub === 3 ? "#ffffff" : sub === 2 ? "#ffedd5" : "#fef9c3";
+                ctx.lineWidth = pScr;
+                ctx.strokeRect(px + pScr * 0.5, py + pScr * 0.5, tilePx - pScr, tilePx - pScr);
+              }
+            } else if (t === TILE.MINERAL || t === TILE.RELIC) {
+              const min = t === TILE.MINERAL ? getMineralByIndex(sub) : null;
+              const phase = (c * 17 + r * 29) * 0.6 + this.time * 6.0;
+              if (Math.sin(phase) > 0.25) {
+                ctx.fillStyle = min ? (sub >= 13 ? min.shineColor : "#ffffff") : "#fef08a";
+                const gx = px + Math.round((3 + ((c * 3) % 9)) * (tilePx / 16));
+                const gy = py + Math.round((3 + ((r * 5) % 9)) * (tilePx / 16));
+                ctx.fillRect(gx - pScr, gy, pScr * 3, pScr);
+                ctx.fillRect(gx, gy - pScr, pScr, pScr * 3);
+              }
+              if (min) {
+                if (sub >= 19 && Math.floor(this.time * 4 + c + r) % 2 === 0) {
+                  ctx.strokeStyle = min.shineColor;
+                  ctx.lineWidth = pScr;
+                  ctx.strokeRect(px + pScr, py + pScr, tilePx - pScr * 2, tilePx - pScr * 2);
+                }
+                if (min.minDrillLv > curDrillLv) {
+                  ctx.fillStyle = "#090a0f";
+                  ctx.fillRect(px + tilePx - pScr * 4, py + tilePx - pScr * 4, pScr * 3, pScr * 3);
+                  ctx.fillStyle = "#ef4444";
+                  ctx.fillRect(px + tilePx - pScr * 3, py + tilePx - pScr * 3, pScr, pScr);
+                }
               }
             }
           }
@@ -5466,7 +5809,7 @@
           for (let g = groups.length - 1; g >= 0; g--) {
             segs.push({
               text: (g === groups.length - 1 ? "$" : ",") + groups[g],
-              color: CASH_DIGIT_COLORS[g % CASH_DIGIT_COLORS.length],
+              color: getCashGroupColor(g, groups.length, f.color),
             });
           }
           if (post) segs.push({ text: post, color: f.color });
@@ -6220,16 +6563,16 @@
       ctx.rotate(grav.rot);
       ctx.translate(-8 * P, -8 * P);
 
-      // Multi-width glowing flanking drill prongs when digging 3+ wide (exact asymmetric range for 60!)
+      // Item #5: Centered multi-width blue digging bar strictly 1 block ahead in localDir!
       if (effW >= 3 && p.step && p.step.isDig) {
         const sw = getSwathRange(effW);
         const startPx = sw.left * TILE_SIZE;
         const spanPx = (sw.right - sw.left + 1) * TILE_SIZE;
-        ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
-        if (localDir === "down") ctx.fillRect(8 * P + startPx, P * 15, spanPx, P * 3);
-        else if (localDir === "up") ctx.fillRect(8 * P + startPx, -P * 2, spanPx, P * 3);
-        else if (localDir === "left") ctx.fillRect(-P * 2, 8 * P + startPx, P * 3, spanPx);
-        else ctx.fillRect(P * 15, 8 * P + startPx, P * 3, spanPx);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.34)";
+        if (localDir === "down") ctx.fillRect(startPx, TILE_SIZE, spanPx, P * 3);
+        else if (localDir === "up") ctx.fillRect(startPx, -P * 3, spanPx, P * 3);
+        else if (localDir === "left") ctx.fillRect(-P * 3, startPx, P * 3, spanPx);
+        else ctx.fillRect(TILE_SIZE, startPx, P * 3, spanPx);
       }
 
       this.drawRigSpriteLocal(ctx, localFacing, localDir, stats, !!(p.step && p.step.isDig));
@@ -6614,24 +6957,31 @@
       const camY = cy;
       const body = this.getActiveBody();
       const isMedium = this.cornerMapMode === 2;
+      const pad = this.getCornerMapZoomPad();
+      const maxZoomLv = this.getMaxCornerMapZoomLv();
       const z = this.worldZoom || 1;
       const viewW = W / z;
       const viewH = H / z;
-      const startC = Math.floor(camX / TILE_SIZE);
-      const endC = Math.floor((camX + viewW - 1) / TILE_SIZE);
-      const startR = Math.floor(camY / TILE_SIZE);
-      const endR = Math.floor((camY + viewH - 1) / TILE_SIZE);
+      const exactCols = viewW / TILE_SIZE + pad * 2;
+      const exactRows = viewH / TILE_SIZE + pad * 2;
+      const camTileX = camX / TILE_SIZE - pad;
+      const camTileY = camY / TILE_SIZE - pad;
+
+      // Strict 1:1 square blocks, constant box dimensions while walking (zero grid lines, zero shake!)
+      const maxBoxW = isMedium ? Math.min(340, Math.round(W * 0.34)) : Math.min(200, Math.round(W * 0.22));
+      const maxBoxH = isMedium ? Math.min(290, Math.max(150, Math.round(H * 0.38))) : Math.min(186, Math.max(96, Math.round(H * 0.26)));
+      const cellPx = Math.min(maxBoxW / exactCols, maxBoxH / exactRows);
+      const gridW = Math.max(40, Math.round(exactCols * cellPx));
+      const gridH = Math.max(30, Math.round(exactRows * cellPx));
+
+      const startC = Math.floor(camTileX);
+      const endC = Math.ceil(camTileX + exactCols);
+      const startR = Math.floor(camTileY);
+      const endR = Math.ceil(camTileY + exactRows);
       const visCols = Math.max(1, endC - startC + 1);
       const visRows = Math.max(1, endR - startR + 1);
-      // Small & Big corner maps show the EXACT same screen viewport — only box scale differs!
-      const maxBoxW = isMedium ? Math.min(340, Math.round(W * 0.34)) : Math.min(200, Math.round(W * 0.22));
-      const maxBoxH = isMedium ? Math.min(264, Math.max(150, Math.round(H * 0.34))) : Math.min(156, Math.max(96, Math.round(H * 0.22)));
-      const cellPx = Math.max(0.5, Math.min(maxBoxW / visCols, maxBoxH / visRows));
-      const gridW = Math.max(40, Math.round(visCols * cellPx));
-      const gridH = Math.max(30, Math.round(visRows * cellPx));
-      this._lastCornerMapRect = { startC, endC, startR, endR, visCols, visRows, cellPx, gridW, gridH, mode: this.cornerMapMode };
-      const stride = Math.max(1, Math.ceil(Math.sqrt((visCols * visRows) / 5500)));
-      const drawSize = Math.ceil(cellPx * stride);
+      this._lastCornerMapRect = { startC, endC, startR, endR, camTileX, camTileY, exactCols, exactRows, visCols, visRows, cellPx, gridW, gridH, pad, mode: this.cornerMapMode };
+
       const headerH = 18;
       const footerH = isMedium ? 16 : 0;
       const padX = 6;
@@ -6642,6 +6992,119 @@
       const gx = mx + padX;
       const gy = my + headerH;
 
+      // Cache offscreen ImageData canvas with 1px integer tiles (mathematically impossible to have grid lines!)
+      const stride = Math.max(1, Math.ceil(Math.sqrt((visCols * visRows) / 5500)));
+      const bufW = Math.max(1, Math.ceil(visCols / stride));
+      const bufH = Math.max(1, Math.ceil(visRows / stride));
+      const cKey = `${body.id}|${startC}|${endC}|${startR}|${endR}|${stride}|${this.world.version}|${this._spaceExploreVersion}|${this._spaceEditsVersion}`;
+      if (this._circMiniKey !== cKey || !this._circMiniCanvas) {
+        if (!this._circMiniCanvas) {
+          this._circMiniCanvas = document.createElement("canvas");
+          this._circMiniCtx = this._circMiniCanvas.getContext("2d");
+        }
+        if (this._circMiniCanvas.width !== bufW || this._circMiniCanvas.height !== bufH) {
+          this._circMiniCanvas.width = bufW;
+          this._circMiniCanvas.height = bufH;
+          this._circMiniImg = this._circMiniCtx.createImageData(bufW, bufH);
+        }
+        const data = this._circMiniImg.data;
+        const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
+        const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
+        const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
+        const edits = this.state.spaceEdits && this.state.spaceEdits[body.id];
+        const veinBuf = body.id !== "earth" && stride === 1
+          ? Space.buildCosmicVeinMapRect(body, startC, endC, startR, endR, this.world.seed, this.getOreFreqMultiplier(), this._circMiniVeinBuf)
+          : null;
+        if (veinBuf) this._circMiniVeinBuf = veinBuf;
+        const mantleHex = (body.mantleColor || "#334155").replace("#", "");
+        const crustHex = (body.crustColor || "#64748b").replace("#", "");
+        const mN = parseInt(mantleHex, 16) || 0x334155;
+        const cN = parseInt(crustHex, 16) || 0x64748b;
+        const mRgb = [(mN >> 16) & 255, (mN >> 8) & 255, mN & 255];
+        const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
+        const ores = [];
+
+        for (let by = 0; by < bufH; by++) {
+          const ry = Math.min(visRows - 1, by * stride);
+          const r = startR + ry;
+          for (let bx = 0; bx < bufW; bx++) {
+            const cx = Math.min(visCols - 1, bx * stride);
+            const c = startC + cx;
+            const out = (by * bufW + bx) * 4;
+            const dist = Math.hypot(c - cxB, r - cyB);
+            if (dist > solidR) {
+              const rimTp = body.id === "earth"
+                ? Space.getEarthExtraTeleportAt(c, r, null, this.world.seed)
+                : Space.getBodyAxisTeleportAt(body, c, r, this.world.seed);
+              if (rimTp && rimTp.isSurface) {
+                data[out] = 232; data[out + 1] = 121; data[out + 2] = 249; data[out + 3] = 255;
+              } else if (body.id === "earth" && dist <= solidR + 18) {
+                data[out] = 96; data[out + 1] = 165; data[out + 2] = 250; data[out + 3] = 255;
+              } else {
+                data[out] = 4; data[out + 1] = 6; data[out + 2] = 13; data[out + 3] = 255;
+              }
+              continue;
+            }
+            if (!this.isTileExploredOnBody(body.id, c, r)) {
+              data[out] = 4; data[out + 1] = 6; data[out + 2] = 13; data[out + 3] = 255;
+              continue;
+            }
+            let tType = TILE.DIRT;
+            let tSub = 0;
+            const ed = edits && edits[`${c},${r}`];
+            if (ed !== undefined) {
+              tType = ed.type; tSub = ed.sub || 0;
+            } else if (body.id === "earth") {
+              const et = this.getActiveTile(c, r, "earth");
+              tType = et.type; tSub = et.sub;
+            } else if (Math.abs(c - cxB) <= 2 && Math.abs(r - cyB) <= 2) {
+              tType = TILE.CORE;
+              tSub = c === cxB && r === cyB ? 3 : (Math.abs(c - cxB) <= 1 && Math.abs(r - cyB) <= 1 ? 2 : 1);
+            } else if (veinBuf) {
+              const mIdx = veinBuf[ry * visCols + cx];
+              if (mIdx > 0 && (body.radius - dist) >= 1.5) { tType = TILE.MINERAL; tSub = mIdx; }
+              else { tType = TILE.DIRT; tSub = Math.min(10, 2 + Space.getBodyLayerInfo(body, Math.max(0, Math.min(1, (body.radius - dist) / Math.max(1, body.radius))), this.world.seed).layerIdx); }
+            } else {
+              const ct = this.getActiveTile(c, r, body.id);
+              tType = ct.type; tSub = ct.sub;
+            }
+            let rr = 48, gg = 56, bb = 72;
+            if (tType === TILE.EMPTY) { rr = 17; gg = 21; bb = 36; }
+            else if (tType === TILE.TELEPORT) { rr = 232; gg = 121; bb = 249; }
+            else if (tType === TILE.CORE) {
+              if (tSub === 3) { rr = 255; gg = 0; bb = 34; }
+              else if (tSub === 2) { rr = 255; gg = 115; bb = 0; }
+              else { rr = 253; gg = 224; bb = 71; }
+            } else if (tType === TILE.LAVA || tType === TILE.GAS) { rr = 220; gg = 38; bb = 38; }
+            else if (tType === TILE.RELIC) {
+              rr = 253; gg = 224; bb = 71;
+              if (ores.length < 300) ores.push({ c, r, col: "#f97316", isNat: true });
+            } else if (tType === TILE.MINERAL) {
+              const m = Space.getAnyMineralByIndex(tSub);
+              const rgb = tSub <= 20 ? MINERAL_RGB[tSub] : null;
+              if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
+              else { rr = 250; gg = 204; bb = 21; }
+              if (ores.length < 300) ores.push({ c, r, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(body, tSub) });
+            } else if (tType === TILE.BOULDER) { rr = 100; gg = 116; bb = 139; }
+            else if (tType === TILE.CONCRETE) { rr = 148; gg = 163; bb = 184; }
+            else if (body.id === "earth") {
+              const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
+              rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2];
+            } else if (body.id === "sun") {
+              if (tSub >= 10) { rr = 253; gg = 224; bb = 71; }
+              else if (tSub >= 5) { rr = 220; gg = 38; bb = 38; }
+              else { rr = 245; gg = 158; bb = 11; }
+            } else if (tSub >= 10) { rr = 24; gg = 24; bb = 42; }
+            else if (tSub >= 5) { rr = mRgb[0]; gg = mRgb[1]; bb = mRgb[2]; }
+            else { rr = cRgb[0]; gg = cRgb[1]; bb = cRgb[2]; }
+            data[out] = rr; data[out + 1] = gg; data[out + 2] = bb; data[out + 3] = 255;
+          }
+        }
+        this._circMiniCtx.putImageData(this._circMiniImg, 0, 0);
+        this._circMiniOres = ores;
+        this._circMiniKey = cKey;
+      }
+
       ctx.save();
       ctx.fillStyle = "#090d18";
       ctx.fillRect(mx - P, my - P, mw + P * 2, mh + P * 2);
@@ -6649,79 +7112,43 @@
       ctx.lineWidth = P;
       ctx.strokeRect(mx, my, mw, mh);
 
-      const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
-      const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
-      const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
-      const tNow = this.time * 5.2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(gx, gy, gridW, gridH);
+      ctx.clip();
 
-      for (let ry = 0; ry < visRows; ry += stride) {
-        const r = startR + ry;
-        const py = gy + ry * cellPx;
-        for (let cx = 0; cx < visCols; cx += stride) {
-          const c = startC + cx;
-          const px = gx + cx * cellPx;
-          const dist = Math.hypot(c - cxB, r - cyB);
-          if (dist > solidR) {
-            const rimT = this.getActiveTile(c, r, body.id);
-            if (rimT.type === TILE.TELEPORT) {
-              ctx.fillStyle = "#e879f9";
-            } else if (body.id === "earth" && dist <= solidR + 18) {
-              ctx.fillStyle = EARTH_SURFACE_SKY;
-            } else {
-              ctx.fillStyle = "#04060d";
-            }
-            ctx.fillRect(px, py, drawSize, drawSize);
-            continue;
-          }
-          if (!this.isTileExploredOnBody(body.id, c, r)) {
-            ctx.fillStyle = "#04060d";
-            ctx.fillRect(px, py, drawSize, drawSize);
-            continue;
-          }
-          const t = this.getActiveTile(c, r, body.id);
-          if (t.type === TILE.EMPTY) {
-            ctx.fillStyle = "#111524";
-          } else if (t.type === TILE.TELEPORT) {
-            ctx.fillStyle = "#e879f9";
-          } else if (t.type === TILE.CORE) {
-            ctx.fillStyle = t.sub === 3 ? "#ff0022" : t.sub === 2 ? "#ff7300" : "#fde047";
-          } else if (t.type === TILE.LAVA || t.type === TILE.GAS) {
-            ctx.fillStyle = "#dc2626";
-          } else if (t.type === TILE.RELIC) {
-            ctx.fillStyle = Math.sin(tNow + c * 1.37 + r * 2.11) > 0.15 ? "#f97316" : "#fde047";
-          } else if (t.type === TILE.MINERAL) {
-            const m = Space.getAnyMineralByIndex(t.sub);
-            ctx.fillStyle = (Math.sin(tNow + c * 1.37 + r * 2.11) > 0.2 ? m?.shineColor : m?.color) || "#fde047";
-          } else if (t.type === TILE.BOULDER) {
-            ctx.fillStyle = "#64748b";
-          } else if (t.type === TILE.CONCRETE) {
-            ctx.fillStyle = "#94a3b8";
-          } else if (body.id === "earth") {
-            const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
-            ctx.fillStyle = `rgb(${sRgb[0]},${sRgb[1]},${sRgb[2]})`;
-          } else if (body.id === "sun") {
-            ctx.fillStyle = t.sub >= 10 ? "#fde047" : t.sub >= 5 ? "#dc2626" : "#f59e0b";
-          } else {
-            ctx.fillStyle = t.sub >= 10 ? "#18182a" : t.sub >= 5 ? (body.mantleColor || "#334155") : (body.crustColor || "#64748b");
-          }
-          ctx.fillRect(px, py, drawSize, drawSize);
+      const offX = gx - (camTileX - startC) * cellPx;
+      const offY = gy - (camTileY - startR) * cellPx;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this._circMiniCanvas, offX, offY, bufW * stride * cellPx, bufH * stride * cellPx);
+
+      // Native (fast) vs imported (slow) flickering ore overlay
+      const oreSz = Math.max(2, Math.ceil(cellPx * stride));
+      for (let i = 0; i < this._circMiniOres.length; i++) {
+        const o = this._circMiniOres[i];
+        const hit = o.isNat
+          ? Math.sin(this.time * 5.8 + o.c * 1.37 + o.r * 2.11) > 0.15
+          : Math.sin(this.time * 1.15 + o.c * 1.37 + o.r * 2.11) > 0.35;
+        if (hit) {
+          ctx.fillStyle = o.col;
+          ctx.fillRect(gx + (o.c - camTileX) * cellPx, gy + (o.r - camTileY) * cellPx, oreSz, oreSz);
         }
       }
 
       if (body.id === "earth") {
-        this.drawMapSurfaceOverlay(ctx, gx, gy, startC, endC, startR, endR, cellPx, false);
+        this.drawMapSurfaceOverlay(ctx, offX, offY, startC, endC, startR, endR, cellPx, false);
       }
 
-      // Player marker at true screen-relative position + live Co-op partner marker
-      const rigPx = Math.max(gx + 2, Math.min(gx + gridW - 2, gx + (this.player.col - startC + 0.5) * cellPx));
-      const rigPy = Math.max(gy + 2, Math.min(gy + gridH - 2, gy + (this.player.row - startR + 0.5) * cellPx));
+      // Smooth continuous player marker & live Co-op partner marker
+      const rigPx = Math.max(gx + 2, Math.min(gx + gridW - 2, gx + (this.player.x / TILE_SIZE - camTileX) * cellPx));
+      const rigPy = Math.max(gy + 2, Math.min(gy + gridH - 2, gy + ((this.player.y - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx));
       ctx.fillStyle = "#090a0f";
       ctx.fillRect(Math.round(rigPx) - 3, Math.round(rigPy) - 3, 7, 7);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(Math.round(rigPx) - 2, Math.round(rigPy) - 2, 5, 5);
       if (this.coopPartner && this.coopPartner.online && this.coopPartner.bodyId === body.id) {
-        const px2 = gx + (this.coopPartner.col - startC + 0.5) * cellPx;
-        const py2 = gy + (this.coopPartner.row - startR + 0.5) * cellPx;
+        const px2 = gx + ((this.coopPartner.renderX || (this.coopPartner.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
+        const py2 = gy + (((this.coopPartner.renderY || (this.coopPartner.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
         if (px2 >= gx && px2 <= gx + gridW && py2 >= gy && py2 <= gy + gridH) {
           ctx.fillStyle = "#090a0f";
           ctx.fillRect(Math.round(px2) - 3, Math.round(py2) - 3, 7, 7);
@@ -6729,13 +7156,15 @@
           ctx.fillRect(Math.round(px2) - 2, Math.round(py2) - 2, 5, 5);
         }
       }
+      ctx.restore();
 
       this.drawMapClosestTeleportRay(ctx, gx, gy, gridW, gridH, startC, startR, cellPx, cellPx, rigPx, rigPy);
 
       ctx.font = 'bold 10px "Courier New", monospace';
       ctx.fillStyle = "#7dd3fc";
       ctx.textAlign = "left";
-      ctx.fillText(body.name.toUpperCase().slice(0, 12), mx + 6, my + 13);
+      const zTag = maxZoomLv > 0 ? (pad > 0 ? ` +${pad}[Z]` : " [Z]") : "";
+      ctx.fillText(`${body.name.toUpperCase().slice(0, 10)}${zTag}`, mx + 6, my + 13);
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "right";
       ctx.fillText(`${this.getDepthMeters()}m`, mx + mw - 6, my + 13);
@@ -6755,23 +7184,30 @@
         return;
       }
       const isMedium = this.cornerMapMode === 2;
+      const pad = this.getCornerMapZoomPad();
+      const maxZoomLv = this.getMaxCornerMapZoomLv();
       const z = this.worldZoom || 1;
       const viewW = W / z;
       const viewH = H / z;
-      const startC = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(cx / TILE_SIZE)));
-      const endC = Math.max(startC, Math.min(GRID_COLS - 1, Math.floor((cx + viewW - 1) / TILE_SIZE)));
-      const startR = Math.max(SKY_TOP_ROW, Math.min(ANTIPODE_BOT_ROW, Math.floor(cy / TILE_SIZE)));
-      const endR = Math.max(startR, Math.min(ANTIPODE_BOT_ROW, Math.floor((cy + viewH - 1) / TILE_SIZE)));
-      const visCols = Math.max(1, endC - startC + 1);
-      const visRows = Math.max(1, endR - startR + 1);
 
-      // Small & Big corner maps show the EXACT same screen viewport — only box scale differs!
+      // Item #12: Lock left/right strictly to [0, GRID_COLS] pre-space, expand top/bottom by +pad*2, strict square cellPx!
+      const exactCols = Math.min(GRID_COLS, viewW / TILE_SIZE + pad * 2);
+      const exactRows = Math.min(ANTIPODE_BOT_ROW - SKY_TOP_ROW + 1, viewH / TILE_SIZE + pad * 2);
+      const camTileX = Math.max(0, Math.min(GRID_COLS - exactCols, cx / TILE_SIZE - pad));
+      const camTileY = Math.max(SKY_TOP_ROW, Math.min(ANTIPODE_BOT_ROW + 1 - exactRows, cy / TILE_SIZE - pad));
+
       const maxBoxW = isMedium ? Math.min(340, Math.round(W * 0.34)) : Math.min(200, Math.round(W * 0.22));
-      const maxBoxH = isMedium ? Math.min(264, Math.max(150, Math.round(H * 0.34))) : Math.min(156, Math.max(96, Math.round(H * 0.22)));
-      const cellPx = Math.max(1, Math.min(maxBoxW / visCols, maxBoxH / visRows));
-      const gridW = Math.round(visCols * cellPx);
-      const gridH = Math.round(visRows * cellPx);
-      this._lastCornerMapRect = { startC, endC, startR, endR, visCols, visRows, cellPx, gridW, gridH, mode: this.cornerMapMode };
+      const maxBoxH = isMedium ? Math.min(290, Math.max(150, Math.round(H * 0.38))) : Math.min(186, Math.max(96, Math.round(H * 0.26)));
+      const cellPx = Math.min(maxBoxW / exactCols, maxBoxH / exactRows);
+      const gridW = Math.round(exactCols * cellPx);
+      const gridH = Math.round(exactRows * cellPx);
+
+      const startC = Math.max(0, Math.floor(camTileX));
+      const endC = Math.min(GRID_COLS - 1, Math.ceil(camTileX + exactCols));
+      const startR = Math.max(SKY_TOP_ROW, Math.floor(camTileY));
+      const endR = Math.min(ANTIPODE_BOT_ROW, Math.ceil(camTileY + exactRows));
+      this._lastCornerMapRect = { startC, endC, startR, endR, camTileX, camTileY, exactCols, exactRows, cellPx, gridW, gridH, pad, mode: this.cornerMapMode };
+
       const headerH = 18;
       const footerH = isMedium ? 16 : 0;
       const padX = 6;
@@ -6789,15 +7225,25 @@
       ctx.lineWidth = P;
       ctx.strokeRect(mx, my, mw, mh);
 
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(gridX, gridY, gridW, gridH);
+      ctx.clip();
+
+      const offX = gridX - (camTileX - startC) * cellPx;
+      const offY = gridY - (camTileY - startR) * cellPx;
+      const visW = (endC - startC + 1) * cellPx;
+      const visH = (endR - startR + 1) * cellPx;
+
       const terrainCanvas = this.renderMapTerrainCanvas("minimap", startC, endC, startR, endR);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(terrainCanvas, gridX, gridY, gridW, gridH);
+      ctx.drawImage(terrainCanvas, offX, offY, visW, visH);
 
       // True Sky Clouds, Mesas, Surface Buildings & Antipode Grass
-      this.drawMapSurfaceOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx, false);
+      this.drawMapSurfaceOverlay(ctx, offX, offY, startC, endC, startR, endR, cellPx, false);
 
-      // Animated Flickering Ores vs Dark Danger Hazards (fog-aware)
-      this.drawMapOresAndHazardsOverlay(ctx, gridX, gridY, startC, endC, startR, endR, cellPx);
+      // Animated Flickering Ores (fog-aware)
+      this.drawMapOresAndHazardsOverlay(ctx, offX, offY, startC, endC, startR, endR, cellPx);
 
       // Highlight Planet Core & Teleports ONLY where visible / discovered
       const discSet = new Set(Array.isArray(this.state.discoveredTeleports) ? this.state.discoveredTeleports : []);
@@ -6810,7 +7256,7 @@
             if (!this.world.isExplored(cc, rr) || this.world.getType(cc, rr) !== TILE.CORE) continue;
             const layer = Math.max(Math.abs(dc), Math.abs(dr));
             ctx.fillStyle = layer === 0 ? "#ff001e" : layer === 1 ? "#ff5e00" : "#ffff00";
-            ctx.fillRect(gridX + (cc - startC) * cellPx, gridY + (rr - startR) * cellPx, cellPx, cellPx);
+            ctx.fillRect(offX + (cc - startC) * cellPx, offY + (rr - startR) * cellPx, Math.ceil(cellPx), Math.ceil(cellPx));
           }
         }
       }
@@ -6818,16 +7264,16 @@
         const tp = this.world.teleports[i];
         if (!discSet.has(tp.id) && !this.world.isExplored(tp.col, tp.row)) continue;
         if (tp.row >= startR && tp.row <= endR && tp.col >= startC && tp.col <= endC) {
-          const tx = gridX + (tp.col - startC) * cellPx;
-          const ty = gridY + (tp.row - startR) * cellPx;
+          const tx = offX + (tp.col - startC) * cellPx;
+          const ty = offY + (tp.row - startR) * cellPx;
           ctx.fillStyle = "#e879f9";
           ctx.fillRect(tx - 1, ty - 1, cellPx + 2, cellPx + 2);
         }
       }
 
-      // Player square at true col & row (including -1 on surface!)
-      const pXCenter = gridX + (this.player.col - startC + 0.5) * cellPx;
-      const pYCenter = gridY + (this.player.row - startR + 0.5) * cellPx;
+      // Smooth continuous player marker (zero tile-snap shake!)
+      const pXCenter = gridX + (this.player.x / TILE_SIZE - camTileX) * cellPx;
+      const pYCenter = gridY + ((this.player.y - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
       const px = Math.max(gridX + 2, Math.min(gridX + gridW - 2, pXCenter));
       const py = Math.max(gridY + 2, Math.min(gridY + gridH - 2, pYCenter));
       const pSize = Math.max(4, Math.min(7, cellPx + 2));
@@ -6838,8 +7284,8 @@
       ctx.fillRect(Math.round(px) - pHalf, Math.round(py) - pHalf, pSize, pSize);
 
       if (this.coopPartner && this.coopPartner.online && this.coopPartner.bodyId === "earth") {
-        const px2 = gridX + (this.coopPartner.col - startC + 0.5) * cellPx;
-        const py2 = gridY + (this.coopPartner.row - startR + 0.5) * cellPx;
+        const px2 = gridX + ((this.coopPartner.renderX || (this.coopPartner.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
+        const py2 = gridY + (((this.coopPartner.renderY || (this.coopPartner.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
         if (px2 >= gridX && px2 <= gridX + gridW && py2 >= gridY && py2 <= gridY + gridH) {
           ctx.fillStyle = "#090a0f";
           ctx.fillRect(Math.round(px2) - pHalf - 1, Math.round(py2) - pHalf - 1, pSize + 2, pSize + 2);
@@ -6847,13 +7293,15 @@
           ctx.fillRect(Math.round(px2) - pHalf, Math.round(py2) - pHalf, pSize, pSize);
         }
       }
+      ctx.restore();
 
       this.drawMapClosestTeleportRay(ctx, gridX, gridY, gridW, gridH, startC, startR, cellPx, cellPx, px, py);
 
       ctx.font = 'bold 10px "Courier New", monospace';
       ctx.fillStyle = "#7dd3fc";
       ctx.textAlign = "left";
-      ctx.fillText("MAP · SCREEN", mx + 6, my + 13);
+      const zTag = maxZoomLv > 0 ? (pad > 0 ? ` +${pad} [Z]` : " [Z]") : "";
+      ctx.fillText(`MAP · SCR${zTag}`, mx + 6, my + 13);
 
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "right";
@@ -6967,14 +7415,14 @@
               rr = 220; gg = 38; bb = 38; pv = 3;
             } else if (t.type === TILE.RELIC) {
               rr = 253; gg = 224; bb = 71; pv = 4;
-              ores.push({ c, r, col: "#f97316" });
+              ores.push({ c, r, col: "#f97316", isNat: true });
             } else if (t.type === TILE.MINERAL) {
               const m = Space.getAnyMineralByIndex(t.sub);
               const rgb = t.sub <= 20 ? MINERAL_RGB[t.sub] : null;
               if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
               else { rr = 250; gg = 204; bb = 21; }
               pv = 4;
-              ores.push({ c, r, col: m?.shineColor || "#ffffff" });
+              ores.push({ c, r, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(body, t.sub) });
             } else if (t.type === TILE.BOULDER) {
               rr = 100; gg = 116; bb = 139; pv = 3;
             } else if (t.type === TILE.CONCRETE) {
@@ -6999,11 +7447,138 @@
       return entries;
     }
 
+    // Item #8: Cached 360x360 whole-body overview canvas for smooth 60 FPS zoom-outs on heavily explored/unhidden bodies!
+    getOrBuildBodyOverview(body) {
+      if (!(this._bodyOverviewCache instanceof Map)) this._bodyOverviewCache = new Map();
+      const cacheKey = `${body.id}|${this.world.seed}|${this._spaceExploreVersion > 0 ? 1 : 0}`;
+      const hit = this._bodyOverviewCache.get(body.id);
+      if (hit && hit.key === cacheKey) return hit;
+      if (this._bodyOverviewCache.size >= 6) {
+        const oldest = this._bodyOverviewCache.keys().next().value;
+        if (oldest !== undefined) this._bodyOverviewCache.delete(oldest);
+      }
+      const SZ = 360;
+      const cvs = document.createElement("canvas");
+      cvs.width = SZ;
+      cvs.height = SZ;
+      const oCtx = cvs.getContext("2d");
+      const img = oCtx.createImageData(SZ, SZ);
+      const data = img.data;
+      const half = SZ * 0.5;
+      const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
+      const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
+      const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
+      const scale = solidR / (half - 1);
+      const mantleHex = (body.mantleColor || "#334155").replace("#", "");
+      const crustHex = (body.crustColor || "#64748b").replace("#", "");
+      const mN = parseInt(mantleHex, 16) || 0x334155;
+      const cN = parseInt(crustHex, 16) || 0x64748b;
+      const mRgb = [(mN >> 16) & 255, (mN >> 8) & 255, mN & 255];
+      const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
+      const ores = [];
+      const oreStep = 5;
+
+      for (let py = 0; py < SZ; py++) {
+        const r = Math.floor(cyB + (py - half) * scale);
+        for (let px = 0; px < SZ; px++) {
+          const c = Math.floor(cxB + (px - half) * scale);
+          const dist = Math.hypot(c - cxB, r - cyB);
+          if (dist > solidR) continue;
+          const out = (py * SZ + px) * 4;
+          let rr = 48, gg = 56, bb = 72;
+          if (Math.abs(c - cxB) <= 2 && Math.abs(r - cyB) <= 2) {
+            rr = 253; gg = 224; bb = 71;
+          } else if (body.id === "earth") {
+            const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
+            rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2];
+            if (solidR - dist < scale * 1.4) { rr = 34; gg = 197; bb = 94; }
+          } else if (body.id === "sun") {
+            const dPct = Math.max(0, Math.min(1, (body.radius - dist) / Math.max(1, body.radius)));
+            const li = Space.getBodyLayerInfo(body, dPct, this.world.seed);
+            const n = parseInt(li.color.replace("#", ""), 16) || 0xf59e0b;
+            rr = (n >> 16) & 255; gg = (n >> 8) & 255; bb = n & 255;
+          } else {
+            const dPct = Math.max(0, Math.min(1, (body.radius - dist) / Math.max(1, body.radius)));
+            const li = Space.getBodyLayerInfo(body, dPct, this.world.seed);
+            const n = parseInt(li.color.replace("#", ""), 16) || 0x475569;
+            rr = (n >> 16) & 255; gg = (n >> 8) & 255; bb = n & 255;
+            if (dPct > 0.72) { rr = (rr + mRgb[0]) >> 1; gg = (gg + mRgb[1]) >> 1; bb = (bb + mRgb[2]) >> 1; }
+            else if (dPct < 0.08) { rr = (rr + cRgb[0]) >> 1; gg = (gg + cRgb[1]) >> 1; bb = (bb + cRgb[2]) >> 1; }
+          }
+          if (ores.length < 480 && (px % oreStep === 0) && (py % oreStep === 0) && dist < solidR - scale * 2) {
+            const t = this.getActiveTile(c, r, body.id);
+            if (t.type === TILE.MINERAL) {
+              const m = Space.getAnyMineralByIndex(t.sub);
+              const rgb = t.sub <= 20 ? MINERAL_RGB[t.sub] : null;
+              if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
+              ores.push({ fx: px / SZ, fy: py / SZ, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(body, t.sub) });
+            }
+          }
+          data[out] = rr; data[out + 1] = gg; data[out + 2] = bb; data[out + 3] = 255;
+        }
+      }
+      oCtx.putImageData(img, 0, 0);
+      const entry = { key: cacheKey, canvas: cvs, ores };
+      this._bodyOverviewCache.set(body.id, entry);
+      return entry;
+    }
+
     renderSparseDiscoveredBodyMap(ctx, body, bodyRx, bodyRy, zoom, frameX, frameY, frameW, frameH, midX, midY, detailAlpha) {
       const cxB = body.id === "earth" ? Space.EARTH_CX : 0;
       const cyB = body.id === "earth" ? Space.EARTH_CY : 0;
       const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
       const pr = solidR * zoom;
+
+      const entries = IS_UNLOCK_ALL_TEST ? [] : this.getSparseChunkCache(body);
+      const exploredFrac = IS_UNLOCK_ALL_TEST ? 1.0 : Math.min(1, (entries.length * 64) / Math.max(1, Math.PI * solidR * solidR));
+
+      // Item #8: Heavily explored / unhidden bodies at low-mid zoom blit 1 cached 360x360 overview (<0.2ms)!
+      if (exploredFrac >= 0.14 && zoom < 1.35) {
+        const ov = this.getOrBuildBodyOverview(body);
+        ctx.save();
+        ctx.globalAlpha = detailAlpha;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(ov.canvas, bodyRx - pr, bodyRy - pr, pr * 2, pr * 2);
+
+        // Live tunnel edits on top of cached overview
+        const edits = this.state.spaceEdits && this.state.spaceEdits[body.id];
+        if (edits) {
+          const eKeys = Object.keys(edits);
+          ctx.fillStyle = "#10182b";
+          const esz = Math.max(1, Math.ceil(zoom));
+          const cCenter = (this.fullMapCenterUX - body.sx) + cxB;
+          const rCenter = (this.fullMapCenterUY - body.sy) + cyB;
+          for (let i = 0; i < Math.min(eKeys.length, 600); i++) {
+            const ek = eKeys[i];
+            if (edits[ek]?.type !== TILE.EMPTY) continue;
+            const cm = ek.indexOf(",");
+            const ec = parseInt(ek.slice(0, cm), 10);
+            const er = parseInt(ek.slice(cm + 1), 10);
+            ctx.fillRect(midX + (ec - cCenter) * zoom, midY + (er - rCenter) * zoom, esz, esz);
+          }
+        }
+        // Flickering overview ores (native fast vs imported slow)
+        const ox = bodyRx - pr;
+        const oy = bodyRy - pr;
+        const dia = pr * 2;
+        for (let i = 0; i < ov.ores.length; i++) {
+          const o = ov.ores[i];
+          const hit = o.isNat
+            ? Math.sin(this.time * 5.2 + i * 1.37) > 0.25
+            : Math.sin(this.time * 1.15 + i * 1.37) > 0.35;
+          if (hit) {
+            ctx.fillStyle = o.col;
+            ctx.fillRect(Math.floor(ox + o.fx * dia), Math.floor(oy + o.fy * dia), 2, 2);
+          }
+        }
+        ctx.beginPath();
+        ctx.arc(bodyRx, bodyRy, Math.max(2, pr), 0, Math.PI * 2);
+        ctx.strokeStyle = body.id === "earth" ? "rgba(34, 197, 94, 0.55)" : "rgba(148, 163, 184, 0.48)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
 
       // 1. Dark unexplored body silhouette (zero internal layer spoilers!)
       ctx.save();
@@ -7046,7 +7621,7 @@
         const oxBase = midX - frameX;
         const oyBase = midY - frameY;
 
-        const stampPixel = (c, r, rr, gg, bb, pVal, oreCol) => {
+        const stampPixel = (c, r, rr, gg, bb, pVal, oreCol, isNat = true) => {
           const sx0 = Math.floor(oxBase + (c - cCenter) * zoom);
           const sy0 = Math.floor(oyBase + (r - rCenter) * zoom);
           if (sx0 + sz <= 0 || sx0 >= bufW || sy0 + sz <= 0 || sy0 >= bufH) return;
@@ -7068,7 +7643,7 @@
               }
             }
           }
-          if (oreCol && ores.length < 700) ores.push({ c, r, col: oreCol });
+          if (oreCol && ores.length < 700) ores.push({ c, r, col: oreCol, isNat });
         };
 
         // Pass A: Earth core strip (skipped under IS_UNLOCK_ALL_TEST so Pass B samples Earth uniformly with zero seam!)
@@ -7097,11 +7672,11 @@
               } else if (t === TILE.LAVA || t === TILE.GAS) {
                 stampPixel(c, r, 220, 38, 38, 3, null);
               } else if (t === TILE.RELIC) {
-                stampPixel(c, r, 253, 224, 71, 4, "#f97316");
+                stampPixel(c, r, 253, 224, 71, 4, "#f97316", true);
               } else if (t === TILE.MINERAL) {
                 const m = Space.getAnyMineralByIndex(sub);
                 const rgb = sub <= 20 ? MINERAL_RGB[sub] : null;
-                stampPixel(c, r, rgb ? rgb[0] : 250, rgb ? rgb[1] : 204, rgb ? rgb[2] : 21, 4, m?.shineColor || "#ffffff");
+                stampPixel(c, r, rgb ? rgb[0] : 250, rgb ? rgb[1] : 204, rgb ? rgb[2] : 21, 4, m?.shineColor || "#ffffff", true);
               } else if (t === TILE.BOULDER) {
                 stampPixel(c, r, 100, 116, 139, 3, null);
               } else if (t === TILE.CONCRETE) {
@@ -7114,15 +7689,17 @@
           }
         }
 
-        // Pass B: Sparse explored chunks (or full viewport sample in localhost ?test=1 mode!)
+        // Pass B: Sparse explored chunks (or adaptive budgeted viewport sample in ?test=1/?test=3 mode!)
         if (IS_UNLOCK_ALL_TEST) {
+          const isMoving = Math.abs(this.fullMapDragVelX || 0) > 8 || Math.abs(this.fullMapDragVelY || 0) > 8;
+          const budget = isMoving ? 14000 : 42000;
+          const pxStep = Math.max(zoom < 0.25 ? 4 : zoom < 0.8 ? 2 : 1, Math.ceil(Math.sqrt((bufW * bufH) / budget)));
           const mantleHex = (body.mantleColor || "#334155").replace("#", "");
           const crustHex = (body.crustColor || "#64748b").replace("#", "");
           const mN = parseInt(mantleHex, 16) || 0x334155;
           const cN = parseInt(crustHex, 16) || 0x64748b;
           const mRgb = [(mN >> 16) & 255, (mN >> 8) & 255, mN & 255];
           const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
-          const pxStep = zoom < 0.25 ? 4 : zoom < 0.8 ? 2 : 1;
           for (let py = 0; py < bufH; py += pxStep) {
             const r = Math.floor(rCenter + (py - oyBase) / zoom);
             for (let px = 0; px < bufW; px += pxStep) {
@@ -7143,14 +7720,14 @@
                 rr = 220; gg = 38; bb = 38;
               } else if (t.type === TILE.RELIC) {
                 rr = 253; gg = 224; bb = 71;
-                if (ores.length < 700) ores.push({ c, r, col: "#f97316" });
+                if (ores.length < 700) ores.push({ c, r, col: "#f97316", isNat: true });
               } else if (t.type === TILE.MINERAL) {
                 const m = Space.getAnyMineralByIndex(t.sub);
                 const rgb = t.sub <= 20 ? MINERAL_RGB[t.sub] : null;
                 if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
                 else { rr = 250; gg = 204; bb = 21; }
-                if (ores.length < 700 && (px % 4 === 0) && (py % 4 === 0)) {
-                  ores.push({ c, r, col: m?.shineColor || "#ffffff" });
+                if (ores.length < 700 && (px % (pxStep * 2) === 0) && (py % (pxStep * 2) === 0)) {
+                  ores.push({ c, r, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(body, t.sub) });
                 }
               } else if (t.type === TILE.BOULDER) {
                 rr = 100; gg = 116; bb = 139;
@@ -7185,7 +7762,6 @@
             }
           }
         } else {
-          const entries = this.getSparseChunkCache(body);
           for (let i = 0; i < entries.length; i++) {
             const en = entries[i];
             if (en.baseC + 7 < startC || en.baseC > endC || en.baseR + 7 < startR || en.baseR > endR) continue;
@@ -7211,12 +7787,14 @@
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this._sparseMapCanvas, frameX, frameY, bufW, bufH);
 
-      // Flickering explored ores overlay
-      const tNow = this.time * 5.2;
+      // Flickering explored ores overlay (native fast vs imported slow!)
       const oreSz = Math.max(2, Math.ceil(zoom));
       for (let i = 0; i < this._sparseMapOres.length; i++) {
         const o = this._sparseMapOres[i];
-        if (Math.sin(tNow + o.c * 1.37 + o.r * 2.11) > 0.25) {
+        const hit = o.isNat === false
+          ? Math.sin(this.time * 1.15 + o.c * 1.37 + o.r * 2.11) > 0.35
+          : Math.sin(this.time * 5.2 + o.c * 1.37 + o.r * 2.11) > 0.25;
+        if (hit) {
           ctx.fillStyle = o.col;
           ctx.fillRect(Math.floor(midX + (o.c - cCenter) * zoom), Math.floor(midY + (o.r - rCenter) * zoom), oreSz, oreSz);
         }
@@ -7510,9 +8088,15 @@
                 const cN = parseInt(crustHex, 16) || 0x64748b;
                 const mRgb = [(mN >> 16) & 255, (mN >> 8) & 255, mN & 255];
                 const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
+                const edits = this.state.spaceEdits && this.state.spaceEdits[b.id];
+                const veinBuf = b.id !== "earth"
+                  ? Space.buildCosmicVeinMapRect(b, startC, endC, startR, endR, this.world.seed, this.getOreFreqMultiplier(), this._circMapVeinBuf)
+                  : null;
+                if (veinBuf) this._circMapVeinBuf = veinBuf;
 
                 for (let ry2 = 0; ry2 < visRows; ry2++) {
                   const r = startR + ry2;
+                  const vRow = ry2 * visCols;
                   for (let cx2 = 0; cx2 < visCols; cx2++) {
                     const c = startC + cx2;
                     const out = (ry2 * visCols + cx2) * 4;
@@ -7529,41 +8113,56 @@
                       data[out] = 4; data[out + 1] = 6; data[out + 2] = 13; data[out + 3] = 255;
                       continue;
                     }
-                    const t = this.getActiveTile(c, r, b.id);
+                    let tType = TILE.DIRT;
+                    let tSub = 0;
+                    const ed = edits && edits[`${c},${r}`];
+                    if (ed !== undefined) {
+                      tType = ed.type; tSub = ed.sub || 0;
+                    } else if (b.id === "earth") {
+                      const et = this.getActiveTile(c, r, "earth");
+                      tType = et.type; tSub = et.sub;
+                    } else if (Math.abs(c - cxB) <= 2 && Math.abs(r - cyB) <= 2) {
+                      tType = TILE.CORE;
+                      tSub = c === cxB && r === cyB ? 3 : (Math.abs(c - cxB) <= 1 && Math.abs(r - cyB) <= 1 ? 2 : 1);
+                    } else {
+                      const mIdx = veinBuf[vRow + cx2];
+                      if (mIdx > 0 && (b.radius - dist) >= 1.5) { tType = TILE.MINERAL; tSub = mIdx; }
+                      else { tType = TILE.DIRT; tSub = Math.min(10, 2 + Space.getBodyLayerInfo(b, Math.max(0, Math.min(1, (b.radius - dist) / Math.max(1, b.radius))), this.world.seed).layerIdx); }
+                    }
                     let rr = 17, gg = 21, bb = 36;
-                    if (t.type === TILE.EMPTY) {
+                    if (tType === TILE.EMPTY) {
                       rr = 12; gg = 16; bb = 28;
-                    } else if (t.type === TILE.TELEPORT) {
+                    } else if (tType === TILE.TELEPORT) {
                       rr = 232; gg = 121; bb = 249;
-                    } else if (t.type === TILE.CORE) {
-                      if (t.sub === 3) { rr = 255; gg = 0; bb = 34; }
-                      else if (t.sub === 2) { rr = 255; gg = 115; bb = 0; }
+                    } else if (tType === TILE.CORE) {
+                      if (tSub === 3) { rr = 255; gg = 0; bb = 34; }
+                      else if (tSub === 2) { rr = 255; gg = 115; bb = 0; }
                       else { rr = 253; gg = 224; bb = 71; }
-                    } else if (t.type === TILE.LAVA || t.type === TILE.GAS) {
+                    } else if (tType === TILE.LAVA || tType === TILE.GAS) {
                       rr = 220; gg = 38; bb = 38;
-                    } else if (t.type === TILE.RELIC) {
+                    } else if (tType === TILE.RELIC) {
                       rr = 253; gg = 224; bb = 71;
-                      ores.push({ c, r, col: "#f97316" });
-                    } else if (t.type === TILE.MINERAL) {
-                      const m = Space.getAnyMineralByIndex(t.sub);
-                      const rgb = (t.sub <= 20 ? MINERAL_RGB[t.sub] : null);
+                      ores.push({ c, r, col: "#f97316", isNat: true });
+                    } else if (tType === TILE.MINERAL) {
+                      const m = Space.getAnyMineralByIndex(tSub);
+                      const rgb = (tSub <= 20 ? MINERAL_RGB[tSub] : null);
                       if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
                       else { rr = 250; gg = 204; bb = 21; }
-                      ores.push({ c, r, col: m?.shineColor || "#ffffff" });
-                    } else if (t.type === TILE.BOULDER) {
+                      ores.push({ c, r, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(b, tSub) });
+                    } else if (tType === TILE.BOULDER) {
                       rr = 100; gg = 116; bb = 139;
-                    } else if (t.type === TILE.CONCRETE) {
+                    } else if (tType === TILE.CONCRETE) {
                       rr = 148; gg = 163; bb = 184;
                     } else if (b.id === "earth") {
                       const sRgb = STRATUM_MAP_RGB[getStratumIndexForEarthCell(c, r)] || [75, 56, 42];
                       rr = sRgb[0]; gg = sRgb[1]; bb = sRgb[2];
                     } else if (b.id === "sun") {
-                      if (t.sub >= 10) { rr = 253; gg = 224; bb = 71; }
-                      else if (t.sub >= 5) { rr = 220; gg = 38; bb = 38; }
+                      if (tSub >= 10) { rr = 253; gg = 224; bb = 71; }
+                      else if (tSub >= 5) { rr = 220; gg = 38; bb = 38; }
                       else { rr = 245; gg = 158; bb = 11; }
-                    } else if (t.sub >= 10) {
+                    } else if (tSub >= 10) {
                       rr = 24; gg = 24; bb = 42;
-                    } else if (t.sub >= 5) {
+                    } else if (tSub >= 5) {
                       rr = mRgb[0]; gg = mRgb[1]; bb = mRgb[2];
                     } else {
                       rr = cRgb[0]; gg = cRgb[1]; bb = cRgb[2];
@@ -7585,11 +8184,13 @@
               ctx.imageSmoothingEnabled = false;
               ctx.drawImage(this._circMapCanvas, drawX, drawY, drawW, drawH);
 
-              const tNow = this.time * 5.2;
               const oreSz = Math.max(1, Math.ceil(zoom));
               for (let oi = 0; oi < this._circMapOres.length; oi++) {
                 const o = this._circMapOres[oi];
-                if (Math.sin(tNow + o.c * 1.37 + o.r * 2.11) > 0.25) {
+                const hit = o.isNat === false
+                  ? Math.sin(this.time * 1.15 + o.c * 1.37 + o.r * 2.11) > 0.35
+                  : Math.sin(this.time * 5.2 + o.c * 1.37 + o.r * 2.11) > 0.25;
+                if (hit) {
                   ctx.fillStyle = o.col;
                   ctx.fillRect(Math.floor(midX + (o.c - cCenter) * zoom), Math.floor(midY + (o.r - rCenter) * zoom), oreSz, oreSz);
                 }

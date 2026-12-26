@@ -21,9 +21,10 @@
     _host === "0.0.0.0" ||
     window.location.protocol === "file:" ||
     (!_host && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|\/|$)/i.test(String(window.location.href || "")));
-  const IS_TEST_MODE = _params.get("test") === "1" || (IS_LOCALHOST && _params.get("test") === "2");
+  const IS_TEST_MODE = _params.get("test") === "1" || (IS_LOCALHOST && (_params.get("test") === "2" || _params.get("test") === "3"));
   const IS_V1_TEST_MODE = false;
-  const IS_UNLOCK_ALL_TEST = IS_LOCALHOST && _params.get("test") === "1";
+  const IS_FULL_SANDBOX_TEST = IS_LOCALHOST && _params.get("test") === "3";
+  const IS_UNLOCK_ALL_TEST = IS_LOCALHOST && (_params.get("test") === "1" || _params.get("test") === "3");
   const TEST_DEFAULT_CASH = 1e21;
   const _rawCash = _params.get("cash");
   const TEST_START_CASH = IS_TEST_MODE
@@ -761,6 +762,17 @@
         { name: "Planetary 5,000m Core Beacon", cost: 650000, maxGate: 5, depthM: 5000, family: "planetary", summary: "Tracks gates down to ~5,000m (Core)" },
       ],
     },
+    mapZoom: {
+      id: "mapZoom",
+      name: "Map Zoom Optics",
+      icon: "🔭",
+      desc: "Unlocks wider [Z] zoom steps on your top-right corner minimap while keeping strict 1:1 square blocks.",
+      tiers: [
+        { name: "Screen View (Base)", cost: 0, pad: 0, family: "starter" },
+        { name: "Gold +6 Map Optics", cost: 28000, pad: 6, family: "gold" },
+        { name: "Titanium +12 Map Optics", cost: 850000, pad: 12, family: "titanium" },
+      ],
+    },
   };
 
   const CONSUMABLES = [
@@ -955,6 +967,31 @@
 
   const CASH_DIGIT_COLORS = ["#f8fafc", "#facc15", "#4ade80", "#38bdf8", "#f472b6"];
 
+  function expandIntegerString(v) {
+    const n = Number(v) || 0;
+    let str = Math.round(Math.abs(n)).toString();
+    if (/[eE]/.test(str)) {
+      const m = str.match(/^(\d+)(?:\.(\d+))?[eE]\+?(-?\d+)$/);
+      if (m) {
+        const exp = parseInt(m[3], 10);
+        const digits = m[1] + (m[2] || "");
+        const decPos = m[1].length + exp;
+        str = decPos >= digits.length
+          ? digits + "0".repeat(decPos - digits.length)
+          : decPos <= 0 ? "0" : digits.slice(0, decPos);
+      }
+    }
+    return str;
+  }
+
+  // Item #6: < 1B uses single color (belowBillionColor); >= 1B keeps rightmost 9 digits white,
+  // starts yellow at billions (g=3), then loops yellow -> green -> blue -> pink -> white (1 group) -> yellow.
+  function getCashGroupColor(groupIdxFromRight, totalGroups, belowBillionColor = "#f8fafc") {
+    if (totalGroups <= 3) return belowBillionColor;
+    if (groupIdxFromRight <= 2) return CASH_DIGIT_COLORS[0];
+    return CASH_DIGIT_COLORS[(groupIdxFromRight - 2) % CASH_DIGIT_COLORS.length];
+  }
+
   const DRILL_WIDTH_LADDER = [1, 3, 5, 7, 11, 15, 21, 27, 35, 45, 60];
 
   function snapDrillWidthToLadder(w) {
@@ -991,7 +1028,7 @@
       fuelUseMult: 0.65,
       rescueFee: 0.15,
       maxStage: "earth_core",
-      summary: "Ends after Earth Core & Obsidian shell (5,250m) · +80% ores · -45% prices",
+      summary: "Parts of the expedition are locked · +80% ores · -45% upgrade prices",
     },
     medium: {
       id: "medium",
@@ -1003,7 +1040,7 @@
       fuelUseMult: 0.80,
       rescueFee: 0.25,
       maxStage: "levitation",
-      summary: "Reach 10,000m Antipode & Levitate (no Space/Moon) · +45% ores · -28% prices",
+      summary: "Some late-game content is unavailable · +45% ores · -28% upgrade prices",
     },
     hard: {
       id: "hard",
@@ -1015,7 +1052,7 @@
       fuelUseMult: 0.90,
       rescueFee: 0.30,
       maxStage: "moon_core",
-      summary: "Unlocks 2D Earth, Flight & Moon (ends after Moon Core) · +22% ores",
+      summary: "Select endgame content remains locked · +22% ores · -15% upgrade prices",
     },
     extreme: {
       id: "extreme",
@@ -1027,7 +1064,7 @@
       fuelUseMult: 0.95,
       rescueFee: 0.35,
       maxStage: "solar_system",
-      summary: "Full Solar System through The Sun's Core · +10% ores",
+      summary: "Some future endgame content is unavailable · +10% ores · -8% upgrade prices",
     },
     canonical: {
       id: "canonical",
@@ -1039,7 +1076,7 @@
       fuelUseMult: 1.0,
       rescueFee: 0.35,
       maxStage: "interstellar",
-      summary: "Original hardcore balance (unchanged) · Solar System + future Star Systems & Galaxies",
+      summary: "Original hardcore balance, in which the game is intended to be played · Full content & Ironman auto-save",
     },
   };
 
@@ -1060,6 +1097,8 @@
     ACTIVE_SLOT_KEY,
     DEVICE_ID_KEY,
     CASH_DIGIT_COLORS,
+    expandIntegerString,
+    getCashGroupColor,
     DRILL_WIDTH_LADDER,
     snapDrillWidthToLadder,
     getSwathRange,
@@ -1069,6 +1108,7 @@
     IS_LOCALHOST,
     IS_TEST_MODE,
     IS_V1_TEST_MODE,
+    IS_FULL_SANDBOX_TEST,
     IS_UNLOCK_ALL_TEST,
     TEST_DEFAULT_CASH,
     TEST_START_CASH,
