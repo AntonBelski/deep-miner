@@ -45,7 +45,7 @@
     return resp.json();
   }
 
-  async function createRoom({ roomName, password = "", difficulty = "canonical", nickname = "Player 1", seed, world, myState, myPlayer, shared, deviceId }) {
+  async function createRoom({ roomName, password = "", difficulty = "hard", maxPlayers = 2, worldCols = 42, nickname = "Player 1", seed, world, myState, myPlayer, shared, deviceId }) {
     const key = normalizeRoomKey(roomName);
     if (!key) return { ok: false, error: "Please enter a valid room name (letters/numbers)." };
     const devId = deviceId || getOrCreateDeviceId();
@@ -57,6 +57,8 @@
         roomName: String(roomName).trim().slice(0, 48),
         password: String(password || ""),
         difficulty,
+        maxPlayers: Math.max(2, Math.min(6, Math.floor(Number(maxPlayers) || 2))),
+        worldCols: Math.max(42, Math.min(168, Number(worldCols) || 42)),
         nickname: String(nickname || "Player 1").trim().slice(0, 24),
         deviceId: devId,
         seed,
@@ -68,6 +70,19 @@
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) return { ok: false, error: data.error || `Create failed (HTTP ${resp.status})` };
+    return { ...data, deviceId: devId };
+  }
+
+  async function syncRoom({ roomName, roomKey, slot, password = "", deviceId }) {
+    const key = normalizeRoomKey(roomKey || roomName);
+    if (!key) return { ok: false, error: "Invalid room key." };
+    const devId = deviceId || getOrCreateDeviceId();
+    const qs = `slot=${encodeURIComponent(slot)}&deviceId=${encodeURIComponent(devId)}&pw=${encodeURIComponent(password || "")}`;
+    const resp = await fetch(`${API_BASE}/api/coop/rooms/${encodeURIComponent(key)}/sync?${qs}`, {
+      method: "GET",
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { ok: false, error: data.error || `Sync failed (HTTP ${resp.status})` };
     return { ...data, deviceId: devId };
   }
 
@@ -201,9 +216,9 @@
 
     sendPos(payload, force = false) {
       const now = Date.now();
-      if (!force && now - this.lastPosAt < 250) return false;
+      if (!force && now - this.lastPosAt < 33) return false;
       this.lastPosAt = now;
-      return this.send({ type: "pos", ...payload });
+      return this.send({ type: "pos", ts: now, ...payload });
     }
 
     sendTileEdits(bodyId, edits) {
@@ -242,6 +257,7 @@
     fetchRoomInfo,
     createRoom,
     joinRoom,
+    syncRoom,
     CoopSession,
   };
 })();

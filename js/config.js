@@ -648,7 +648,7 @@
     drill: {
       id: "drill",
       name: "Drill Bit",
-      icon: "⚙️",
+      icon: "drill",
       desc: "Unlocks harder rock strata, deeper minerals, and faster drilling.",
       tiers: [
         { name: "Starter Auger", cost: 0, speed: 0.95, digWidth: 1, boulder: false, family: "starter", unlocks: "Coal & Topsoil" },
@@ -668,7 +668,7 @@
     fuel: {
       id: "fuel",
       name: "Fuel Tank",
-      icon: "⛽",
+      icon: "fuel",
       desc: "Extends underground expedition range before you must return.",
       tiers: [
         { name: "14L Starter Tank", cost: 0, maxFuel: 14, family: "starter" },
@@ -688,7 +688,7 @@
     cargo: {
       id: "cargo",
       name: "Cargo Bay",
-      icon: "📦",
+      icon: "cargo",
       desc: "Holds more mined minerals per trip (up to 100 slots).",
       tiers: [
         { name: "5-Slot Starter Hopper", cost: 0, capacity: 5, family: "starter" },
@@ -704,7 +704,7 @@
     engine: {
       id: "engine",
       name: "Drive Engine",
-      icon: "⚙️",
+      icon: "engine",
       desc: "Speeds up underground & surface travel + saves fuel.",
       tiers: [
         { name: "Starter Motor", cost: 0, moveSpeed: 1.0, surfaceSpeed: 1.0, fuelEff: 1.0, family: "starter" },
@@ -720,7 +720,7 @@
     hull: {
       id: "hull",
       name: "Armored Hull",
-      icon: "🛡️",
+      icon: "hull",
       desc: "Protects your rig against underground gas pockets, lava, and heat.",
       tiers: [
         { name: "Starter Hull", cost: 0, maxHull: 25, family: "starter" },
@@ -736,7 +736,7 @@
     cooler: {
       id: "cooler",
       name: "Heat Radiator",
-      icon: "❄️",
+      icon: "cooler",
       desc: "Prevents overheating in Obsidian, Mantle, and Core depths.",
       tiers: [
         { name: "Starter Air Vents", cost: 0, safeDepth: 650, lavaMult: 1.0, family: "starter" },
@@ -751,7 +751,7 @@
     tpScanner: {
       id: "tpScanner",
       name: "Teleport Locator",
-      icon: "🌀",
+      icon: "portal",
       desc: "Shows a map-edge navigation dot & distance toward the closest hidden teleport gate.",
       tiers: [
         { name: "No Locator", cost: 0, maxGate: 0, depthM: 0, family: "starter", summary: "No teleport hints" },
@@ -765,7 +765,7 @@
     mapZoom: {
       id: "mapZoom",
       name: "Map Zoom Optics",
-      icon: "🔭",
+      icon: "optic",
       desc: "Unlocks wider [Z] zoom steps on your top-right corner minimap while keeping strict 1:1 square blocks.",
       tiers: [
         { name: "Screen View (Base)", cost: 0, pad: 0, family: "starter" },
@@ -775,40 +775,7 @@
     },
   };
 
-  const CONSUMABLES = [
-    {
-      id: "reserve_fuel",
-      key: "1",
-      name: "Reserve Fuel Can",
-      icon: "🛢️",
-      cost: 320,
-      desc: "Instantly restores +28 L fuel underground.",
-    },
-    {
-      id: "repair_kit",
-      key: "2",
-      name: "Hull Nanobots",
-      icon: "🔧",
-      cost: 500,
-      desc: "Repairs 55% of your max Hull anytime.",
-    },
-    {
-      id: "dynamite",
-      key: "3",
-      name: "Mining Dynamite",
-      icon: "🧨",
-      cost: 950,
-      desc: "Blasts a 3×3 square area (requires drill tier within 1 level).",
-    },
-    {
-      id: "teleporter",
-      key: "4",
-      name: "Surface Teleporter",
-      icon: "⚡",
-      cost: 2800,
-      desc: "Teleports safely back to base with all your cargo.",
-    },
-  ];
+  const CONSUMABLES = [];
 
   const MISSIONS = [
     {
@@ -869,8 +836,8 @@
     },
     {
       id: "planet_core_breaker",
-      name: "🏆 Core Breaker (Final Achievement)",
-      desc: "Use Drill Lv.11 to break the blazing red center of the 5×5 Planet Core at 5,000m!",
+      name: "Core Breaker (Final Achievement)",
+      desc: "Use Drill Lv.11 to break the blazing red center of the 25-block Planet Core at 5,000m!",
       reward: 10000000,
       check: (s) => !!s.planetCoreBroken,
     },
@@ -881,19 +848,33 @@
     return r <= 999 ? r : Math.max(0, 1998 - r);
   }
 
-  function getEarthCellEffectiveRow(c, r) {
-    const dist = Math.hypot(c - CORE_CENTER.col, r - CORE_CENTER.row);
+  function getEarthCellEffectiveRow(c, r, cols = GRID_COLS, centerCol = CORE_CENTER.col) {
+    const dist = Math.hypot(c - centerCol, r - CORE_CENTER.row);
     if (dist <= 95) {
       return Math.max(0, Math.min(999, Math.floor(999.3 - dist)));
     }
-    if (c >= 0 && c < GRID_COLS && r >= 0 && r < GRID_ROWS) {
+    if (c >= 0 && c < cols && r >= 0 && r < GRID_ROWS) {
       return getEffectiveRow(r);
     }
     return Math.max(0, Math.min(999, Math.floor(999.3 - dist)));
   }
 
-  function getStratumIndexForEarthCell(c, r) {
-    return getStratumIndexForEffRow(getEarthCellEffectiveRow(c, r));
+  function getCoopStripCols(maxPlayers = 2) {
+    const n = Math.max(1, Math.min(6, Math.floor(Number(maxPlayers) || 1)));
+    if (n <= 2) return GRID_COLS;
+    return Math.round(GRID_COLS * (1 + 0.5 * (n - 2))); // 3->63, 4->84, 5->105, 6->126
+  }
+
+  function getCoopOreMultiplier(diffMult, isCoop, maxPlayers = 2, isLegacy2P = false) {
+    const d = Number(diffMult) || 1.0;
+    if (!isCoop) return d;
+    if (isLegacy2P) return d * 2.0;
+    const n = Math.max(2, Math.min(6, Math.floor(Number(maxPlayers) || 2)));
+    return d * n * 1.1;
+  }
+
+  function getStratumIndexForEarthCell(c, r, cols = GRID_COLS, centerCol = CORE_CENTER.col) {
+    return getStratumIndexForEffRow(getEarthCellEffectiveRow(c, r, cols, centerCol));
   }
 
   const ROW_STRATUM_IDX = new Uint8Array(GRID_ROWS);
@@ -1010,6 +991,7 @@
     return { left, right: left + n - 1 };
   }
 
+  const EARTH_CORE_RADIUS = 12; // 25-block diameter circular Earth Core (3 layers, 1 red center block)
   const MAX_SAVE_SLOTS = 10;
   const SLOTS_INDEX_KEY = "deep_miner_slots_index_v1";
   const SLOT_DATA_PREFIX = "deep_miner_slot_data_";
@@ -1017,6 +999,7 @@
   const DEVICE_ID_KEY = "deep_miner_device_id_v1";
 
   const DIFFICULTY_ORDER = ["easy", "medium", "hard", "extreme", "canonical"];
+  const COOP_DIFFICULTY_ORDER = ["easy", "medium", "hard"];
   const DIFFICULTIES = {
     easy: {
       id: "easy",
@@ -1027,9 +1010,9 @@
       upgradeCostMult: 0.55,
       fuelUseMult: 0.65,
       rescueFee: 0.15,
-      maxStage: "earth_core",
-      summary: "+80% ores · -45% upgrade prices",
-      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
+      maxStage: "interstellar",
+      summary: "+80% ores · +60% ore value · -45% upgrade prices · -35% fuel use · Full Solar System",
+      lostHint: null,
     },
     medium: {
       id: "medium",
@@ -1040,9 +1023,9 @@
       upgradeCostMult: 0.72,
       fuelUseMult: 0.80,
       rescueFee: 0.25,
-      maxStage: "levitation",
-      summary: "+45% ores · -28% upgrade prices",
-      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
+      maxStage: "interstellar",
+      summary: "+45% ores · +30% ore value · -28% upgrade prices · -20% fuel use · Full Solar System",
+      lostHint: null,
     },
     hard: {
       id: "hard",
@@ -1053,9 +1036,9 @@
       upgradeCostMult: 0.85,
       fuelUseMult: 0.90,
       rescueFee: 0.30,
-      maxStage: "moon_core",
-      summary: "+22% ores · -15% upgrade prices",
-      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
+      maxStage: "interstellar",
+      summary: "+22% ores · +15% ore value · -15% upgrade prices · -10% fuel use · Full Solar System",
+      lostHint: null,
     },
     extreme: {
       id: "extreme",
@@ -1066,9 +1049,9 @@
       upgradeCostMult: 0.92,
       fuelUseMult: 0.95,
       rescueFee: 0.35,
-      maxStage: "solar_system",
-      summary: "+10% ores · -8% upgrade prices",
-      lostHint: "Complexity will yield to simplicity, yet something will be lost beyond recall...",
+      maxStage: "interstellar",
+      summary: "+10% ores · +5% ore value · -8% upgrade prices · -5% fuel use · Full Solar System",
+      lostHint: null,
     },
     canonical: {
       id: "canonical",
@@ -1080,7 +1063,7 @@
       fuelUseMult: 1.0,
       rescueFee: 0.35,
       maxStage: "interstellar",
-      summary: "Original hardcore balance, in which the game is intended to be played · Full content & Ironman auto-save",
+      summary: "Original hardcore balance, in which the game is intended to be played · Ironman auto-save",
       lostHint: null,
     },
   };
@@ -1092,6 +1075,9 @@
     GRID_ROWS,
     METERS_PER_ROW,
     CORE_CENTER,
+    EARTH_CORE_RADIUS,
+    getCoopStripCols,
+    getCoopOreMultiplier,
     SAVE_KEY,
     BACKUP_SAVE_KEY,
     AUDIO_PREFS_KEY,
@@ -1108,6 +1094,7 @@
     snapDrillWidthToLadder,
     getSwathRange,
     DIFFICULTY_ORDER,
+    COOP_DIFFICULTY_ORDER,
     DIFFICULTIES,
     API_BASE,
     IS_LOCALHOST,

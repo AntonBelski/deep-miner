@@ -266,7 +266,27 @@
     coreRewardCash: 55000000000000000,
   });
 
+  function getBodyCoreRadius(body) {
+    if (!body || body.id === "earth") return 12; // 25-block diameter Earth Core
+    const raw = Math.round(12 * ((body.radius || 100) / 999));
+    return raw < 2 ? 1.45 : raw; // Min diameter = 3 (always 3 layers!)
+  }
+
+  function getCoreLayerSub(dc, dr, coreR) {
+    if (dc === 0 && dr === 0) return 3; // Strictly 1 single blazing red center block!
+    const d = Math.hypot(dc, dr);
+    if (coreR <= 1.6) {
+      if (d <= 1.05) return 2; // 4 orthogonal orange blocks on 3x3 min core
+      if (d <= 1.5) return 1;  // 4 diagonal yellow blocks on 3x3 min core
+      return 0;
+    }
+    if (d <= coreR * 0.5 + 0.1) return 2;
+    if (d <= coreR + 0.25) return 1;
+    return 0;
+  }
+
   // Helper to attach moons to planets (1:1 distance & radius, min playable R = 15..28 blocks)
+  let _nextGlobalMoonIdx = 0;
   function addMoon(parentId, id, name, kmRadius, kmOrbit, opts = {}) {
     const parent = BODY_BY_ID[parentId];
     const h = hash32(id);
@@ -276,6 +296,7 @@
     const rawOrbit = Math.round(kmToBlocks(kmOrbit));
     const orbitBlocks = Math.max(minOrbit, rawOrbit);
     const rank = (MOONS_BY_PARENT[parentId] || []).length;
+    const globalMoonIdx = _nextGlobalMoonIdx++;
 
     let sx, sy;
     if (opts.fixedPos) {
@@ -306,6 +327,7 @@
       radius,
       collisionRadius: radius - 0.05,
       maxDrillWidth: getMaxDrillWidthForRadius(radius, id),
+      globalMoonIdx,
       g0,
       hasExclusiveOre: hasExclusive,
       tempC: opts.tempC != null ? opts.tempC : parent.tempC,
@@ -570,6 +592,7 @@
 
   const SPACE_MINERAL_BY_IDX = Object.create(null);
   SPACE_MINERALS.forEach((m) => {
+    m.value = Math.round(m.value * 0.78);
     SPACE_MINERAL_BY_IDX[m.index] = m;
   });
 
@@ -866,6 +889,26 @@
     { name: "Helios +100 Cosmic Optics", cost: 9500000000000000, pad: 100, family: "neptunian", req: "core:uranus&visit:neptune" },
   ];
 
+  // Item #33: Scale cosmic difficulty (keep pre-Moon $105M/$240M/$352M/$362M exact)
+  [SPACE_ENGINE_TIERS, SPACE_FUEL_TIERS, SPACE_WARP_TIERS].forEach((arr) => {
+    for (let i = 2; i < arr.length; i++) {
+      arr[i].cost = Math.round(arr[i].cost * 2.2);
+    }
+  });
+  [
+    EXTRA_COOLER_TIERS,
+    EXTRA_DRILL_TIERS,
+    EXTRA_CARGO_TIERS,
+    EXTRA_FUEL_TIERS,
+    EXTRA_ENGINE_TIERS,
+    EXTRA_HULL_TIERS,
+    EXTRA_MAP_ZOOM_TIERS,
+  ].forEach((arr) => {
+    for (let i = 0; i < arr.length; i++) {
+      arr[i].cost = Math.round(arr[i].cost * 2.5);
+    }
+  });
+
   const EXTRA_MAP = {
     walleFlight: WALLE_FLIGHT_TIERS,
     spaceEngine: SPACE_ENGINE_TIERS,
@@ -932,7 +975,7 @@
     if (C.IS_UNLOCK_ALL_TEST) return true;
     if (!tier || !tier.req) return true;
     if (idx <= curLv) return true;
-    if (state && state.difficulty === "hard" && isHardBlockedReq(tier.req)) return false;
+    // Item #14: ALL difficulties (Easy, Medium, Hard, Extreme, Canonical) unlock full Solar System!
     return isRequirementMet(tier.req, state);
   }
 
@@ -1083,13 +1126,16 @@
       else if (body.radius >= 350) maxTiers = 3;
       else maxTiers = 2;
 
-      const step = Math.max(40, (body.radius - 16) / (maxTiers + 0.5));
+      const coreRForAxes = Math.ceil(getBodyCoreRadius(body));
+      const minDCore = Math.max(12, coreRForAxes + 5);
+      const step = Math.max(40, (body.radius - minDCore - 4) / (maxTiers + 0.5));
       const jitterMax = Math.min(35, Math.floor(step * 0.16));
 
       for (let t = 1; t <= maxTiers; t++) {
         const h = coordHash(seed || 1337, body.idx, t * 71, 911);
-        const depthFromSurf = Math.max(20, Math.min(body.radius - 16, Math.round(t * step) + ((h % (jitterMax * 2 + 1)) - jitterMax)));
-        const dCore = Math.max(12, body.radius - depthFromSurf);
+        const maxDepthFromSurf = Math.max(20, body.radius - minDCore);
+        const depthFromSurf = Math.max(20, Math.min(maxDepthFromSurf, Math.round(t * step) + ((h % (jitterMax * 2 + 1)) - jitterMax)));
+        const dCore = Math.max(minDCore, body.radius - depthFromSurf);
         const latOff = (((h >>> 8) % 25) - 12);
         const depthM = Math.round(depthFromSurf * 5);
 
@@ -1116,7 +1162,9 @@
           });
         }
       }
-      // Core Gate right outside the 5x5 core
+      // Core Gate right outside the proportional circular core
+      const coreR = Math.ceil(getBodyCoreRadius(body));
+      const coreGateRow = -Math.max(4, coreR + 3);
       pushTp({
         id: `ctp_${body.id}_core_n`,
         bodyId: body.id,
@@ -1124,11 +1172,11 @@
         tier: maxTiers + 1,
         index: 10 + (maxTiers + 1) * 4,
         col: 0,
-        row: -6,
-        depthM: Math.round((body.radius - 6) * 5),
+        row: coreGateRow,
+        depthM: Math.round((body.radius + coreGateRow) * 5),
         axis: "north",
         isSurface: false,
-        name: `${body.name} Core Gate (${Math.round((body.radius - 6) * 5).toLocaleString()}m)`,
+        name: `${body.name} Core Gate (${Math.round((body.radius + coreGateRow) * 5).toLocaleString()}m)`,
       });
     }
 
@@ -1173,7 +1221,7 @@
       "#e0a448", "#c88735", "#ab6c28", "#8f5422", "#703f20", "#522f21", "#362020", "#1e141c",
     ],
     moon: [
-      "#94a3b8", "#7b8799", "#64748b", "#475569", "#334155", "#1e293b",
+      "#cbd5e1", "#94a3b8", "#64748b", "#475569", "#334155", "#1e293b",
     ],
   };
 
@@ -1462,12 +1510,10 @@
       if (axisTp) return { type: TILE.TELEPORT, sub: axisTp.sub };
     }
 
-    // Central 5x5 Planet Core
-    if (Math.abs(dc) <= 2 && Math.abs(dr) <= 2) {
-      if (dc === 0 && dr === 0) return { type: TILE.CORE, sub: 3 };
-      if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1) return { type: TILE.CORE, sub: 2 };
-      return { type: TILE.CORE, sub: 1 };
-    }
+    // Proportional circular Planet Core (Earth dia=25, min dia=3, always 3 layers, 1 red center block)
+    const coreR = getBodyCoreRadius(body);
+    const coreSub = getCoreLayerSub(dc, dr, coreR);
+    if (coreSub > 0) return { type: TILE.CORE, sub: coreSub };
 
     const h = coordHash(seed || 1337, body.idx, c, r);
     const surfDist = body.radius - dist;
@@ -1577,7 +1623,7 @@
       const expW = Math.max(1, Math.min(body.maxDrillWidth || 5, drillTiers[reqLv]?.digWidth || 1));
       return {
         reqDrillLv: reqLv,
-        durationBase: (0.68 + 0.14 * depthNorm) / Math.sqrt(expW),
+        durationBase: (0.68 + 0.42 * depthNorm) / Math.sqrt(expW),
         fuelBase: tierFuelBase * 1.35 * Math.pow(1.10, Math.max(0, reqLv - surfLv)),
         name: m ? m.name : "Cosmic Ore",
         value: m ? m.value : 4400000,
@@ -1586,7 +1632,9 @@
     }
     if (tile.type === TILE.CORE) {
       const coreLv = getBodyCoreDrillLv(body, seed);
-      const mult = tile.sub === 3 ? 14.0 : tile.sub === 2 ? 6.5 : 3.2;
+      const coreR = getBodyCoreRadius(body);
+      const ringScale = tile.sub === 3 ? 1.0 : Math.max(0.22, 1 / Math.max(1, coreR / 12));
+      const mult = (tile.sub === 3 ? 14.0 : tile.sub === 2 ? 6.5 : 3.2) * ringScale;
       return {
         reqDrillLv: coreLv,
         durationBase: mult,
@@ -1598,7 +1646,7 @@
     const expW = Math.max(1, Math.min(body.maxDrillWidth || 5, drillTiers[reqLayerLv]?.digWidth || 1));
     return {
       reqDrillLv: reqLayerLv,
-      durationBase: (0.34 + 0.08 * depthNorm) / expW,
+      durationBase: (0.32 + 0.52 * Math.pow(depthNorm, 1.35)) / expW,
       fuelBase: tierFuelBase,
       name: `${body.name} ${li.name}`,
     };
@@ -1687,8 +1735,8 @@
         if (m) {
           const isNat = isNativeMineralForBody(body, tile.sub);
           const flicker = isNat
-            ? Math.sin(time * 7.2 + c * 1.1 + r * 1.7) > 0.25
-            : Math.sin(time * 1.3 + c * 1.1 + r * 1.7) > 0.35;
+            ? Math.sin(time * 6.5 + c * 1.1 + r * 1.7) > 0.84
+            : Math.sin(time * 1.6 + c * 1.1 + r * 1.7) > 0.86;
           ctx.fillStyle = flicker ? (m.shineColor || "#ffffff") : m.color;
           const gs = Math.max(2, Math.round(W * 0.55));
           ctx.fillRect(x + Math.floor((W - gs) * 0.5), y + Math.floor((H - gs) * 0.5), gs, gs);
@@ -1729,8 +1777,8 @@
       if (m) {
         const isNat = isNativeMineralForBody(body, tile.sub);
         const flicker = isNat
-          ? Math.sin(time * 7.5 + c * 1.1 + r * 1.7) > 0.25
-          : Math.sin(time * 1.4 + c * 1.1 + r * 1.7) > 0.35;
+          ? Math.sin(time * 6.5 + c * 1.1 + r * 1.7) > 0.84
+          : Math.sin(time * 1.6 + c * 1.1 + r * 1.7) > 0.86;
         const mainC = flicker ? m.shineColor : m.color;
         const drawGem = (cx, cy) => {
           if (m.shape === "bar") {
@@ -1923,17 +1971,7 @@
     // Always include Earth
     pushUnique({ body: BODY_BY_ID.earth, kind: "home", color: "#38bdf8" });
 
-    // Hard mode caps progression at Earth & The Moon
-    if (state.difficulty === "hard") {
-      if (BODY_BY_ID.moon) {
-        pushUnique({
-          body: BODY_BY_ID.moon,
-          kind: coredSet.has("moon") ? "moon_home" : "priority",
-          color: coredSet.has("moon") ? "#e2e8f0" : "#fbbf24",
-        });
-      }
-      return targets;
-    }
+    // Item #14: Full Solar System nav targets unlocked across ALL difficulties!
 
     // Include bodies with a teleport / already visited (planets, Moon, dwarf planet, Sun)
     for (let i = 0; i < SOLAR_BODIES.length; i++) {
@@ -2231,16 +2269,103 @@
           gg = cap ? 196 : 148 + n * 54;
           bb = cap ? 192 : 188 + n * 48;
         } else if (style === 1) {
+          // Icy ridges
           const ridge = Math.abs(Math.sin(rawLon * 5.0 + lat * 7.0));
-          const mix = ridge > 0.85 ? 0.95 : ridge * 0.65;
+          const mix = ridge > 0.82 ? 0.96 : ridge * 0.62;
           rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
           gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
           bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
         } else if (style === 2) {
-          const band = Math.sin(lat * 8.0 + Math.sin(rawLon * 3.0) * 0.35) * 0.5 + 0.5;
+          // Horizontal latitude bands
+          const band = Math.sin(lat * 9.0 + Math.sin(rawLon * 3.0) * 0.35) * 0.5 + 0.5;
           rr = cCrust[0] * (1 - band) + cMain[0] * band;
           gg = cCrust[1] * (1 - band) + cMain[1] * band;
           bb = cCrust[2] * (1 - band) + cMain[2] * band;
+        } else if (style === 3) {
+          // Mottled volcanic maria
+          const n = Math.sin(rawLon * 4.5 + lat * 3.8) * 0.5 + Math.cos(rawLon * 6.2 - lat * 5.1) * 0.5;
+          const mix = n > 0.25 ? 0.9 : n < -0.25 ? 0.1 : 0.5;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        } else if (style === 4) {
+          // Vertical longitude stripes
+          const st = Math.sin(rawLon * 7.0) * 0.5 + 0.5;
+          rr = cCrust[0] * (1 - st) + cMain[0] * st;
+          gg = cCrust[1] * (1 - st) + cMain[1] * st;
+          bb = cCrust[2] * (1 - st) + cMain[2] * st;
+        } else if (style === 5) {
+          // Checker mosaic basins
+          const ch = ((Math.floor((rawLon + Math.PI) * 3.2) + Math.floor((lat + 1.6) * 3.2)) & 1) ? 0.9 : 0.2;
+          rr = cMantle[0] * (1 - ch) + cMain[0] * ch;
+          gg = cMantle[1] * (1 - ch) + cMain[1] * ch;
+          bb = cMantle[2] * (1 - ch) + cMain[2] * ch;
+        } else if (style === 6) {
+          // Diagonal shear faults
+          const dg = Math.sin((rawLon + lat * 2.1) * 5.5);
+          const mix = Math.abs(dg) < 0.22 ? 0.05 : (dg > 0 ? 0.88 : 0.52);
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        } else if (style === 7) {
+          // Concentric bullseye impact ring
+          const bd = Math.hypot(wrapAngleDiff(rawLon, 0) * cosLat, lat);
+          const ring = Math.cos(bd * 9.0) * 0.5 + 0.5;
+          rr = cMantle[0] * (1 - ring) + cMain[0] * ring;
+          gg = cMantle[1] * (1 - ring) + cMain[1] * ring;
+          bb = cMantle[2] * (1 - ring) + cMain[2] * ring;
+        } else if (style === 8) {
+          // Bright polar caps + dark equatorial belt
+          if (Math.abs(lat) > 0.72) { rr = cMain[0] * 0.5 + 125; gg = cMain[1] * 0.5 + 125; bb = cMain[2] * 0.5 + 125; }
+          else if (Math.abs(lat) < 0.28) { rr = cMantle[0]; gg = cMantle[1]; bb = cMantle[2]; }
+          else { rr = cCrust[0]; gg = cCrust[1]; bb = cCrust[2]; }
+        } else if (style === 9) {
+          // Cryo-geyser plumes
+          const pl = Math.sin(rawLon * 8.0) * Math.cos(lat * 4.0);
+          const mix = pl > 0.55 ? 1.0 : 0.35;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        } else if (style === 10) {
+          // Spiral storm vortex
+          const sp = Math.sin(rawLon * 3.0 + lat * 6.0 + Math.hypot(rawLon, lat) * 4.0) * 0.5 + 0.5;
+          rr = cCrust[0] * (1 - sp) + cMain[0] * sp;
+          gg = cCrust[1] * (1 - sp) + cMain[1] * sp;
+          bb = cCrust[2] * (1 - sp) + cMain[2] * sp;
+        } else if (style === 11) {
+          // Honeycomb plains
+          const hc = Math.sin(rawLon * 9.0) * Math.sin(lat * 9.0);
+          const mix = hc > 0.2 ? 0.92 : hc < -0.2 ? 0.15 : 0.55;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
+        } else if (style === 12) {
+          // Twin equatorial rifts
+          const rift = Math.abs(Math.abs(lat) - 0.38) < 0.11;
+          rr = rift ? cMantle[0] : cMain[0] * 0.65 + cCrust[0] * 0.35;
+          gg = rift ? cMantle[1] : cMain[1] * 0.65 + cCrust[1] * 0.35;
+          bb = rift ? cMantle[2] : cMain[2] * 0.65 + cCrust[2] * 0.35;
+        } else if (style === 13) {
+          // Canyon web fracture network
+          const w1 = Math.abs(Math.sin(rawLon * 5.0 + lat * 4.0));
+          const w2 = Math.abs(Math.cos(rawLon * 4.0 - lat * 6.0));
+          const crack = w1 < 0.16 || w2 < 0.16;
+          rr = crack ? cMantle[0] : cMain[0];
+          gg = crack ? cMantle[1] : cMain[1];
+          bb = crack ? cMantle[2] : cMain[2];
+        } else if (style === 14) {
+          // Marbled flowing veins
+          const m = Math.sin(rawLon * 4.0 + Math.sin(lat * 6.0) * 1.4) * 0.5 + 0.5;
+          rr = cCrust[0] * (1 - m) + cMain[0] * m;
+          gg = cCrust[1] * (1 - m) + cMain[1] * m;
+          bb = cCrust[2] * (1 - m) + cMain[2] * m;
+        } else if (style === 15) {
+          // Dark maria with bright radial rays
+          const ray = Math.abs(Math.sin(Math.atan2(lat, wrapAngleDiff(rawLon, 0.3)) * 5.0));
+          const mix = ray > 0.86 ? 1.0 : 0.25;
+          rr = cMantle[0] * (1 - mix) + cMain[0] * mix;
+          gg = cMantle[1] * (1 - mix) + cMain[1] * mix;
+          bb = cMantle[2] * (1 - mix) + cMain[2] * mix;
         } else {
           const n = Math.sin(rawLon * 4.5 + lat * 3.8) * 0.5 + Math.cos(rawLon * 6.2 - lat * 5.1) * 0.5;
           const mix = n * 0.5 + 0.5;
@@ -2272,16 +2397,43 @@
     return tex;
   }
 
+  // 24 cohesive cosmic palettes x 16 distinct procedural geological structures = 384 unique moons (> 293 Solar System moons!)
   const MOON_PALETTES = [
-    [[148, 163, 184], [100, 116, 139], [51, 65, 85]],   // Slate grey cratered
-    [[214, 198, 168], [168, 146, 112], [92, 76, 54]],   // Warm dusty beige
-    [[186, 230, 253], [125, 211, 252], [30, 58, 138]],  // Icy pale blue
-    [[226, 178, 152], [176, 112, 82], [92, 48, 32]],    // Rusty ochre
-    [[216, 180, 254], [147, 51, 234], [59, 7, 100]],    // Lavender nitrogen ice
-    [[254, 240, 138], [202, 138, 4], [113, 63, 18]],    // Volcanic sulfur gold
-    [[167, 243, 208], [52, 211, 153], [6, 95, 70]],     // Seafoam frost
-    [[252, 205, 211], [225, 112, 132], [120, 42, 62]],  // Rose tholin
+    [[168, 178, 194], [116, 128, 148], [58, 70, 88]],    // 0 Cool slate
+    [[214, 198, 168], [168, 146, 112], [92, 76, 54]],    // 1 Dusty ochre
+    [[186, 230, 253], [125, 211, 252], [38, 72, 142]],   // 2 Glacier cyan
+    [[226, 178, 152], [176, 112, 82], [92, 48, 32]],     // 3 Terracotta rust
+    [[216, 180, 254], [147, 74, 214], [64, 22, 108]],    // 4 Lavender nitrogen
+    [[252, 232, 134], [202, 142, 28], [113, 68, 22]],    // 5 Sulfur amber
+    [[167, 243, 208], [64, 196, 148], [16, 95, 72]],     // 6 Seafoam frost
+    [[248, 196, 206], [208, 112, 132], [116, 44, 62]],   // 7 Rose tholin
+    [[196, 204, 180], [134, 146, 118], [68, 76, 58]],    // 8 Olive regolith
+    [[224, 228, 236], [156, 164, 180], [82, 88, 104]],   // 9 Pearl ash
+    [[234, 206, 176], [186, 136, 96], [104, 66, 42]],    // 10 Sandstone tan
+    [[168, 204, 236], [96, 142, 196], [36, 62, 112]],    // 11 Cobalt ice
+    [[212, 232, 196], [148, 182, 128], [72, 98, 60]],    // 12 Lichen frost
+    [[232, 194, 220], [174, 118, 158], [94, 52, 82]],    // 13 Mauve quartz
+    [[244, 214, 158], [194, 154, 88], [108, 78, 38]],    // 14 Honey basalt
+    [[180, 218, 224], [108, 158, 172], [44, 82, 96]],    // 15 Teal shale
+    [[204, 192, 182], [144, 128, 118], [74, 62, 56]],    // 16 Umber dust
+    [[198, 194, 234], [126, 122, 184], [58, 54, 104]],   // 17 Periwinkle ice
+    [[238, 188, 162], [188, 118, 86], [104, 54, 34]],    // 18 Copper canyon
+    [[202, 222, 216], [128, 162, 152], [54, 82, 74]],    // 19 Mint silicate
+    [[226, 212, 192], [166, 148, 126], [88, 74, 58]],    // 20 Limestone cream
+    [[188, 178, 212], [124, 112, 158], [60, 52, 86]],    // 21 Plum basalt
+    [[242, 224, 172], [188, 164, 102], [98, 82, 42]],    // 22 Brass dust
+    [[176, 198, 216], [106, 134, 162], [46, 66, 88]],    // 23 Steel frost
   ];
+  const MOON_STYLE_COUNT = 16;
+
+  function getUniqueMoonStyleAndPalette(body) {
+    const gIdx = body.globalMoonIdx != null ? body.globalMoonIdx : hash32(`mooncombo::${body.id}`);
+    const combo = (gIdx * 17 + 5) % (MOON_STYLE_COUNT * MOON_PALETTES.length);
+    return {
+      moonStyle: combo % MOON_STYLE_COUNT,
+      palIdx: Math.floor(combo / MOON_STYLE_COUNT) % MOON_PALETTES.length,
+    };
+  }
 
   function hexToRgb(hex, fallback) {
     if (!hex || typeof hex !== "string") return fallback;
@@ -2353,8 +2505,8 @@
       );
     }
 
-    const mh = hash32(`moonpal::${body.id}`);
-    const mPal = isMinorMoon ? MOON_PALETTES[mh % MOON_PALETTES.length] : null;
+    const uCombo = isMinorMoon ? getUniqueMoonStyleAndPalette(body) : { moonStyle: 0, palIdx: 0 };
+    const mPal = isMinorMoon ? MOON_PALETTES[uCombo.palIdx] : null;
     const entry = {
       canvas,
       ctx: gCtx,
@@ -2363,7 +2515,8 @@
       isMinorMoon,
       minorTex: null,
       phaseOff: isMinorMoon ? ((baseIdx * 7) & (MINOR_TEX_W - 1)) : 0,
-      moonStyle: isMinorMoon ? (mh % 4) : 0, // 0 cratered, 1 icy ridges, 2 banded/striped, 3 mottled volcanic
+      moonStyle: uCombo.moonStyle,
+      palIdx: uCombo.palIdx,
       phaseStep: -999999,
       features,
       colMain: mPal ? mPal[0] : hexToRgb(body.color, [203, 213, 225]),
@@ -2726,6 +2879,11 @@
     coordHash,
     evalMacroVein,
     buildCosmicVeinMapRect,
+    getBodyCoreRadius,
+    getCoreLayerSub,
+    getUniqueMoonStyleAndPalette,
+    MOON_PALETTES,
+    MOON_STYLE_COUNT,
     getBodyLayerColorLut,
     BODY_GLOBE_MAX_CACHE,
     getMergedTiers,

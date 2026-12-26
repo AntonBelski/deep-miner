@@ -420,36 +420,33 @@
       );
     });
 
-    [1, 5, 15, 35].forEach((cu, idx) => {
+    [5, 15, 30, 60].forEach((cu, idx) => {
       add(
-        `items_used_${cu}`,
+        `bestiary_blocks_${cu}`,
         "mastery",
         Math.min(4, idx + 1),
-        `Field Technician ×${cu}`,
-        `Use ${cu} consumable item${cu > 1 ? "s" : ""} underground.`,
+        `Block Archivist ×${cu}`,
+        `Catalog ${cu} distinct block types in the Bestiary.`,
         cu,
-        (s) => s.consumablesUsed || 0
+        (s) => Object.keys(s.blocksBestiary || {}).length
       );
     });
-    add("use_fuel_can", "mastery", 1, "Reserve Refuel", "Use a Reserve Fuel Can [1] underground.", 1, (s) => s.fuelCansUsed || 0);
-    add("use_repair_kit", "mastery", 2, "Emergency Patch", "Use Hull Nanobots [2] underground.", 1, (s) => s.repairKitsUsed || 0);
-    add("use_tnt", "mastery", 2, "Demolitionist", "Detonate Mining Dynamite [3].", 1, (s) => s.tntUsed || 0);
-    add("use_warp_item", "mastery", 3, "Phase Return", "Use a Surface Teleporter [4] item.", 1, (s) => s.warpItemsUsed || 0);
+    add("bestiary_100", "mastery", 5, "Universal Geologist", "Catalog 100 distinct block types across the Solar System.", 100, (s) => Object.keys(s.blocksBestiary || {}).length);
+    add("bestiary_ores_10", "mastery", 2, "Ore Cataloger", "Discover 10 mineral types in the Bestiary.", 10, (s) => Object.keys(s.blocksBestiary || {}).filter((k) => k.startsWith("mineral:")).length);
+    add("bestiary_ores_20", "mastery", 4, "Master Mineralogist", "Discover 20 mineral types in the Bestiary.", 20, (s) => Object.keys(s.blocksBestiary || {}).filter((k) => k.startsWith("mineral:")).length);
+    add("bestiary_strata_all", "mastery", 4, "Earth Strata Complete", "Log all 11 Earth rock layers in the Bestiary.", 11, (s) => Object.keys(s.blocksBestiary || {}).filter((k) => k.startsWith("earth_stratum:")).length);
+    add("bestiary_core_layers", "mastery", 5, "Core Specimen", "Log all 3 Earth Core layer blocks in the Bestiary.", 3, (s) => Object.keys(s.blocksBestiary || {}).filter((k) => k.startsWith("core:earth:")).length);
 
-    add("core_yellow", "mastery", 5, "Solar Shell Breacher", "Break the outer yellow shell of the 5×5 Planet Core.", 1, (_s, agg) => agg.coreYellow);
-    add("core_orange", "mastery", 5, "Magma Ring Piercer", "Break the middle orange ring of the 5×5 Planet Core.", 1, (_s, agg) => agg.coreOrange);
-    add("core_heart", "mastery", 6, "Core Breaker Supreme", "Shatter the blazing red center of the 5×5 Planet Core at 5,000m!", 1, (s) => (s.planetCoreBroken ? 1 : 0));
+    add("core_yellow", "mastery", 5, "Solar Shell Breacher", "Break the outer yellow shell of the circular Planet Core.", 1, (_s, agg) => agg.coreYellow);
+    add("core_orange", "mastery", 5, "Magma Ring Piercer", "Break the middle orange ring of the circular Planet Core.", 1, (_s, agg) => agg.coreOrange);
+    add("core_heart", "mastery", 6, "Core Breaker Supreme", "Shatter the blazing red center of the circular Planet Core at 5,000m!", 1, (s) => (s.planetCoreBroken ? 1 : 0));
     add("beyond_core", "mastery", 5, "Through the Core", "Push past 5,250m beyond the Black Obsidian core wall.", 5250, (s) => s.maxDepthM || 0);
     add("south_singularity", "mastery", 5, "Antipode Singularity", "Reach 6,000m inside the mirrored Southern hemisphere.", 6000, (s) => s.maxDepthM || 0);
     add("antipode_surface", "mastery", 6, "Antipode Surface", "Reach the 10,000m reversed Antipode sky surface!", 10000, (s) => s.maxDepthM || 0);
-    add("stocked_kit", "mastery", 3, "Prepared Explorer", "Carry at least 1 of every consumable item (Fuel, Repair, TNT, Warp).", 4, (s) => {
-      const c = s.consumables || {};
-      return (c.reserve_fuel > 0 ? 1 : 0) + (c.repair_kit > 0 ? 1 : 0) + (c.dynamite > 0 ? 1 : 0) + (c.teleporter > 0 ? 1 : 0);
-    });
     add("manual_save_first", "mastery", 1, "Logged Expedition", "Manually save your expedition into one of your 10 save slots.", 1, (s) => s.manualSavesCount || 0);
-    add("diff_easy_clear", "mastery", 2, "Easy Campaign Complete", "Clear Earth Core & Obsidian shell on Easy difficulty.", 1, (s) => (s.easyCompleted ? 1 : 0));
-    add("diff_medium_clear", "mastery", 3, "Medium Campaign Complete", "Reach 10,000m and achieve Levitation on Medium difficulty.", 1, (s) => (s.mediumCompleted ? 1 : 0));
-    add("diff_hard_clear", "mastery", 4, "Hard Campaign Complete", "Break The Moon's Core on Hard difficulty.", 1, (s) => (s.hardCompleted ? 1 : 0));
+    add("diff_easy_clear", "mastery", 2, "Easy Campaign Complete", "Conquer The Sun's Core on Easy difficulty.", 1, (s) => (s.easyCompleted ? 1 : 0));
+    add("diff_medium_clear", "mastery", 3, "Medium Campaign Complete", "Conquer The Sun's Core on Medium difficulty.", 1, (s) => (s.mediumCompleted ? 1 : 0));
+    add("diff_hard_clear", "mastery", 4, "Hard Campaign Complete", "Conquer The Sun's Core on Hard difficulty.", 1, (s) => (s.hardCompleted ? 1 : 0));
     add("diff_extreme_clear", "mastery", 5, "Extreme Campaign Complete", "Conquer The Sun's Core on Extreme difficulty.", 1, (s) => (s.extremeCompleted ? 1 : 0));
     add("diff_canonical_clear", "mastery", 6, "Canonical Legend", "Conquer The Sun's Core on Canonical difficulty.", 1, (s) => (s.canonicalCompleted ? 1 : 0));
 
@@ -460,7 +457,7 @@
   }
 
   const COOP_ACHIEVEMENTS = [
-    { id: "coop_join", cat: "coop", tier: 1, name: "Crew Assembled", desc: "Enter a 2-player Co-op Room.", target: 1, valFn: (s) => (s.isCoop ? 1 : 0) },
+    { id: "coop_join", cat: "coop", tier: 1, name: "Crew Assembled", desc: "Enter an online Co-op Room (2–6 players).", target: 1, valFn: (s) => (s.isCoop ? 1 : 0) },
     { id: "coop_dig_100", cat: "coop", tier: 1, name: "Partner Excavators", desc: "Dig 100 blocks inside a Co-op world.", target: 100, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },
     { id: "coop_dig_1000", cat: "coop", tier: 2, name: "Deep Duo", desc: "Dig 1,000 blocks inside a Co-op world.", target: 1000, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },
     { id: "coop_dig_5000", cat: "coop", tier: 4, name: "Twin Tunnelers", desc: "Dig 5,000 blocks inside a Co-op world.", target: 5000, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },

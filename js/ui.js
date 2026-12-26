@@ -8,6 +8,8 @@
   const Ach = window.MinerApp.Achievements;
   const Space = window.MinerApp.Space;
   const Coop = window.MinerApp.Coop;
+  const Icons = window.MinerApp.Icons;
+  const ico = (name, sz = 14) => (Icons && typeof Icons.icon === "function" ? Icons.icon(name, sz) : "");
 
   const {
     TILE_SIZE,
@@ -18,14 +20,16 @@
     TEST_DEFAULT_CASH,
     MINERALS,
     UPGRADE_TRACKS,
-    CONSUMABLES,
     MISSIONS,
     TELEPORT_GATES,
     CASH_DIGIT_COLORS,
     expandIntegerString,
     getCashGroupColor,
     DIFFICULTY_ORDER,
+    COOP_DIFFICULTY_ORDER,
     DIFFICULTIES,
+    getCoopStripCols,
+    getCoopOreMultiplier,
     MAX_SAVE_SLOTS,
     getStratumForRow,
     getUpgradeFamily,
@@ -60,7 +64,31 @@
   let tpWheelAccum = 0;
   let tpWheelLastSwitchAt = 0;
   let tpWheelLastEventAt = 0;
+  let tpSearchQuery = "";
+  let tpRepeatTimer = null;
+  let tpRepeatInterval = null;
+  let tpRepeatKey = null;
+  let bestiaryFilterCat = "all";
+  let bestiarySelectedKey = null;
   let lastSavedFlashAt = 0;
+
+  function hydrateIcons(root = document) {
+    if (!Icons || !root || !root.querySelectorAll) return;
+    root.querySelectorAll("[data-icon]").forEach((el) => {
+      const name = el.dataset.icon;
+      const sz = Number(el.dataset.size) || 14;
+      const svgHtml = Icons.icon(name, sz);
+      if (svgHtml) {
+        const tmp = svgHtml.replace(/^<span[^>]*>/, "").replace(/<\/span>$/, "");
+        el.innerHTML = tmp;
+      }
+    });
+  }
+  function clearTpRepeat() {
+    if (tpRepeatTimer) { clearTimeout(tpRepeatTimer); tpRepeatTimer = null; }
+    if (tpRepeatInterval) { clearInterval(tpRepeatInterval); tpRepeatInterval = null; }
+    tpRepeatKey = null;
+  }
 
   function formatColoredCashHtml(v) {
     const n = Number(v) || 0;
@@ -136,6 +164,10 @@
     heatFill: document.getElementById("heat-fill"),
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
+    bestiaryCount: document.getElementById("hud-bestiary-count"),
+    btnBestiary: document.getElementById("btn-bestiary"),
+    btnFullscreen: document.getElementById("btn-fullscreen"),
+    sideGuide: document.getElementById("side-controls-guide"),
     btnHudSave: document.getElementById("btn-hud-save"),
     btnHudAutoSave: document.getElementById("btn-hud-autosave"),
     btnHudSaveAs: document.getElementById("btn-hud-save-as"),
@@ -165,7 +197,6 @@
     shFastLand: document.getElementById("space-fast-land"),
     shRescue: document.getElementById("space-rescue"),
     spaceAlert: document.getElementById("space-alert-banner"),
-    qtys: CONSUMABLES.map((c) => document.getElementById(`qty-${c.id}`)),
   };
   const hudCache = {};
   function clearHudCache() {
@@ -308,16 +339,16 @@
       fmZoomPlanetBtn?.classList.toggle("hidden", !isSpaceMap);
       fmZoomSpaceBtn?.classList.toggle("hidden", !isSpaceMap);
       if (isSpaceMap) {
-        fullmapTitle.textContent = "🗺️ PLANET & SPACE MAP · [WHEEL / + / −] Zoom · [WASD / DRAG] Pan";
-        fmJumpCoreBtn.textContent = "🎯 Center";
+        fullmapTitle.innerHTML = `${ico("globe", 14)} PLANET &amp; SPACE MAP · [WHEEL / + / -] Zoom · [WASD / DRAG] Pan`;
+        fmJumpCoreBtn.innerHTML = `${ico("center", 13)} Center`;
         fmJumpCoreBtn.title = "Center on Rig / Planet";
       } else {
         const b = game.getMapBounds();
         const visMaxM = (b.maxVisibleRow + 1) * METERS_PER_ROW;
         const scope = `VISIBLE ${b.visR0 * METERS_PER_ROW}m – ${visMaxM.toLocaleString()}m`;
-        fullmapTitle.textContent = `🗺️ ${scope} · [W/S / ↑↓ / WHEEL] Pan`;
+        fullmapTitle.innerHTML = `${ico("map", 14)} ${scope} · [W/S / UP/DN / WHEEL] Pan`;
         const coreVisible = b.visR0 <= C.CORE_CENTER.row - 2 && b.maxVisibleRow >= C.CORE_CENTER.row - 2;
-        fmJumpCoreBtn.textContent = coreVisible ? "🔥 Core" : "⬇️ Deepest";
+        fmJumpCoreBtn.innerHTML = coreVisible ? `${ico("flame", 13)} Core` : `${ico("arrowDown", 13)} Deepest`;
         fmJumpCoreBtn.title = coreVisible ? "Jump to Planet Core (End)" : "Jump to Deepest Visible Point (End)";
       }
       const rect = fullmapBar.getBoundingClientRect();
@@ -474,14 +505,35 @@
       }
     }
 
-    for (let i = 0; i < CONSUMABLES.length; i++) {
-      const qEl = HUD.qtys[i];
-      if (!qEl) continue;
-      const val = String(st.consumables[CONSUMABLES[i].id] || 0);
-      const qKey = `q_${i}`;
-      if (hudCache[qKey] !== val) {
-        hudCache[qKey] = val;
-        qEl.textContent = val;
+    if (HUD.bestiaryCount) {
+      const bCnt = String(Object.keys(st.blocksBestiary || {}).length);
+      if (hudCache.bestiaryCnt !== bCnt) {
+        hudCache.bestiaryCnt = bCnt;
+        HUD.bestiaryCount.textContent = bCnt;
+      }
+    }
+
+    if (HUD.sideGuide) {
+      const sg = game.sideGuideState;
+      const showSg = !!(sg && sg.active && !sg.dismissed && !game.paused && !game.fullMapOpen && !game.flight.active);
+      HUD.sideGuide.classList.toggle("hidden", !showSg);
+      if (showSg) {
+        const q = sg.quad || "bottom";
+        let sgHtml = "";
+        if (q === "left") {
+          sgHtml = `<strong>ROTATED CONTROLS (WEST)</strong><br/>Press <kbd>W</kbd>/<kbd>S</kbd> to walk along surface · Press <kbd>D</kbd> to dig inward<br/><span style="color:#94a3b8;">Keep holding the same key across corners to run non-stop!</span>`;
+        } else if (q === "right") {
+          sgHtml = `<strong>ROTATED CONTROLS (EAST)</strong><br/>Press <kbd>W</kbd>/<kbd>S</kbd> to walk along surface · Press <kbd>A</kbd> to dig inward<br/><span style="color:#94a3b8;">Keep holding the same key across corners to run non-stop!</span>`;
+        } else {
+          sgHtml = `<strong>ROTATED CONTROLS (SOUTH)</strong><br/>Press <kbd>A</kbd>/<kbd>D</kbd> to walk along surface · Press <kbd>W</kbd> to dig inward<br/><span style="color:#94a3b8;">Controls rotate to match the ground on all 4 sides.</span>`;
+        }
+        if (sg.primaryPressed && sg.fadeTimer > 0) {
+          sgHtml += `<div style="color:#4ade80;margin-top:4px;font-size:10px;">Got it! Hiding in ${Math.ceil(sg.fadeTimer)}s...</div>`;
+        }
+        if (hudCache.sgHtml !== sgHtml) {
+          hudCache.sgHtml = sgHtml;
+          HUD.sideGuide.innerHTML = sgHtml;
+        }
       }
     }
 
@@ -507,7 +559,7 @@
         const altM = game.flight.active ? game.formatSpaceDist(Math.max(0, gInfo.nearestSurfaceDist)) : "Surface";
         const spd = game.flight.active ? Math.hypot(game.flight.vx, game.flight.vy) : 0;
         const gravG = game.flight.active ? (gInfo.gMag / Space.GRAVITY_UNIT) : body.g0;
-        HUD.shBody.textContent = `🪐 ${body.name}`;
+        HUD.shBody.innerHTML = `${ico("planet", 12)} ${body.name}`;
         HUD.shAlt.textContent = game.flight.active ? `Alt: ${altM}` : `Grav: ${body.g0}g`;
         HUD.shSpd.textContent = `Spd: ${spd.toFixed(1)} blk/s`;
         HUD.shGrav.textContent = `Pull: ${gravG.toFixed(2)}g`;
@@ -536,9 +588,9 @@
         }
         let alertTxt = "";
         if (game.flight.active && game.flight.coronaWarn && !(stats.solarShield && stats.solarHull)) {
-          alertTxt = "🔥 LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD & SOLAR FRAME OR RETREAT!";
+          alertTxt = "LETHAL SOLAR CORONA! NEED HELIOS CORONA SHIELD & SOLAR FRAME OR RETREAT!";
         } else if (game.flight.active && game.flight.crashWarn) {
-          alertTxt = `⚠️ APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
+          alertTxt = `APPROACHING ${game.flight.crashWarn.bodyName.toUpperCase()} AT ${game.flight.crashWarn.speed.toFixed(1)} blk/s — HOLD [SPACE] TO RETRO-BRAKE (< 8.5)!`;
         }
         HUD.spaceAlert.classList.toggle("hidden", !alertTxt);
         if (alertTxt) HUD.spaceAlert.textContent = alertTxt;
@@ -548,14 +600,14 @@
     if (HUD.btnHudSave) {
       const justSaved = Date.now() - lastSavedFlashAt < 2000;
       const dirty = !!game.saveDirty;
-      const txt = justSaved
-        ? "✅ SAVED"
+      const html = justSaved
+        ? `${ico("check", 12)} SAVED`
         : IS_TEST_MODE
-          ? "🧪 TEST SAVE"
-          : dirty ? "💾 SAVE*" : "💾 SAVE";
-      if (hudCache.btnHudSave !== txt) {
-        hudCache.btnHudSave = txt;
-        HUD.btnHudSave.textContent = txt;
+          ? `${ico("save", 12)} TEST SAVE`
+          : dirty ? `${ico("save", 12)} SAVE*` : `${ico("save", 12)} SAVE`;
+      if (hudCache.btnHudSave !== html) {
+        hudCache.btnHudSave = html;
+        HUD.btnHudSave.innerHTML = html;
       }
       HUD.btnHudSave.title = "Save to active slot now";
       HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !IS_TEST_MODE);
@@ -565,10 +617,10 @@
     if (HUD.btnHudAutoSave) {
       const locked = !!(game.isCanonicalIronman && game.isCanonicalIronman());
       const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
-      const aTxt = locked ? "🔒 AUTO: ON" : autoOn ? "⏱️ AUTO: ON" : "⏱️ AUTO: OFF";
-      if (hudCache.btnHudAutoSave !== aTxt) {
-        hudCache.btnHudAutoSave = aTxt;
-        HUD.btnHudAutoSave.textContent = aTxt;
+      const aHtml = locked ? `${ico("lock", 12)} AUTO: ON` : autoOn ? `${ico("autosave", 12)} AUTO: ON` : `${ico("autosave", 12)} AUTO: OFF`;
+      if (hudCache.btnHudAutoSave !== aHtml) {
+        hudCache.btnHudAutoSave = aHtml;
+        HUD.btnHudAutoSave.innerHTML = aHtml;
       }
       HUD.btnHudAutoSave.title = locked
         ? "Canonical Ironman: Auto-Save (1s) cannot be disabled!"
@@ -593,13 +645,20 @@
       const inCoop = !!st.isCoop;
       HUD.coopPill.classList.toggle("hidden", !inCoop);
       if (inCoop && HUD.coopPartnerTxt) {
-        const pt = game.coopPartner;
-        const pTxt = pt
-          ? `${pt.online ? "🟢" : "⚪"} ${pt.nickname || "Partner"}${pt.online && pt.bodyId ? ` (${pt.bodyId})` : ""}`
-          : "🟡 Waiting for Partner...";
-        if (hudCache.coopTxt !== pTxt) {
-          hudCache.coopTxt = pTxt;
-          HUD.coopPartnerTxt.textContent = pTxt;
+        const players = game.coopPlayers ? Array.from(game.coopPlayers.values()) : [];
+        const onlinePlayers = players.filter((p) => p && p.online);
+        let pHtml = `<span style="display:inline-block;width:7px;height:7px;background:#facc15;margin-right:4px;"></span>Waiting...`;
+        if (onlinePlayers.length === 1) {
+          const pt = onlinePlayers[0];
+          pHtml = `<span style="display:inline-block;width:7px;height:7px;background:#4ade80;margin-right:4px;"></span>${pt.nickname || "Partner"}${pt.bodyId ? ` (${pt.bodyId})` : ""}`;
+        } else if (onlinePlayers.length > 1) {
+          pHtml = `<span style="display:inline-block;width:7px;height:7px;background:#4ade80;margin-right:4px;"></span>${onlinePlayers.length + 1}/${st.coopMaxPlayers || onlinePlayers.length + 1} online`;
+        } else if (players.length > 0) {
+          pHtml = `<span style="display:inline-block;width:7px;height:7px;background:#94a3b8;margin-right:4px;"></span>${players[0].nickname || "Partner"} (offline)`;
+        }
+        if (hudCache.coopTxt !== pHtml) {
+          hudCache.coopTxt = pHtml;
+          HUD.coopPartnerTxt.innerHTML = pHtml;
         }
       }
     }
@@ -648,12 +707,12 @@
       if (game.state.currentBodyId !== "earth") {
         const isCosmicUnder = !!(b.gateId && b.gateId.startsWith("cosmic:") && !b.gateId.includes("_surf_"));
         const destHint = isCosmicUnder ? `${game.getActiveBody().name} Surface Gate` : "Earth Surface";
-        el.textContent = `🌀 [E / ENTER] ${b.label} — Fast Travel Network (ENTER → ${destHint})`;
+        el.innerHTML = `${ico("portal", 13)} [E / ENTER] ${b.label} — Fast Travel Network (ENTER -> ${destHint})`;
         el.classList.remove("hidden");
         return;
       }
       if (game.player.row >= 0) {
-        el.textContent = `🌀 [E / ENTER] ${b.label} — Warp to Upper Top Base (0m)`;
+        el.innerHTML = `${ico("portal", 13)} [E / ENTER] ${b.label} — Warp to Upper Top Base (0m)`;
         el.classList.remove("hidden");
         return;
       }
@@ -664,17 +723,17 @@
         .sort((a, b) => (b.coreDepthM - a.coreDepthM) || (a.index - b.index));
       let hint = "Fast Travel Network (0 Underground Gates Found)";
       if (underground.length === 1) {
-        hint = `Instant Warp → ${underground[0].name}`;
+        hint = `Instant Warp -> ${underground[0].name}`;
       } else if (underground.length >= 2) {
-        hint = `Warp Hub (ENTER → Deepest: ${underground[0].name})`;
+        hint = `Warp Hub (ENTER -> Deepest: ${underground[0].name})`;
       } else if (moonGate) {
-        hint = `Warp Hub (ENTER → ${moonGate.name})`;
+        hint = `Warp Hub (ENTER -> ${moonGate.name})`;
       }
-      el.textContent = `🌀 [E / ENTER] ${b.label} — ${hint}`;
+      el.innerHTML = `${ico("portal", 13)} [E / ENTER] ${b.label} — ${hint}`;
       el.classList.remove("hidden");
       return;
     }
-    el.textContent = `🏢 [E / ENTER] ${b.label} — ${b.subtitle || b.short}`;
+    el.innerHTML = `${ico("pickaxe", 13)} [E / ENTER] ${b.label} — ${b.subtitle || b.short}`;
     el.classList.remove("hidden");
   }
 
@@ -730,10 +789,20 @@
     const st = game.state;
     if (st.cargo.length === 0) return false;
     let totalVal = 0;
+    const grouped = {};
     for (let i = 0; i < st.cargo.length; i++) {
       const it = st.cargo[i];
       totalVal += it.value;
       st.mineralsSold[it.id] = (st.mineralsSold[it.id] || 0) + 1;
+      if (!grouped[it.id]) {
+        grouped[it.id] = { id: it.id, name: it.name, value: it.value, color: it.color, count: 0, total: 0 };
+      }
+      grouped[it.id].count++;
+      grouped[it.id].total += it.value;
+    }
+    const sortedGroups = Object.values(grouped).sort((a, b) => a.value - b.value || a.name.localeCompare(b.name));
+    if (typeof game.queueSoldOreFloatTexts === "function") {
+      game.queueSoldOreFloatTexts(sortedGroups);
     }
     st.money += totalVal;
     st.totalEarned += totalVal;
@@ -808,12 +877,14 @@
       tpMapViewMode = "gates";
       tpMapBodyId = game.getActiveBody().id;
       tpMapHoverId = null;
+      tpSearchQuery = "";
     }
+    clearTpRepeat();
     game.paused = true;
     game.modalOpen = true;
     game.keys = {};
     game.clearPathState();
-    bldCard.classList.toggle("wide-ach", id === "achievements" || (id === "teleport" && !!game.state.spaceUnlocked));
+    bldCard.classList.toggle("wide-ach", id === "achievements" || id === "bestiary" || (id === "teleport" && !!game.state.spaceUnlocked));
     bldCard.classList.toggle("wide-hq", id === "hq" || id === "saves");
     bldCard.classList.toggle("wide-smelter", id === "sell");
     buildingModal.classList.remove("hidden");
@@ -826,6 +897,7 @@
       cancelAnimationFrame(tpMapRafId);
       tpMapRafId = null;
     }
+    clearTpRepeat();
     currentBuildingId = null;
     buildingModal.classList.remove("hidden");
     buildingModal.classList.add("hidden");
@@ -847,7 +919,7 @@
     const stats = game.getStats();
 
     if (currentBuildingId === "fuel") {
-      bldTitle.textContent = "⛽ FUEL STATION";
+      bldTitle.innerHTML = `${ico("fuel", 16)} FUEL STATION`;
       const missing = Math.max(0, stats.maxFuel - st.fuel);
       const fullCost = Math.ceil(missing * FUEL_PRICE_PER_LITER);
       const can10 = Math.min(missing, 10);
@@ -860,7 +932,7 @@
       const spRow = st.spaceUnlocked && stats.maxSpaceFuel > 0
         ? `<div class="row-card" style="border-color:#00e5a0;">
             <div class="row-card-info">
-              <h4>🚀 Space Fuel Reserve: ${formatGaugeNum(st.spaceFuel || 0, 0)} / ${formatGaugeNum(stats.maxSpaceFuel, 0)} sF</h4>
+              <h4>${ico("rocket", 13)} Space Fuel Reserve: ${formatGaugeNum(st.spaceFuel || 0, 0)} / ${formatGaugeNum(stats.maxSpaceFuel, 0)} sF</h4>
               <p>Propellant Price: $${SPACE_FUEL_PRICE_PER_UNIT} per unit · Refilled on <strong>ENTER</strong></p>
             </div>
             <button class="cta-btn action-cash-btn space-border" id="act-spfuel-full" ${spMissing < 0.1 || st.money < spMinCost ? "disabled" : ""}><div>FILL SPACE${spEnterBadge}</div><div class="cash-price-line">${formatColoredCashHtml(spCost)}</div></button>
@@ -898,7 +970,7 @@
       const bFull = document.getElementById("act-fuel-full");
       if (bFull) bFull.onclick = () => performRefuelAction();
     } else if (currentBuildingId === "sell") {
-      bldTitle.textContent = "🔥 ORE SMELTER & PROCESSING";
+      bldTitle.innerHTML = `${ico("smelter", 16)} ORE SMELTER &amp; PROCESSING`;
       const grouped = {};
       let totalVal = 0;
       for (let i = 0; i < st.cargo.length; i++) {
@@ -918,7 +990,7 @@
             <h4>Cargo Bay: ${game.getCargoUsedSlots()} / ${stats.maxCargo} slots (${st.cargo.length} ores)</h4>
             <p>Total Shipment Value: <strong>${formatColoredCashHtml(totalVal)}</strong> · Press <strong>ENTER</strong> to sell</p>
           </div>
-          <button class="cta-btn action-cash-btn" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}><div>💰 SELL ALL [ENTER]</div><div class="cash-price-line">${formatColoredCashHtml(totalVal)}</div></button>
+          <button class="cta-btn action-cash-btn" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}><div>${ico("coin", 12)} SELL ALL [ENTER]</div><div class="cash-price-line">${formatColoredCashHtml(totalVal)}</div></button>
         </div>
         ${
           list.length === 0
@@ -941,50 +1013,35 @@
       const sellBtn = document.getElementById("act-sell-all");
       if (sellBtn) sellBtn.onclick = () => performSellAll();
     } else if (currentBuildingId === "shop") {
-      bldTitle.textContent = "🛠️ UPGRADE GARAGE & GEAR";
-      bldBody.innerHTML = `
-        <div class="tab-strip">
-          <button class="tab-btn ${activeShopTab === "upgrades" ? "active" : ""}" id="tab-upg">⚙️ RIG UPGRADES</button>
-          <button class="tab-btn ${activeShopTab === "items" ? "active" : ""}" id="tab-items">🧨 CONSUMABLE GEAR</button>
-        </div>
-        <div id="shop-list" style="display:flex;flex-direction:column;gap:8px;"></div>
-      `;
-      document.getElementById("tab-upg").onclick = () => {
-        activeShopTab = "upgrades";
-        renderBuildingModal();
-      };
-      document.getElementById("tab-items").onclick = () => {
-        activeShopTab = "items";
-        renderBuildingModal();
-      };
-
+      bldTitle.innerHTML = `${ico("wrench", 16)} UPGRADE GARAGE`;
+      bldBody.innerHTML = `<div id="shop-list" style="display:flex;flex-direction:column;gap:8px;"></div>`;
       const listEl = document.getElementById("shop-list");
-      if (activeShopTab === "upgrades") {
+      {
         const tracks = Object.values(UPGRADE_TRACKS).slice();
         if (st.spaceUnlocked && Space) {
           tracks.push({
             id: "walleFlight",
             name: "WALL-E Extinguisher Flight",
-            icon: "🧯",
+            icon: "rocket",
             desc: "Installs pressurized CO₂ flight thrusters [SPACE] and unlocks Space Engine & Space Fuel Tank.",
           });
           if ((st.upgrades.walleFlight || 0) >= 1) {
             tracks.push({
               id: "spaceEngine",
               name: "Space Engine",
-              icon: "🔥",
+              icon: "flame",
               desc: "Increases orbital thrust acceleration (how fast speed builds when holding [SPACE]).",
             });
             tracks.push({
               id: "spaceFuel",
               name: "Space Fuel Tank",
-              icon: "🚀",
+              icon: "fuel",
               desc: "Increases total [SPACE] thruster burn duration for orbital voyages.",
             });
             tracks.push({
               id: "spaceWarp",
               name: "Warp Drive",
-              icon: "🌀",
+              icon: "warp",
               desc: "Compresses interplanetary coast time ([ / ] in flight) so every campaign hop stays under 3 min.",
             });
           }
@@ -1058,7 +1115,8 @@
               tr.id === "mapZoom"
                 ? `<br/><span style="color:#38bdf8">Extra Radius: +${cur.pad || 0} blk${next ? ` → +${next.pad || 0} blk` : " (MAX)"} · Cycle with [Z]</span>`
                 : "";
-            const titleLvTxt = tr.id === "tpScanner" ? `${tr.icon} ${tr.name} — ${cur.name}` : `${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})`;
+            const trIco = ico(tr.icon || "settings", 14);
+            const titleLvTxt = tr.id === "tpScanner" ? `${trIco} ${tr.name} — ${cur.name}` : `${trIco} ${tr.name} — Lv.${lv} (${cur.name})`;
             const nextCost = next ? game.getAdjustedUpgradeCost(next.cost) : 0;
 
             return `
@@ -1096,6 +1154,8 @@
               sound.playDenied();
               return;
             }
+            const oldFam = game.getFamilyDef(tid, lv);
+            const newFam = game.getFamilyDef(tid, lv + 1);
             st.money -= nextCost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
@@ -1103,6 +1163,14 @@
             if (tid === "spaceFuel") st.spaceFuel = next.maxSpaceFuel;
             if (tid === "hull") st.hull = next.maxHull;
             game.invalidateStats();
+            if (typeof game.spawnRichFloatText === "function") {
+              game.spawnRichFloatText([
+                { text: `${tr.name} `, color: "#f8fafc" },
+                { text: `Lv.${lv}`, color: oldFam.color || "#94a3b8" },
+                { text: " -> ", color: "#fde047" },
+                { text: `Lv.${lv + 1} (${next.name})`, color: newFam.color || "#4ade80" },
+              ], 2.5, true);
+            }
             sound.playUpgrade();
             game.checkAchievements(false);
             refreshHUD();
@@ -1111,40 +1179,9 @@
             wakeLoop();
           };
         });
-      } else {
-        listEl.innerHTML = CONSUMABLES.map((c) => {
-          const owned = st.consumables[c.id] || 0;
-          return `
-            <div class="row-card">
-              <div class="row-card-info">
-                <h4>${c.icon} ${c.name} <span style="color:#facc15">(Owned: ${owned})</span></h4>
-                <p>[Key ${c.key}] ${c.desc}</p>
-              </div>
-              <button class="cta-btn primary" data-buy-item="${c.id}" ${st.money < c.cost ? "disabled" : ""}>BUY $${c.cost.toLocaleString()}</button>
-            </div>
-          `;
-        }).join("");
-
-        listEl.querySelectorAll("[data-buy-item]").forEach((btn) => {
-          btn.onclick = () => {
-            const cid = btn.dataset.buyItem;
-            const c = CONSUMABLES.find((x) => x.id === cid);
-            if (!c || st.money < c.cost) {
-              sound.playDenied();
-              return;
-            }
-            st.money -= c.cost;
-            st.consumables[cid] = (st.consumables[cid] || 0) + 1;
-            game.checkAchievements(false);
-            game.markSaveDirty();
-            sound.playCash();
-            refreshHUD();
-            renderBuildingModal();
-          };
-        });
       }
     } else if (currentBuildingId === "repair") {
-      bldTitle.textContent = "🔧 HULL REPAIR BAY";
+      bldTitle.innerHTML = `${ico("wrench", 16)} HULL REPAIR BAY`;
       const missing = Math.max(0, stats.maxHull - st.hull);
       const cost = Math.ceil(missing * REPAIR_PRICE_PER_HP);
       bldBody.innerHTML = `
@@ -1159,7 +1196,7 @@
       const rBtn = document.getElementById("act-repair-full");
       if (rBtn) rBtn.onclick = () => performRepairAction();
     } else if (currentBuildingId === "hq") {
-      bldTitle.textContent = "⚙️ SETTINGS, MINING HQ & SAVES";
+      bldTitle.innerHTML = `${ico("settings", 16)} SETTINGS, MINING HQ &amp; SAVES`;
       const drillLv = st.upgrades.drill || 0;
       const lastTimeStr = game.lastSavedTime
         ? new Date(game.lastSavedTime).toLocaleTimeString()
@@ -1170,17 +1207,19 @@
       const saveKb = Math.max(1, Math.round(game.lastSaveBytes / 1024));
       const volPct = Math.round(sound.volume * 100);
       const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
+      const isFs = !!(document.fullscreenElement);
 
       bldBody.innerHTML = `
         <div class="save-box" style="border-color:#38bdf8;">
           <div class="row-card-info">
-            <h4>🔊 Audio, Sound &amp; Save Settings</h4>
-            <p>Adjust relaxing mining music, sound effects, master volume, and optional 1-second auto-save.</p>
+            <h4>${ico("audioOn", 13)} Audio, Display &amp; Save Settings</h4>
+            <p>Adjust relaxing mining music, sound effects, fullscreen mode, master volume, and optional 1-second auto-save.</p>
           </div>
           <div class="settings-audio-row">
-            <button class="cta-btn" id="set-btn-music">${sound.musicEnabled ? "🎵 Music: ON" : "🎵 Music: OFF"}</button>
-            <button class="cta-btn" id="set-btn-mute">${sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON"}</button>
-            <button class="cta-btn${autoOn ? " primary" : ""}" id="set-btn-autosave">⏱️ Auto-Save (1s): ${autoOn ? "ON" : "OFF"}</button>
+            <button class="cta-btn" id="set-btn-music">${ico("music", 12)} ${sound.musicEnabled ? "Music: ON" : "Music: OFF"}</button>
+            <button class="cta-btn" id="set-btn-mute">${ico(sound.muted ? "audioOff" : "audioOn", 12)} ${sound.muted ? "Sound: MUTED" : "Sound: ON"}</button>
+            <button class="cta-btn${autoOn ? " primary" : ""}" id="set-btn-autosave">${ico("autosave", 12)} Auto-Save (1s): ${autoOn ? "ON" : "OFF"}</button>
+            <button class="cta-btn" id="set-btn-fullscreen">${ico(isFs ? "exitFullscreen" : "fullscreen", 12)} ${isFs ? "Exit Fullscreen" : "Fullscreen"}</button>
             <label class="settings-audio-vol" for="set-vol-slider">
               <span>Volume</span>
               <input type="range" id="set-vol-slider" min="0" max="100" value="${volPct}" />
@@ -1191,43 +1230,44 @@
 
         <div class="row-card"${st.planetCoreBroken ? ' style="border-color:#eab308;"' : ""}>
           <div class="row-card-info">
-            <h4>Expedition Stats${st.planetCoreBroken ? ' · <span style="color:#fde047">🏆 CORE CONQUERED</span>' : ""}</h4>
+            <h4>Expedition Stats${st.planetCoreBroken ? ` · <span style="color:#fde047">${ico("trophy", 12)} CORE CONQUERED</span>` : ""}</h4>
             <p>Max Depth: ${st.maxDepthM}m · Blocks Dug: ${st.blocksDug.toLocaleString()} · Lifetime Earned: $${st.totalEarned.toLocaleString()} · Rescues: ${st.deaths}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="cta-btn primary" id="act-open-ach">🏆 ${game.achUnlockedCount}/1000</button>
-            <button class="cta-btn" id="act-save-now">💾 SAVE NOW</button>
-            <button class="cta-btn" id="act-reset-mine" style="border-color:#ef4444;color:#fca5a5;">🔄 NEW MINE</button>
+            <button class="cta-btn primary" id="act-open-ach">${ico("trophy", 12)} ${game.achUnlockedCount}/1000</button>
+            <button class="cta-btn" id="act-save-now">${ico("save", 12)} SAVE NOW</button>
+            <button class="cta-btn" id="act-new-game" style="border-color:#38bdf8;color:#7dd3fc;">${ico("newGame", 12)} NEW GAME</button>
+            <button class="cta-btn" id="act-reset-mine" style="border-color:#ef4444;color:#fca5a5;">${ico("refresh", 12)} RESET MINE</button>
           </div>
         </div>
 
         <div class="save-box">
           <div class="row-card-info">
-            <h4>💾 Backup, Export &amp; Import (${IS_TEST_MODE ? `TEST MODE — Isolated · Save: ~${saveKb} KB` : `Manual Save Only · Save: ${saveKb} KB · Last: ${lastTimeStr}`})</h4>
+            <h4>${ico("save", 13)} Backup, Export &amp; Import (${IS_TEST_MODE ? `TEST MODE — Isolated · Save: ~${saveKb} KB` : `Save: ${saveKb} KB · Last: ${lastTimeStr}`})</h4>
             <p>Back up your mine locally as JSON or paste a backup anytime so progress is never lost.</p>
           </div>
           <div class="save-actions-row">
-            <button class="cta-btn" id="act-copy-save">📋 COPY SAVE</button>
-            <button class="cta-btn" id="act-export-save">⬇️ EXPORT .JSON</button>
-            <button class="cta-btn" id="act-import-file-btn">📂 LOAD .JSON FILE</button>
+            <button class="cta-btn" id="act-copy-save">${ico("copy", 12)} COPY SAVE</button>
+            <button class="cta-btn" id="act-export-save">${ico("download", 12)} EXPORT .JSON</button>
+            <button class="cta-btn" id="act-import-file-btn">${ico("slots", 12)} LOAD .JSON FILE</button>
             <input type="file" id="import-save-file" accept=".json,application/json" class="hidden" />
           </div>
           <textarea id="import-save-text" class="save-textarea" placeholder="Paste exported Deep Miner JSON save here to restore..."></textarea>
           <div class="save-actions-row">
-            <button class="cta-btn primary" id="act-import-paste">⬆️ IMPORT PASTED SAVE</button>
+            <button class="cta-btn primary" id="act-import-paste">${ico("upload", 12)} IMPORT PASTED SAVE</button>
           </div>
         </div>
 
         <div class="save-box">
           <div class="row-card-info">
-            <h4>☁️ Cloud Save &amp; Load (${st.cloudSaveCode ? `Code: <strong style="color:#facc15">${st.cloudSaveCode}</strong>` : "No code yet"})</h4>
+            <h4>${ico("cloud", 13)} Cloud Save &amp; Load (${st.cloudSaveCode ? `Code: <strong style="color:#facc15">${st.cloudSaveCode}</strong>` : "No code yet"})</h4>
             <p>Sync your Deep Miner progress to Cloudflare KV using a shareable recovery code.</p>
           </div>
           <div class="save-actions-row">
-            <button class="cta-btn primary" id="act-cloud-save">☁️ SAVE TO CLOUD</button>
-            ${st.cloudSaveCode ? `<button class="cta-btn" id="act-cloud-copy">📋 COPY CODE</button>` : ""}
+            <button class="cta-btn primary" id="act-cloud-save">${ico("cloud", 12)} SAVE TO CLOUD</button>
+            ${st.cloudSaveCode ? `<button class="cta-btn" id="act-cloud-copy">${ico("copy", 12)} COPY CODE</button>` : ""}
             <input type="text" id="cloud-code-input" class="save-input" placeholder="XXXX-XXXX" maxlength="9" value="${st.cloudSaveCode || ""}" />
-            <button class="cta-btn" id="act-cloud-load">☁️ LOAD CODE</button>
+            <button class="cta-btn" id="act-cloud-load">${ico("download", 12)} LOAD CODE</button>
           </div>
         </div>
 
@@ -1258,7 +1298,7 @@
           return `
             <div class="row-card" style="opacity:${done ? "0.7" : "1"}">
               <div class="row-card-info">
-                <h4>${done ? "✅" : "🎯"} ${m.name}</h4>
+                <h4>${ico(done ? "check" : "star", 12)} ${m.name}</h4>
                 <p>${m.desc}</p>
               </div>
               <strong style="color:${done ? "#4ade80" : "#facc15"}">${done ? "DONE" : `+$${m.reward.toLocaleString()}`}</strong>
@@ -1274,13 +1314,20 @@
       setMusicBtn.onclick = () => {
         sound.unlock();
         sound.setMusicEnabled(!sound.musicEnabled);
-        setMusicBtn.textContent = sound.musicEnabled ? "🎵 Music: ON" : "🎵 Music: OFF";
+        setMusicBtn.innerHTML = `${ico("music", 12)} ${sound.musicEnabled ? "Music: ON" : "Music: OFF"}`;
       };
       setMuteBtn.onclick = () => {
         sound.unlock();
         sound.setMuted(!sound.muted);
-        setMuteBtn.textContent = sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON";
+        setMuteBtn.innerHTML = `${ico(sound.muted ? "audioOff" : "audioOn", 12)} ${sound.muted ? "Sound: MUTED" : "Sound: ON"}`;
       };
+      const setFsBtn = document.getElementById("set-btn-fullscreen");
+      if (setFsBtn) {
+        setFsBtn.onclick = () => {
+          toggleFullscreenMode();
+          setTimeout(() => { if (setFsBtn.isConnected) renderBuildingModal(); }, 100);
+        };
+      }
       const setAutoSaveBtn = document.getElementById("set-btn-autosave");
       if (setAutoSaveBtn) {
         setAutoSaveBtn.onclick = () => {
@@ -1288,7 +1335,7 @@
           const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
           refreshHUD();
           renderBuildingModal();
-          showToast(next ? "Auto-Save Enabled" : "Auto-Save Disabled", next ? "Your active slot now saves automatically every 1 second!" : "Manual save only — click 💾 SAVE anytime.", next ? "good" : "info");
+          showToast(next ? "Auto-Save Enabled" : "Auto-Save Disabled", next ? "Your active slot now saves automatically every 1 second!" : "Manual save only — click SAVE anytime.", next ? "good" : "info");
         };
       }
       setVolSlider.oninput = (e) => {
@@ -1299,6 +1346,15 @@
       };
 
       document.getElementById("act-open-ach").onclick = () => openBuilding("achievements");
+      const hqNewGameBtn = document.getElementById("act-new-game");
+      if (hqNewGameBtn) {
+        hqNewGameBtn.onclick = () => {
+          closeBuildingModal();
+          game.paused = true;
+          welcomeModal.classList.remove("hidden");
+          if (typeof renderNewSoloPanel === "function") renderNewSoloPanel();
+        };
+      }
 
       document.getElementById("act-save-now").onclick = () => {
         if (IS_TEST_MODE) {
@@ -1318,19 +1374,19 @@
       resetBtn.onclick = () => {
         if (!IS_TEST_MODE && !hqResetArmed) {
           hqResetArmed = true;
-          resetBtn.textContent = "⚠️ CONFIRM WIPE?";
+          resetBtn.innerHTML = `${ico("warning", 12)} CONFIRM WIPE?`;
           resetBtn.classList.add("confirm-wipe");
           clearTimeout(hqResetTimer);
           hqResetTimer = setTimeout(() => {
             hqResetArmed = false;
-            resetBtn.textContent = "🔄 NEW MINE";
+            resetBtn.innerHTML = `${ico("refresh", 12)} RESET MINE`;
             resetBtn.classList.remove("confirm-wipe");
           }, 4000);
           return;
         }
         clearTimeout(hqResetTimer);
         hqResetArmed = false;
-        resetBtn.textContent = "🔄 NEW MINE";
+        resetBtn.innerHTML = `${ico("refresh", 12)} RESET MINE`;
         resetBtn.classList.remove("confirm-wipe");
         if (!IS_TEST_MODE) {
           localStorage.removeItem(C.SAVE_KEY);
@@ -1558,8 +1614,11 @@
           })
           .sort(sortVisualTopBottom);
 
-        const planetBodiesList = [inspectedParent, ...pageMoons];
-        const activeList = tpMapViewMode === "planet" ? planetBodiesList : tpMapViewMode === "system" ? discoveredPlanets : gateOthers;
+        const q = tpSearchQuery.trim().toLowerCase();
+        const filteredMoons = q ? pageMoons.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) : pageMoons;
+        const filteredPlanets = q ? discoveredPlanets.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) : discoveredPlanets;
+        const planetBodiesList = q ? [inspectedParent, ...filteredMoons].filter((b, i) => i > 0 || b.name.toLowerCase().includes(q)) : [inspectedParent, ...pageMoons];
+        const activeList = tpMapViewMode === "planet" ? planetBodiesList : tpMapViewMode === "system" ? filteredPlanets : gateOthers;
         tpCurrentList = activeList;
 
         let defaultIdx = 0;
@@ -1581,34 +1640,33 @@
         if (tpSelectedIdx < 0 || tpSelectedIdx >= activeList.length) tpSelectedIdx = defaultIdx;
 
         if (tpMapViewMode === "planet") {
-          bldTitle.textContent = `🪐 ${inspectedParent.name.toUpperCase()} & MOONS TELEPORT MAP`;
+          bldTitle.innerHTML = `${ico("moon", 16)} ${inspectedParent.name.toUpperCase()} &amp; MOONS TELEPORT MAP`;
         } else if (tpMapViewMode === "system") {
-          bldTitle.textContent = `🌌 SOLAR SYSTEM TELEPORT NETWORK`;
+          bldTitle.innerHTML = `${ico("globe", 16)} SOLAR SYSTEM TELEPORT NETWORK`;
         } else {
-          bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : inspectedBody.name.toUpperCase()}`;
+          bldTitle.innerHTML = `${ico("portal", 16)} TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : inspectedBody.name.toUpperCase()}`;
         }
 
-        let toolbarButtonsHtml = "";
+        const safeSearchVal = tpSearchQuery.replace(/"/g, "&quot;");
+        const navBarHtml = `
+          <div class="tp-nav-bar">
+            <button type="button" class="cta-btn${tpMapViewMode === "system" ? " primary" : ""}" id="tp-nav-system" ${canZoomOutToSystem ? "" : "disabled"}>${ico("globe", 12)} Solar System</button>
+            <button type="button" class="cta-btn${tpMapViewMode === "planet" ? " primary" : ""}" id="tp-nav-moons" ${canZoomOutToPlanet ? "" : "disabled"}>${ico("moon", 12)} ${inspectedParent.name}: Moons</button>
+            <button type="button" class="cta-btn${tpMapViewMode === "gates" ? " primary" : ""}" id="tp-nav-planet">${ico("planet", 12)} ${inspectedBody.name}</button>
+            <input type="text" id="tp-search-input" class="tp-search-input" placeholder="${tpMapViewMode === "system" ? "Search planets..." : tpMapViewMode === "planet" ? "Search moons..." : "Search (zoom out)"}" value="${safeSearchVal}" ${tpMapViewMode === "gates" ? "disabled" : ""} />
+          </div>
+        `;
         let toolbarTitle = "";
         let toolbarHint = "";
         if (tpMapViewMode === "gates") {
-          toolbarTitle = `🪐 ${inspectedBody.name.toUpperCase()} TELEPORT MAP`;
-          toolbarHint = "Only discovered gates shown · Flickering = YOU · W/S/A/D moves visually";
-          if (canZoomOutToPlanet) {
-            toolbarButtonsHtml = `<button class="cta-btn" id="tp-view-zoom-out">🪐 Zoom Out: Planet</button>`;
-          } else if (canZoomOutToSystem) {
-            toolbarButtonsHtml = `<button class="cta-btn" id="tp-view-zoom-out">🌌 Zoom Out: Solar System</button>`;
-          }
+          toolbarTitle = `${inspectedBody.name.toUpperCase()} TELEPORT MAP`;
+          toolbarHint = "Discovered gates · Flickering = YOU · W/S/A/D loops visually";
         } else if (tpMapViewMode === "planet") {
-          toolbarTitle = `🪐 ${inspectedParent.name.toUpperCase()} SYSTEM (${discoveredMoons.length} / ${totalMoonsCount} Moons)`;
-          toolbarHint = "All moons on one screen — hover or navigate to magnify · Click to open gates";
-          toolbarButtonsHtml =
-            `<button class="cta-btn primary" id="tp-view-back">🔭 Back to ${inspectedBody.name}</button>` +
-            (canZoomOutToSystem ? `<button class="cta-btn" id="tp-view-zoom-out">🌌 Zoom Out: Solar System</button>` : "");
+          toolbarTitle = `${inspectedParent.name.toUpperCase()} SYSTEM (${discoveredMoons.length} / ${totalMoonsCount} Moons)`;
+          toolbarHint = q ? `Showing ${activeList.length} matching "${tpSearchQuery}"` : "All moons on one screen — hover or search";
         } else {
-          toolbarTitle = `🌌 SOLAR SYSTEM OVERVIEW (${discoveredPlanets.length} Planets)`;
-          toolbarHint = "Click a discovered planet to open its system or warp";
-          toolbarButtonsHtml = `<button class="cta-btn primary" id="tp-view-back">🪐 Back to ${inspectedParent.name}</button>`;
+          toolbarTitle = `SOLAR SYSTEM OVERVIEW (${discoveredPlanets.length} Planets)`;
+          toolbarHint = q ? `Showing ${activeList.length} matching "${tpSearchQuery}"` : "Click a planet to inspect or warp";
         }
 
         const inspectedBodyMaxDepthM = Math.round((inspectedBody.id === "earth" ? Space.EARTH_R : inspectedBody.radius) * METERS_PER_ROW);
@@ -1633,8 +1691,8 @@
                   const isSel = idx === tpSelectedIdx;
                   const curWarpIdx = isHere ? -1 : warpIdx++;
                   const keyBadge = isSel ? " [ENTER]" : curWarpIdx >= 0 && curWarpIdx < 4 ? ` [${curWarpIdx + 1}]` : "";
-                  const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">★ DEFAULT</span>` : "";
-                  const youTag = isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : "";
+                  const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">[DEFAULT]</span>` : "";
+                  const youTag = isHere ? ` <span style="color:#22d3ee;font-size:11px;">[YOU]</span>` : "";
                   const coreDist = Math.max(0, inspectedBodyMaxDepthM - (d.coreDepthM || 0));
                   const subline = d.isSpaceGate
                     ? `Interplanetary Surface Teleport Pad`
@@ -1642,7 +1700,7 @@
                   return `
                     <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                       <div class="row-card-info">
-                        <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSpaceGate ? "🌙" : d.isSurface ? "🏔️" : "🌀"} ${d.name}${youTag}${defaultTag}</h4>
+                        <h4><span class="tp-cursor">${isSel ? "> " : ""}</span>${ico(d.isSpaceGate ? "moon" : d.isSurface ? "top" : "portal", 12)} ${d.name}${youTag}${defaultTag}</h4>
                         <p>${subline}</p>
                       </div>
                       ${isHere ? `<button class="cta-btn" disabled>HERE</button>` : `<button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>`}
@@ -1651,60 +1709,65 @@
                 })
                 .join("");
         } else if (tpMapViewMode === "planet") {
-          listHtml = planetBodiesList
-            .map((b, idx) => {
-              const isSel = idx === tpSelectedIdx;
-              const isHere = b.id === activeBody.id;
-              const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
-              const role = b.parentId ? "Moon" : "Planet";
-              const keyBadge = isSel ? " [ENTER]" : "";
-              const moonsBadge = !b.parentId ? ` · Moons: ${totalMoonsCount}` : "";
-              return `
-                <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
-                  <div class="row-card-info">
-                    <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${b.parentId ? "🌙" : "🪐"} ${b.name} (${role})${isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : ""}</h4>
-                    <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Radius: ${Math.round(b.radius).toLocaleString()} blks${moonsBadge}</p>
-                  </div>
-                  <div style="display:flex;gap:8px;">
-                    <button class="cta-btn" data-tp-open-body="${b.id}">OPEN GATES</button>
-                    ${isHere ? "" : `<button class="cta-btn primary" data-tp-dest="${destId}">WARP${keyBadge}</button>`}
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
+          listHtml = planetBodiesList.length === 0
+            ? `<div class="row-card"><div class="row-card-info"><h4>No matching moons for "${tpSearchQuery}"</h4><p>Clear or change the search text above.</p></div></div>`
+            : planetBodiesList
+                .map((b, idx) => {
+                  const isSel = idx === tpSelectedIdx;
+                  const isHere = b.id === activeBody.id;
+                  const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
+                  const role = b.parentId ? "Moon" : "Planet";
+                  const keyBadge = isSel ? " [ENTER]" : "";
+                  const moonsBadge = !b.parentId ? ` · Moons: ${totalMoonsCount}` : "";
+                  return `
+                    <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
+                      <div class="row-card-info">
+                        <h4><span class="tp-cursor">${isSel ? "> " : ""}</span>${ico(b.parentId ? "moon" : "planet", 12)} ${b.name} (${role})${isHere ? ` <span style="color:#22d3ee;font-size:11px;">[YOU]</span>` : ""}</h4>
+                        <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Radius: ${Math.round(b.radius).toLocaleString()} blks${moonsBadge}</p>
+                      </div>
+                      <div style="display:flex;gap:8px;">
+                        <button class="cta-btn" data-tp-open-body="${b.id}">OPEN GATES</button>
+                        ${isHere ? "" : `<button class="cta-btn primary" data-tp-dest="${destId}">WARP${keyBadge}</button>`}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("");
         } else {
-          listHtml = discoveredPlanets
-            .map((b, idx) => {
-              const isSel = idx === tpSelectedIdx;
-              const isHere = b.id === activeBody.id || activeBody.parentId === b.id;
-              const moonCount = Space.SOLAR_BODIES.filter((m) => m.parentId === b.id && discoveredBodySet.has(m.id)).length;
-              const planetTotalMoons = (Space.MOONS_BY_PARENT && Space.MOONS_BY_PARENT[b.id] ? Space.MOONS_BY_PARENT[b.id].length : 0);
-              const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
-              const keyBadge = isSel ? " [ENTER]" : "";
-              return `
-                <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
-                  <div class="row-card-info">
-                    <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>🪐 ${b.name}${isHere ? ` <span style="color:#22d3ee;font-size:11px;">● YOU</span>` : ""}</h4>
-                    <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Moons: ${moonCount} / ${planetTotalMoons}</p>
-                  </div>
-                  <div style="display:flex;gap:8px;">
-                    <button class="cta-btn" data-tp-open-planet="${b.id}">OPEN</button>
-                    ${b.id === activeBody.id ? "" : `<button class="cta-btn primary" data-tp-dest="${destId}">WARP${keyBadge}</button>`}
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
+          listHtml = filteredPlanets.length === 0
+            ? `<div class="row-card"><div class="row-card-info"><h4>No matching planets for "${tpSearchQuery}"</h4><p>Clear or change the search text above.</p></div></div>`
+            : filteredPlanets
+                .map((b, idx) => {
+                  const isSel = idx === tpSelectedIdx;
+                  const isHere = b.id === activeBody.id || activeBody.parentId === b.id;
+                  const moonCount = Space.SOLAR_BODIES.filter((m) => m.parentId === b.id && discoveredBodySet.has(m.id)).length;
+                  const planetTotalMoons = (Space.MOONS_BY_PARENT && Space.MOONS_BY_PARENT[b.id] ? Space.MOONS_BY_PARENT[b.id].length : 0);
+                  const destId = b.id === "earth" ? "surface" : `body:${b.id}`;
+                  const keyBadge = isSel ? " [ENTER]" : "";
+                  return `
+                    <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}" data-tp-body="${b.id}">
+                      <div class="row-card-info">
+                        <h4><span class="tp-cursor">${isSel ? "> " : ""}</span>${ico("planet", 12)} ${b.name}${isHere ? ` <span style="color:#22d3ee;font-size:11px;">[YOU]</span>` : ""}</h4>
+                        <p>Gravity: <strong>${Number(b.g0).toFixed(3)}g</strong> · Moons: ${moonCount} / ${planetTotalMoons}</p>
+                      </div>
+                      <div style="display:flex;gap:8px;">
+                        <button class="cta-btn" data-tp-open-planet="${b.id}">OPEN</button>
+                        ${b.id === activeBody.id ? "" : `<button class="cta-btn primary" data-tp-dest="${destId}">WARP${keyBadge}</button>`}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("");
         }
 
+        const wasSearchFocused = !!(document.activeElement && document.activeElement.id === "tp-search-input");
         bldBody.innerHTML = `
-          <div class="tp-map-toolbar">
+          ${navBarHtml}
+          <div class="tp-map-toolbar" style="margin-bottom:6px;">
             <div>
               <strong style="color:#e879f9;">${toolbarTitle}</strong>
               <span style="color:#94a3b8;font-size:11px;margin-left:8px;">${toolbarHint}</span>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">${toolbarButtonsHtml}</div>
           </div>
           <div class="tp-map-wrap">
             <canvas id="tp-visual-canvas" width="660" height="300"></canvas>
@@ -1713,29 +1776,48 @@
           <div class="tp-dest-scroll">${listHtml}</div>
         `;
 
-        const zoomOutBtn = document.getElementById("tp-view-zoom-out");
-        if (zoomOutBtn) {
-          zoomOutBtn.onclick = () => {
+        const navSysBtn = document.getElementById("tp-nav-system");
+        if (navSysBtn) {
+          navSysBtn.onclick = () => {
+            if (!canZoomOutToSystem) return;
             sound.playUiZoom?.(true);
+            tpSearchQuery = "";
             tpSelectedIdx = -1;
-            if (tpMapViewMode === "gates") {
-              tpMapViewMode = canZoomOutToPlanet ? "planet" : "system";
-            } else if (tpMapViewMode === "planet" && canZoomOutToSystem) {
-              tpMapViewMode = "system";
-            }
+            tpMapViewMode = "system";
             renderBuildingModal();
           };
         }
-        const backBtn = document.getElementById("tp-view-back");
-        if (backBtn) {
-          backBtn.onclick = () => {
-            sound.playUiZoom?.(false);
+        const navMoonsBtn = document.getElementById("tp-nav-moons");
+        if (navMoonsBtn) {
+          navMoonsBtn.onclick = () => {
+            if (!canZoomOutToPlanet) return;
+            sound.playUiZoom?.(tpMapViewMode === "gates");
+            tpSearchQuery = "";
             tpSelectedIdx = -1;
-            if (tpMapViewMode === "system") {
-              tpMapViewMode = canZoomOutToPlanet ? "planet" : "gates";
-            } else {
-              tpMapViewMode = "gates";
-            }
+            tpMapViewMode = "planet";
+            renderBuildingModal();
+          };
+        }
+        const navPlanetBtn = document.getElementById("tp-nav-planet");
+        if (navPlanetBtn) {
+          navPlanetBtn.onclick = () => {
+            sound.playUiZoom?.(false);
+            tpSearchQuery = "";
+            tpSelectedIdx = -1;
+            tpMapViewMode = "gates";
+            renderBuildingModal();
+          };
+        }
+        const tpSearchInput = document.getElementById("tp-search-input");
+        if (tpSearchInput) {
+          if (wasSearchFocused && !tpSearchInput.disabled && typeof tpSearchInput.focus === "function") {
+            tpSearchInput.focus();
+            const len = tpSearchInput.value.length;
+            try { tpSearchInput.setSelectionRange(len, len); } catch {}
+          }
+          tpSearchInput.oninput = (e) => {
+            tpSearchQuery = String(e.target.value || "");
+            tpSelectedIdx = 0;
             renderBuildingModal();
           };
         }
@@ -1983,9 +2065,12 @@
             const selectedDest = gateOthers[tpSelectedIdx] || null;
             let curPos = null;
             let selPos = null;
+            // Item #26: Align N/S axis gates straight vertically (nx=cx) and W/E axis gates straight horizontally (ny=cy)!
             const nodePts = bodyNodes.map((n) => {
-              const nx = cx + ((n.col - bCenterC) / Math.max(1, solidR)) * R;
-              const ny = cy + ((n.row - bCenterR) / Math.max(1, solidR)) * R;
+              const isVertAxis = n.isSpaceGate || n.axis === "north" || n.axis === "south" || Math.abs(n.col - bCenterC) <= 60;
+              const isHorizAxis = !n.isSpaceGate && (n.axis === "west" || n.axis === "east" || Math.abs(n.row - bCenterR) <= 60);
+              const nx = isVertAxis ? cx : cx + ((n.col - bCenterC) / Math.max(1, solidR)) * R;
+              const ny = isHorizAxis ? cy : cy + ((n.row - bCenterR) / Math.max(1, solidR)) * R;
               if (n.id === curId) curPos = { x: nx, y: ny };
               if (selectedDest && n.id === selectedDest.id) selPos = { x: nx, y: ny };
               return { n, x: nx, y: ny };
@@ -2177,7 +2262,7 @@
           .sort((a, b) => ((a.isSpaceGate ? -1 : 0) - (b.isSpaceGate ? -1 : 0)) || (a.row - b.row) || (a.col - b.col));
         tpCurrentList = others;
         tpCurrentCenter = { col: C.CORE_CENTER.col, row: C.CORE_CENTER.row };
-        bldTitle.textContent = `🌀 TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
+        bldTitle.innerHTML = `${ico("portal", 16)} TELEPORT NETWORK — ${curNode ? curNode.name.toUpperCase() : "HUB"}`;
 
         let defaultIdx = 0;
         if (curId === "surface") {
@@ -2198,7 +2283,7 @@
           ? `<div class="row-card">
                <div class="row-card-info">
                  <h4>No Underground Gates Discovered Yet</h4>
-                 <p>Symmetric Teleport Gates are hidden every <strong>~1,000m</strong> across both halves of the planet (~1,000m–~4,000m, Core at <strong>~5,000m</strong>, and mirrored South ~6,000m–~9,000m). Buy <strong>🌀 Teleport Locator</strong> in Upgrade Garage to point toward the closest gate on your map edge.</p>
+                 <p>Symmetric Teleport Gates are hidden every <strong>~1,000m</strong> across both halves of the planet (~1,000m–~4,000m, Core at <strong>~5,000m</strong>, and mirrored South ~6,000m–~9,000m). Buy <strong>Teleport Locator</strong> in Upgrade Garage to point toward the closest gate on your map edge.</p>
                </div>
              </div>`
           : others
@@ -2206,11 +2291,11 @@
                 const distM = d.isSurface ? game.getDepthMeters() : Math.round(Math.hypot(d.col - pc, d.row - pr) * METERS_PER_ROW);
                 const isSel = idx === tpSelectedIdx;
                 const keyBadge = isSel ? " [ENTER]" : idx < 4 ? ` [${idx + 1}]` : "";
-                const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">★ DEFAULT</span>` : "";
+                const defaultTag = idx === defaultIdx ? ` <span style="color:#e879f9;font-size:11px;">[DEFAULT]</span>` : "";
                 return `
                   <div class="row-card tp-dest-card${isSel ? " tp-selected" : ""}" data-tp-idx="${idx}">
                     <div class="row-card-info">
-                      <h4><span class="tp-cursor">${isSel ? "▶ " : ""}</span>${d.isSurface ? "🏔️" : "🌀"} ${d.name}${defaultTag}</h4>
+                      <h4><span class="tp-cursor">${isSel ? "> " : ""}</span>${ico(d.isSurface ? "top" : "portal", 12)} ${d.name}${defaultTag}</h4>
                       <p>Depth: <strong>${d.depthM.toLocaleString()}m</strong> (Core dist: ${(5000 - (d.coreDepthM || 0)).toLocaleString()}m) · Distance from you: ${distM.toLocaleString()}m</p>
                     </div>
                     <button class="cta-btn primary" data-tp-dest="${d.id}">WARP${keyBadge}</button>
@@ -2272,12 +2357,97 @@
           refreshHUD();
         };
       });
+    } else if (currentBuildingId === "bestiary") {
+      // Item #17: Block Bestiary square grid covering ALL Solar System blocks (? until dug!)
+      const bestiaryMap = st.blocksBestiary || {};
+      const entries = [];
+      MINERALS.forEach((m) => entries.push({ key: `ore:${m.id}`, cat: "earth_ores", name: m.name, color: m.color, desc: `Earth Ore · Min Drill Lv.${m.minDrillLv} · Base $${(game.getAdjustedOreValue(m.value)).toLocaleString()}` }));
+      if (Space) {
+        Space.SPACE_MINERALS.forEach((m) => entries.push({ key: `ore:${m.id}`, cat: "cosmic_ores", name: m.name, color: m.color, desc: `${m.body.toUpperCase()} Ore · Min Drill Lv.${m.minDrillLv} · ${m.slots || 1} slots` }));
+        if (Space.EXCLUSIVE_MOON_ORES) {
+          Space.EXCLUSIVE_MOON_ORES.forEach((m) => entries.push({ key: `ore:${m.id}`, cat: "cosmic_ores", name: m.name, color: m.color, desc: `Exclusive Moon Relic-Gem · Min Drill Lv.${m.minDrillLv}` }));
+        }
+      }
+      C.STRATA.forEach((s) => entries.push({ key: `stratum:${s.id}`, cat: "earth_rock", name: s.name, color: s.fill, desc: `Earth Stratum (${s.rowStart * 5}m – ${s.rowEnd * 5}m) · Min Drill Lv.${s.minDrillLv}` }));
+      entries.push({ key: "rock:boulder", cat: "earth_rock", name: "Hard Rock Boulder", color: "#64748b", desc: "Tough underground rock obstacle · Requires Drill Lv.3+" });
+      if (Space) {
+        Space.SOLAR_BODIES.filter((b) => b.id !== "earth" && !b.parentId || b.id === "moon").forEach((b) => {
+          const bands = b.id === "sun" ? 7 : (b.id === "jupiter" || b.id === "saturn") ? 5 : (b.id === "uranus" || b.id === "neptune") ? 4 : b.id === "moon" ? 6 : 3;
+          for (let li = 0; li < bands; li++) {
+            const lInfo = Space.getBodyLayerInfo(b, Math.min(0.95, li / Math.max(1, bands)), game.world.seed);
+            entries.push({ key: `body:${b.id}:L${li}`, cat: "cosmic_rock", name: `${b.name} Layer ${li + 1}`, color: lInfo.color || b.color, desc: `${b.name} rock stratum #${li + 1}` });
+          }
+        });
+      }
+      entries.push({ key: "core:1", cat: "special", name: "Outer Core (Yellow)", color: "#fde047", desc: "Outer planetary core layer." });
+      entries.push({ key: "core:2", cat: "special", name: "Inner Core (Orange)", color: "#ff7300", desc: "Super-dense inner core layer." });
+      entries.push({ key: "core:3", cat: "special", name: "Core Heart (Crimson)", color: "#ff0022", desc: "Central singularity core block." });
+      C.RELICS.forEach((r) => entries.push({ key: `relic:${r.id}`, cat: "special", name: r.name, color: r.color, desc: `Ancient Relic · Bonus $${r.value.toLocaleString()}` }));
+      entries.push({ key: "hazard:gas", cat: "special", name: "Gas Pocket", color: "#84cc16", desc: "Explosive subterranean pocket." });
+      entries.push({ key: "hazard:lava", cat: "special", name: "Magma Pocket", color: "#f97316", desc: "Volatile molten hazard." });
+
+      const foundCount = entries.filter((e) => (bestiaryMap[e.key] || 0) > 0).length;
+      bldTitle.innerHTML = `${ico("bestiary", 16)} BLOCK BESTIARY (${foundCount} / ${entries.length})`;
+      const filtered = bestiaryFilterCat === "all" ? entries : entries.filter((e) => e.cat === bestiaryFilterCat);
+      if (!bestiarySelectedKey || !filtered.some((e) => e.key === bestiarySelectedKey)) {
+        bestiarySelectedKey = filtered[0]?.key || null;
+      }
+      const cats = [
+        ["all", "All"],
+        ["earth_ores", "Earth Ores"],
+        ["cosmic_ores", "Cosmic Ores"],
+        ["earth_rock", "Earth Strata"],
+        ["cosmic_rock", "Cosmic Rock"],
+        ["special", "Cores / Relics"],
+      ];
+      bldBody.innerHTML = `
+        <div class="bestiary-filters">
+          ${cats.map(([id, lbl]) => `<button type="button" class="tab-btn${bestiaryFilterCat === id ? " active" : ""}" data-bcat="${id}">${lbl}</button>`).join("")}
+        </div>
+        <div class="bestiary-grid" id="bestiary-grid">
+          ${filtered.map((e) => {
+            const cnt = bestiaryMap[e.key] || 0;
+            const found = cnt > 0;
+            const sel = e.key === bestiarySelectedKey ? " selected" : "";
+            return `<button type="button" class="bestiary-cell${found ? " found" : ""}${sel}" data-bkey="${e.key}" title="${found ? e.name : "Undiscovered"}">
+              ${found ? `<span class="bestiary-swatch" style="background:${e.color};"></span><span class="bestiary-count">${formatGaugeNum(cnt, 0)}</span>` : "?"}
+            </button>`;
+          }).join("")}
+        </div>
+        <div class="bestiary-detail" id="bestiary-detail"></div>
+      `;
+      const updateBestiaryDetail = (k) => {
+        const det = document.getElementById("bestiary-detail");
+        if (!det) return;
+        const item = entries.find((x) => x.key === k);
+        if (!item) { det.textContent = "Select a block square to inspect."; return; }
+        const cnt = bestiaryMap[item.key] || 0;
+        if (cnt <= 0) {
+          det.innerHTML = `<strong>??? Undiscovered Block</strong><div style="color:#94a3b8;font-size:11px;">Mine this block underground to reveal its appearance, details, and total dug.</div>`;
+        } else {
+          det.innerHTML = `<strong><span class="ore-swatch" style="background:${item.color};"></span>${item.name}</strong> · <span style="color:#fde047;">Dug: ${cnt.toLocaleString()}</span><div style="color:#cbd5e1;font-size:11px;margin-top:2px;">${item.desc}</div>`;
+        }
+      };
+      updateBestiaryDetail(bestiarySelectedKey);
+      bldBody.querySelectorAll("[data-bcat]").forEach((btn) => {
+        btn.onclick = () => { bestiaryFilterCat = btn.dataset.bcat; renderBuildingModal(); };
+      });
+      bldBody.querySelectorAll("[data-bkey]").forEach((btn) => {
+        const pick = () => {
+          bestiarySelectedKey = btn.dataset.bkey;
+          bldBody.querySelectorAll(".bestiary-cell.selected").forEach((el) => el.classList.remove("selected"));
+          btn.classList.add("selected");
+          updateBestiaryDetail(bestiarySelectedKey);
+        };
+        btn.onclick = pick;
+        btn.onmouseover = pick;
+      });
     } else if (currentBuildingId === "achievements") {
       game.checkAchievements(true);
       const counts = Ach.getCombinedCounts ? Ach.getCombinedCounts(st, game.achBits) : { unlocked: game.achUnlockedCount, total: Ach.ACHIEVEMENTS.length };
       const totalAch = counts.total;
       const doneAch = counts.unlocked;
-      bldTitle.textContent = `🏆 ACHIEVEMENTS (${doneAch} / ${totalAch})`;
+      bldTitle.innerHTML = `${ico("trophy", 16)} ACHIEVEMENTS (${doneAch} / ${totalAch})`;
 
       const agg = Ach.computeAggregates(st);
       const spaceVis = st.spaceUnlocked && Space ? Space.getVisibleSpaceAchievements(st) : [];
@@ -2398,7 +2568,7 @@
               <strong style="color:${done ? ti.text : "#f8fafc"}">#${idx + 1} · ${a.name}</strong>
               <span class="ach-tier-badge" style="color:${ti.text};border-color:${ti.color};margin-left:6px;">${ti.name}</span>
             </div>
-            <span style="font-size:12px;font-weight:900;color:${done ? "#4ade80" : "#94a3b8"}">${done ? "✅ COMPLETED" : `🔒 ${prog.cur.toLocaleString()} / ${prog.target.toLocaleString()}`}</span>
+            <span style="font-size:12px;font-weight:900;color:${done ? "#4ade80" : "#94a3b8"}">${done ? `${ico("check", 12)} COMPLETED` : `${ico("lock", 12)} ${prog.cur.toLocaleString()} / ${prog.target.toLocaleString()}`}</span>
           </div>
           <div class="ach-detail-desc">${a.desc}</div>
         `;
@@ -2435,7 +2605,7 @@
     } else if (currentBuildingId === "saves") {
       // Item #13: Clean normal-game Save Slots menu (no header count row, no auto-save toggle; click row to select & edit inline!)
       const isIronman = !!(game.isCanonicalIronman && game.isCanonicalIronman());
-      bldTitle.textContent = isIronman ? "📁 SAVE SLOTS (IRONMAN LOCKED)" : "📁 SAVE SLOTS";
+      bldTitle.innerHTML = isIronman ? `${ico("slots", 16)} SAVE SLOTS (IRONMAN LOCKED)` : `${ico("slots", 16)} SAVE SLOTS`;
       const slots = game.getSaveSlotsIndex();
       const activeIdx = game.getActiveSlotIndex();
       if (selectedSaveSlot === null || selectedSaveSlot < 0 || selectedSaveSlot >= MAX_SAVE_SLOTS) {
@@ -2465,9 +2635,9 @@
         const controlsHtml = isSelected
           ? `<div class="save-slot-edit-bar">
                <input type="text" id="selected-slot-name" class="save-input" maxlength="32" value="${editNameVal}" placeholder="Save name..." />
-               <button class="cta-btn${isEmpty ? " primary" : ""}" id="sel-slot-save" data-slot-save="${i}" ${slotLocked ? "disabled" : ""}>${slotLocked ? "🔒 Locked (Canonical)" : isActive ? "💾 Overwrite" : "💾 Save"}</button>
-               ${!isEmpty ? `<button class="cta-btn primary" id="sel-slot-load" data-slot-load="${i}">▶ Load</button>` : ""}
-               ${!isEmpty ? `<button class="cta-btn" id="sel-slot-del" data-slot-del="${i}" style="border-color:#ef4444;color:#fca5a5;" title="Delete">🗑️ Delete</button>` : ""}
+               <button class="cta-btn${isEmpty ? " primary" : ""}" id="sel-slot-save" data-slot-save="${i}" ${slotLocked ? "disabled" : ""}>${slotLocked ? `${ico("lock", 12)} Locked (Canonical)` : isActive ? `${ico("save", 12)} Overwrite` : `${ico("save", 12)} Save`}</button>
+               ${!isEmpty ? `<button class="cta-btn primary" id="sel-slot-load" data-slot-load="${i}">${ico("play", 12)} Load</button>` : ""}
+               ${!isEmpty ? `<button class="cta-btn" id="sel-slot-del" data-slot-del="${i}" style="border-color:#ef4444;color:#fca5a5;" title="Delete">${ico("trash", 12)} Delete</button>` : ""}
              </div>`
           : "";
         return `<div class="save-slot-card${isActive ? " active" : ""}${!isEmpty && slot.isCoop ? " coop" : ""}${isSelected ? " selected" : ""}" data-select-slot="${i}">${headHtml}${controlsHtml}</div>`;
@@ -2539,7 +2709,7 @@
           if (selDelBtn.dataset.armed !== "1") {
             selDelBtn.dataset.armed = "1";
             selDelBtn.textContent = "Confirm?";
-            setTimeout(() => { if (selDelBtn.isConnected) { selDelBtn.dataset.armed = "0"; selDelBtn.textContent = "🗑️ Delete"; } }, 3500);
+            setTimeout(() => { if (selDelBtn.isConnected) { selDelBtn.dataset.armed = "0"; selDelBtn.innerHTML = `${ico("trash", 12)} Delete`; } }, 3500);
             return;
           }
           game.deleteSlot(i);
@@ -2552,6 +2722,7 @@
     }
   }
 
+  // Items #26 & #29: Visual wrap-around navigation across ALL Teleport modal views (gates, planet, system)
   function navigateTeleport2D(dir) {
     const list = tpCurrentList;
     if (!Array.isArray(list) || list.length === 0) return;
@@ -2562,8 +2733,8 @@
     const cur = list[tpSelectedIdx] || list[0];
     const bc = tpCurrentCenter.col;
     const br = tpCurrentCenter.row;
-    const isVert = (n) => n.isSpaceGate || Math.abs(n.col - bc) <= 60;
-    const isHoriz = (n) => !n.isSpaceGate && Math.abs(n.col - bc) > 60;
+    const isVert = (n) => n.isSpaceGate || n.axis === "north" || n.axis === "south" || Math.abs(n.col - bc) <= 60;
+    const isHoriz = (n) => !n.isSpaceGate && (n.axis === "west" || n.axis === "east" || Math.abs(n.col - bc) > 60);
     const isCenter = (n) => !n.isSpaceGate && Math.abs(n.col - bc) <= 60 && Math.abs(n.row - br) <= 60;
 
     let target = null;
@@ -2579,22 +2750,26 @@
         target = dir === "up" ? vertList[0] : vertList[vertList.length - 1];
       } else {
         const vi = vertList.findIndex((n) => n.id === cur.id);
+        const safeVi = vi < 0 ? 0 : vi;
         const nextVi = dir === "up"
-          ? (vi - 1 + vertList.length) % vertList.length
-          : (vi + 1) % vertList.length;
+          ? (safeVi - 1 + vertList.length) % vertList.length
+          : (safeVi + 1) % vertList.length;
         target = vertList[nextVi];
       }
     } else {
       const horizAll = list.filter((n) => isHoriz(n) || isCenter(n)).sort((a, b) => (a.col - b.col) || (a.row - b.row));
-      const onlyHoriz = list.filter(isHoriz);
-      if (onlyHoriz.length === 0) return;
+      if (horizAll.length <= 1) {
+        stepTeleportSelection(dir === "left" ? -1 : 1);
+        return;
+      }
       if (isVert(cur) && !isCenter(cur)) {
         target = dir === "left" ? horizAll[0] : horizAll[horizAll.length - 1];
       } else {
         const hi = horizAll.findIndex((n) => n.id === cur.id);
+        const safeHi = hi < 0 ? 0 : hi;
         const nextHi = dir === "left"
-          ? (hi - 1 + horizAll.length) % horizAll.length
-          : (hi + 1) % horizAll.length;
+          ? (safeHi - 1 + horizAll.length) % horizAll.length
+          : (safeHi + 1) % horizAll.length;
         target = horizAll[nextHi];
       }
     }
@@ -2611,13 +2786,14 @@
   function stepTeleportSelection(delta, shouldScroll = true) {
     const cards = bldBody.querySelectorAll(".tp-dest-card");
     if (cards.length === 0) return;
+    if (tpSelectedIdx < 0 || tpSelectedIdx >= cards.length) tpSelectedIdx = 0;
     tpSelectedIdx = (((tpSelectedIdx + delta) % cards.length) + cards.length) % cards.length;
     let warpIdx = 0;
     cards.forEach((card, i) => {
       const isSel = i === tpSelectedIdx;
       card.classList.toggle("tp-selected", isSel);
       const cur = card.querySelector(".tp-cursor");
-      if (cur) cur.textContent = isSel ? "▶ " : "";
+      if (cur) cur.textContent = isSel ? "> " : "";
       const btn = card.querySelector("[data-tp-dest]");
       if (btn) {
         const curWarpIdx = warpIdx++;
@@ -2663,23 +2839,23 @@
     const sub = modal.querySelector(".subtitle");
     const btn = document.getElementById("btn-victory-continue");
     if (info.isSunVictory) {
-      if (badge) badge.textContent = "☀️ ULTIMATE ACHIEVEMENT UNLOCKED · SOLAR CONQUEROR";
+      if (badge) badge.innerHTML = `${ico("sun", 13)} ULTIMATE ACHIEVEMENT UNLOCKED · SOLAR CONQUEROR`;
       if (heading) heading.textContent = "SOLAR SYSTEM CONQUERED!";
       if (sub) sub.innerHTML = `You braved the Corona, drilled straight into <strong>The Sun</strong>, and shattered its blazing star-core!`;
-      if (btn) btn.textContent = "🌌 CONTINUE EXPLORING";
+      if (btn) btn.innerHTML = `${ico("globe", 13)} CONTINUE EXPLORING`;
       document.getElementById("victory-details").innerHTML = `
-        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">☀️ Solar Conqueror (Endgame Complete!)</span></div>
+        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">${ico("sun", 12)} Solar Conqueror (Endgame Complete!)</span></div>
         <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
         <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
         <div style="color:#94a3b8;margin-top:6px;">Every planet, moon, and the Sun itself now bow to your rig. Keep exploring rare moon veins or upgrading your fleet!</div>
       `;
     } else {
-      if (badge) badge.textContent = "🏆 FINAL ACHIEVEMENT UNLOCKED · CORE BREAKER";
+      if (badge) badge.innerHTML = `${ico("trophy", 13)} FINAL ACHIEVEMENT UNLOCKED · CORE BREAKER`;
       if (heading) heading.textContent = "PLANET CORE CONQUERED!";
-      if (sub) sub.innerHTML = `You shattered the blazing 5×5 heart of the planet at <strong>5,000m</strong>! Keep digging straight down past the Core to reach the reversed <strong>10,000m Antipode Surface</strong>.`;
-      if (btn) btn.textContent = "⛏️ KEEP EXPLORING (TO 10,000M)";
+      if (sub) sub.innerHTML = `You shattered the blazing heart of the planet! Keep digging straight down past the Core to reach the reversed <strong>10,000m Antipode Surface</strong> and beyond.`;
+      if (btn) btn.innerHTML = `${ico("pickaxe", 13)} KEEP EXPLORING (TO 10,000M)`;
       document.getElementById("victory-details").innerHTML = `
-        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">🏆 Core Breaker (+$10,000,000)</span></div>
+        <div><strong>Achievement Unlocked:</strong> <span style="color:#fde047">${ico("trophy", 12)} Core Breaker (+$10,000,000)</span></div>
         <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
         <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
         <div style="color:#94a3b8;margin-top:6px;">Every layer past 5,000m now mirrors back upward until you break out onto the reversed 10,000m Antipode Surface!</div>
@@ -2691,38 +2867,19 @@
     if (vBtn && typeof vBtn.focus === "function") vBtn.focus();
     wakeLoop();
   };
-  game.onDifficultyEnding = (info) => {
-    const modal = document.getElementById("victory-modal");
-    const badge = modal.querySelector(".title-badge");
-    const heading = modal.querySelector("h2");
-    const sub = modal.querySelector(".subtitle");
-    const btn = document.getElementById("btn-victory-continue");
-    if (info.mode === "medium") {
-      if (badge) badge.textContent = "✨ MEDIUM CAMPAIGN COMPLETE";
-      if (heading) heading.textContent = "ANTIPODE LEVITATION ACHIEVED!";
-      if (sub) sub.innerHTML = `You reached <strong>10,000m</strong> and hovered above the reversed sky! Medium Mode ends here — try <strong>Hard</strong> for The Moon, <strong>Extreme</strong> for the Solar System, or <strong>Canonical</strong> for full challenge.`;
-      if (btn) btn.textContent = "⛏️ KEEP PLAYING";
-    } else if (info.mode === "hard") {
-      if (badge) badge.textContent = "🌙 HARD CAMPAIGN COMPLETE";
-      if (heading) heading.textContent = "LUNAR CORE CONQUERED!";
-      if (sub) sub.innerHTML = `You shattered <strong>The Moon's Core</strong>! Hard Mode ends here — start <strong>Extreme</strong> or <strong>Canonical</strong> to explore Mars, Jupiter, Saturn &amp; The Sun!`;
-      if (btn) btn.textContent = "🌙 KEEP EXPLORING";
-    }
-    document.getElementById("victory-details").innerHTML = `
-      <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
-      <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
-      <div><strong>Rescues:</strong> ${info.deaths}</div>
-    `;
-    victoryModal.classList.remove("hidden");
-    if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
-    const vBtn = document.getElementById("btn-victory-continue");
-    if (vBtn && typeof vBtn.focus === "function") vBtn.focus();
-    wakeLoop();
-  };
+  game.onDifficultyEnding = null;
 
   // Controls
   window.addEventListener("keydown", (e) => {
     sound.unlock();
+    const activeEl = document.activeElement;
+    const isTypingInField = !!(activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT"));
+    if (isTypingInField && e.code !== "Escape") {
+      // Allow ArrowUp/ArrowDown/Enter inside Teleport search input, otherwise let typing work freely!
+      if (activeEl.id !== "tp-search-input" || !["ArrowUp", "ArrowDown", "Enter", "NumpadEnter"].includes(e.code)) {
+        return;
+      }
+    }
     if (e.code === "Escape") {
       if (!buildingModal.classList.contains("hidden")) {
         closeBuildingModal();
@@ -2735,26 +2892,28 @@
       return;
     }
 
-    // Keyboard navigation & activation inside Teleport Network & Building modals
+    // Item #27: Fast held-key repeating inside Teleport Network modal (140ms delay, 55ms repeat!)
     if (!buildingModal.classList.contains("hidden") && currentBuildingId === "teleport") {
-      if (e.code === "KeyW" || e.code === "ArrowUp") {
+      let tpDir = null;
+      if (e.code === "KeyW" || e.code === "ArrowUp") tpDir = "up";
+      else if (e.code === "KeyS" || e.code === "ArrowDown") tpDir = "down";
+      else if (e.code === "KeyA" || e.code === "ArrowLeft") tpDir = "left";
+      else if (e.code === "KeyD" || e.code === "ArrowRight") tpDir = "right";
+      if (tpDir) {
         e.preventDefault();
-        navigateTeleport2D("up");
-        return;
-      }
-      if (e.code === "KeyS" || e.code === "ArrowDown") {
-        e.preventDefault();
-        navigateTeleport2D("down");
-        return;
-      }
-      if (e.code === "KeyA" || e.code === "ArrowLeft") {
-        e.preventDefault();
-        navigateTeleport2D("left");
-        return;
-      }
-      if (e.code === "KeyD" || e.code === "ArrowRight") {
-        e.preventDefault();
-        navigateTeleport2D("right");
+        if (e.repeat) return; // Custom fast repeater drives holds cleanly!
+        navigateTeleport2D(tpDir);
+        clearTpRepeat();
+        tpRepeatKey = e.code;
+        tpRepeatTimer = setTimeout(() => {
+          tpRepeatInterval = setInterval(() => {
+            if (currentBuildingId !== "teleport" || buildingModal.classList.contains("hidden")) {
+              clearTpRepeat();
+              return;
+            }
+            navigateTeleport2D(tpDir);
+          }, 55);
+        }, 140);
         return;
       }
       if (!e.repeat && tpMapViewMode === "gates") {
@@ -2887,6 +3046,10 @@
       return;
     }
 
+    if (e.code === "KeyB" && !e.repeat) {
+      openBuilding("bestiary");
+      return;
+    }
     if (e.code === "KeyT" && !e.repeat) {
       openBuilding("achievements");
       return;
@@ -2905,10 +3068,6 @@
       wakeLoop();
       return;
     }
-    if (e.code === "Digit1") return game.useConsumable("reserve_fuel");
-    if (e.code === "Digit2") return game.useConsumable("repair_kit");
-    if (e.code === "Digit3") return game.useConsumable("dynamite");
-    if (e.code === "Digit4") return game.useConsumable("teleporter");
 
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
       e.preventDefault();
@@ -2926,6 +3085,7 @@
   });
 
   window.addEventListener("keyup", (e) => {
+    if (tpRepeatKey && e.code === tpRepeatKey) clearTpRepeat();
     game.keys[e.code] = false;
     if (game.suppressedKeys) game.suppressedKeys[e.code] = false;
     const hd = game.player.digHoldDir;
@@ -3150,7 +3310,7 @@
       }
       const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
       refreshHUD();
-      showToast(next ? "Auto-Save ON" : "Auto-Save OFF", next ? "Saving active slot automatically every 1 second." : "Auto-save paused — click 💾 SAVE to save manually.", next ? "good" : "info", 2400);
+      showToast(next ? "Auto-Save ON" : "Auto-Save OFF", next ? "Saving active slot automatically every 1 second." : "Auto-save paused — click SAVE to save manually.", next ? "good" : "info", 2400);
     };
   }
   if (HUD.btnCoopGift) {
@@ -3287,9 +3447,43 @@
       if (!buildingModal.classList.contains("hidden") && currentBuildingId) {
         renderBuildingModal();
       }
-      showToast("🧪 Test Cash Added", "+$50,000,000 added (isolated test mode).", "good");
+      showToast("Test Cash Added", "+$50,000,000 added (isolated test mode).", "good");
     };
   }
+
+  function toggleFullscreenMode() {
+    try {
+      if (document.fullscreenElement) {
+        if (typeof document.exitFullscreen === "function") document.exitFullscreen().catch?.(() => {});
+      } else if (document.documentElement && typeof document.documentElement.requestFullscreen === "function") {
+        document.documentElement.requestFullscreen().catch?.(() => {});
+      }
+    } catch {}
+  }
+
+  function syncFullscreenButton() {
+    if (!HUD.btnFullscreen) return;
+    const isFs = !!document.fullscreenElement;
+    HUD.btnFullscreen.innerHTML = ico(isFs ? "exitFullscreen" : "fullscreen", 14);
+    HUD.btnFullscreen.title = isFs ? "Exit Fullscreen" : "Enter Fullscreen";
+  }
+  if (HUD.btnFullscreen) {
+    HUD.btnFullscreen.onclick = () => {
+      sound.unlock();
+      if (HUD.btnFullscreen.blur) HUD.btnFullscreen.blur();
+      toggleFullscreenMode();
+    };
+  }
+  if (HUD.btnBestiary) {
+    HUD.btnBestiary.onclick = () => {
+      sound.unlock();
+      if (HUD.btnBestiary.blur) HUD.btnBestiary.blur();
+      if (currentBuildingId === "bestiary" && !buildingModal.classList.contains("hidden")) closeBuildingModal();
+      else openBuilding("bestiary");
+    };
+  }
+  document.addEventListener("fullscreenchange", syncFullscreenButton);
+  window.addEventListener("blur", clearTpRepeat);
 
   document.getElementById("btn-menu").onclick = () => {
     sound.unlock();
@@ -3297,13 +3491,6 @@
     else if (game.mapMode === 2) { game.setMapMode(0); wakeLoop(); }
     else openBuilding("hq");
   };
-
-  document.querySelectorAll(".hot-slot").forEach((btn) => {
-    btn.onclick = () => {
-      sound.unlock();
-      game.useConsumable(btn.dataset.item);
-    };
-  });
 
   document.getElementById("btn-death-ok").onclick = () => {
     deathModal.classList.add("hidden");
@@ -3320,7 +3507,8 @@
     wakeLoop();
   };
 
-  // Init World & Save check (10-slot manager; manual save only)
+  // Init World & Save check (10-slot manager)
+  hydrateIcons(document);
   const hasSave = game.loadSave();
   if (!hasSave) {
     game.world.generate(Date.now(), game.getOreFreqMultiplier());
@@ -3334,21 +3522,53 @@
   refreshHUD();
 
   const btnContinue = document.getElementById("btn-continue");
+  const btnNewGame = document.getElementById("btn-new-game");
   const btnWelcomeSlots = document.getElementById("btn-welcome-slots");
   const btnWelcomeCoop = document.getElementById("btn-welcome-coop");
   const welcomePanel = document.getElementById("welcome-panel");
   let selectedNewDiff = "canonical";
+  let selectedCoopDiff = "hard";
+  let selectedCoopMaxPlayers = 2;
+
+  function setWelcomeActiveTab(tab) {
+    if (btnNewGame) {
+      btnNewGame.classList.toggle("active-solo", tab === "solo");
+      btnNewGame.classList.toggle("primary", tab === "solo");
+      btnNewGame.classList.toggle("unselected-solo", tab !== "solo");
+    }
+    if (btnWelcomeSlots) {
+      btnWelcomeSlots.classList.toggle("active-slots", tab === "slots");
+    }
+    if (btnWelcomeCoop) {
+      btnWelcomeCoop.classList.toggle("active-coop", tab === "coop");
+    }
+  }
 
   function updateWelcomeSlotsCount() {
     if (!btnWelcomeSlots) return;
     const used = game.getSaveSlotsIndex().filter((s) => s && !s.empty).length;
-    btnWelcomeSlots.textContent = `📁 LOAD SAVE (${used}/${MAX_SAVE_SLOTS})`;
+    btnWelcomeSlots.innerHTML = `${ico("slots", 13)} LOAD SAVE (${used}/${MAX_SAVE_SLOTS})`;
   }
   updateWelcomeSlotsCount();
   if (hasSave) btnContinue.classList.remove("hidden");
 
-  function reconnectCoopFromState(st) {
+  async function reconnectCoopFromState(st) {
     if (!Coop || !st.isCoop || !st.coopRoomKey) return;
+    // Item #4: Always pull authoritative world + liveEdits + shared state on load/reconnect!
+    if (typeof Coop.syncRoom === "function") {
+      try {
+        const syncRes = await Coop.syncRoom({
+          roomKey: st.coopRoomKey,
+          password: st.coopPassword || "",
+          slot: st.coopSlot || 1,
+        });
+        if (syncRes && syncRes.ok && typeof game.applyAuthoritativeRoomSync === "function") {
+          game.applyAuthoritativeRoomSync(syncRes);
+          const slotIdx = game.getActiveSlotIndex();
+          if (slotIdx !== null) game.saveToSlot(slotIdx, null, true, true);
+        }
+      } catch {}
+    }
     const sess = new Coop.CoopSession({
       roomKey: st.coopRoomKey,
       roomName: st.coopRoomName || st.coopRoomKey,
@@ -3372,6 +3592,7 @@
 
   const renderNewSoloPanel = () => {
     if (!welcomePanel) return;
+    setWelcomeActiveTab("solo");
     const slots = game.getSaveSlotsIndex();
     const firstEmpty = slots.findIndex((s) => !s || s.empty);
     const defaultSlot = firstEmpty >= 0 ? firstEmpty : 0;
@@ -3400,7 +3621,7 @@
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;">
         <button type="button" class="cta-btn" id="btn-cancel-wpanel">Cancel</button>
-        <button type="button" class="cta-btn primary" id="btn-launch-solo">🚀 LAUNCH EXPEDITION</button>
+        <button type="button" class="cta-btn primary" id="btn-launch-solo">${ico("rocket", 13)} LAUNCH EXPEDITION</button>
       </div>
     `;
     welcomePanel.querySelectorAll("[data-pick-diff]").forEach((b) => {
@@ -3427,6 +3648,7 @@
 
   const renderWelcomeSlotsPanel = () => {
     if (!welcomePanel) return;
+    setWelcomeActiveTab("slots");
     const slots = game.getSaveSlotsIndex();
     welcomePanel.classList.remove("hidden");
     welcomePanel.innerHTML = `
@@ -3441,8 +3663,8 @@
               <div style="font-size:10px;color:#94a3b8;"><span style="color:${dDef.color};font-weight:900;">${dDef.name.toUpperCase()}</span> · ${(s.depthM || 0).toLocaleString()}m · ${formatCashShort(s.money || 0)}</div>
             </div>
             <div class="save-slot-actions">
-              <button class="cta-btn primary" data-wload="${i}">▶ Load</button>
-              <button class="cta-btn" data-wdel="${i}" style="border-color:#ef4444;color:#fca5a5;">🗑️</button>
+              <button class="cta-btn primary" data-wload="${i}">${ico("play", 12)} Load</button>
+              <button class="cta-btn" data-wdel="${i}" style="border-color:#ef4444;color:#fca5a5;">${ico("trash", 12)}</button>
             </div>
           </div>`;
         }).join("")}
@@ -3474,12 +3696,28 @@
 
   const renderWelcomeCoopPanel = () => {
     if (!welcomePanel) return;
+    setWelcomeActiveTab("coop");
     const slots = game.getSaveSlotsIndex();
     const firstEmpty = slots.findIndex((s) => !s || s.empty);
     const defaultSlot = firstEmpty >= 0 ? firstEmpty : 0;
+    const coopDiffList = Array.isArray(COOP_DIFFICULTY_ORDER) ? COOP_DIFFICULTY_ORDER : ["easy", "medium", "hard"];
+    if (!coopDiffList.includes(selectedCoopDiff)) selectedCoopDiff = "hard";
+    const cDiffObj = DIFFICULTIES[selectedCoopDiff] || DIFFICULTIES.hard;
+    const liveOreMult = getCoopOreMultiplier(cDiffObj.oreFreqMult || 1.0, true, selectedCoopMaxPlayers, false);
+    const liveWorldCols = getCoopStripCols(selectedCoopMaxPlayers);
     welcomePanel.classList.remove("hidden");
     welcomePanel.innerHTML = `
-      <strong style="font-size:12px;color:#22d3ee;">👥 2-PLAYER ONLINE CO-OP (2× ORES · SHARED WORLD · SEPARATE MAPS &amp; WALLETS)</strong>
+      <strong style="font-size:12px;color:#22d3ee;">${ico("coop", 13)} ONLINE CO-OP (${selectedCoopMaxPlayers}P · ${liveOreMult.toFixed(2)}× ORES · ${liveWorldCols} COLS · SHARED WORLD)</strong>
+      <div class="diff-grid" style="margin-top:8px;">
+        ${coopDiffList.map((id) => {
+          const d = DIFFICULTIES[id];
+          const om = getCoopOreMultiplier(d.oreFreqMult || 1.0, true, selectedCoopMaxPlayers, false);
+          return `<button type="button" class="diff-card${selectedCoopDiff === id ? " selected" : ""}" data-coop-diff="${id}" style="border-color:${d.color};">
+            <strong style="color:${d.color};">${d.name}</strong>
+            <span>${d.summary}<br/><strong>${om.toFixed(2)}× ores</strong> · ${id === "easy" ? "Regen 5m" : id === "medium" ? "Regen 20m" : "No regen"}</span>
+          </button>`;
+        }).join("")}
+      </div>
       <div class="coop-form-grid">
         <label class="coop-field">Room Name
           <input type="text" id="coop-room-name" class="save-input" maxlength="48" placeholder="e.g. anton-and-alex" />
@@ -3490,9 +3728,9 @@
         <label class="coop-field">Your Nickname
           <input type="text" id="coop-nick" class="save-input" maxlength="24" value="Miner" />
         </label>
-        <label class="coop-field">Difficulty (Create Only)
-          <select id="coop-diff" class="ach-select">
-            ${DIFFICULTY_ORDER.map((id) => `<option value="${id}"${id === "canonical" ? " selected" : ""}>${DIFFICULTIES[id].name}</option>`).join("")}
+        <label class="coop-field">Max Players (Create Only)
+          <select id="coop-max-players" class="ach-select">
+            ${[2, 3, 4, 5, 6].map((n) => `<option value="${n}"${n === selectedCoopMaxPlayers ? " selected" : ""}>${n} Players · ${getCoopStripCols(n)} cols</option>`).join("")}
           </select>
         </label>
         <label class="coop-field">Local Save Slot
@@ -3503,28 +3741,51 @@
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
         <button type="button" class="cta-btn" id="btn-coop-cancel">Cancel</button>
-        <button type="button" class="cta-btn" id="btn-coop-join" style="border-color:#22d3ee;color:#7dd3fc;">🔗 JOIN ROOM</button>
-        <button type="button" class="cta-btn primary" id="btn-coop-create">✨ CREATE ROOM</button>
+        <button type="button" class="cta-btn" id="btn-coop-join" style="border-color:#22d3ee;color:#7dd3fc;">${ico("coop", 12)} JOIN ROOM</button>
+        <button type="button" class="cta-btn primary" id="btn-coop-create">${ico("star", 12)} CREATE ROOM</button>
       </div>
       <div id="coop-status-msg" style="font-size:11px;color:#94a3b8;margin-top:6px;"></div>
     `;
     const msgEl = document.getElementById("coop-status-msg");
+    welcomePanel.querySelectorAll("[data-coop-diff]").forEach((b) => {
+      b.onclick = () => { selectedCoopDiff = b.dataset.coopDiff; renderWelcomeCoopPanel(); };
+    });
+    const maxPSel = document.getElementById("coop-max-players");
+    if (maxPSel) {
+      maxPSel.onchange = (e) => {
+        selectedCoopMaxPlayers = Math.max(2, Math.min(6, Number(e.target.value) || 2));
+        renderWelcomeCoopPanel();
+      };
+    }
     document.getElementById("btn-coop-cancel").onclick = () => welcomePanel.classList.add("hidden");
     document.getElementById("btn-coop-create").onclick = async () => {
       const roomName = document.getElementById("coop-room-name").value.trim();
       const password = document.getElementById("coop-room-pw").value;
       const nickname = document.getElementById("coop-nick").value.trim() || "Player 1";
-      const difficulty = document.getElementById("coop-diff").value || "canonical";
+      const difficulty = selectedCoopDiff || "hard";
+      const maxPlayers = Math.max(2, Math.min(6, Number(document.getElementById("coop-max-players")?.value) || selectedCoopMaxPlayers || 2));
+      const worldCols = getCoopStripCols(maxPlayers);
       const localSlot = Number(document.getElementById("coop-slot").value) || 0;
       if (!roomName) { msgEl.textContent = "Enter a room name first."; return; }
       msgEl.textContent = "Creating Co-op room...";
-      const seed = Date.now();
-      const newState = game.createInitialState({ difficulty, saveName: roomName, isCoop: true, coopRoomName: roomName, coopPassword: password, coopNickname: nickname, coopSlot: 1 });
-      game.state = newState;
-      game.world.generate(seed, game.getOreFreqMultiplier());
-      game.resetPlayerToSurface();
+      // Item #3: Fully clean reset before Co-op room creation (no leaked fuel/shield/upgrades/achievements!)
+      game.detachCoopSession();
+      game.resetState(true, {
+        difficulty,
+        saveName: roomName,
+        isCoop: true,
+        coopMaxPlayers: maxPlayers,
+        worldCols,
+        coopRoomName: roomName,
+        coopPassword: password,
+        coopNickname: nickname,
+        coopSlot: 1,
+      });
+      const seed = game.world.seed || Date.now();
       const res = await Coop.createRoom({
         roomName, password, difficulty, nickname, seed,
+        maxPlayers,
+        worldCols,
         world: game.world.serialize(),
         myState: game.state,
         myPlayer: { col: game.player.col, row: game.player.row },
@@ -3544,7 +3805,7 @@
       refreshHUD();
       game.render();
       wakeLoop();
-      showToast("Co-op Room Created!", `Share "${roomName}" with your partner to play together!`, "good", 6000);
+      showToast("Co-op Room Created!", `Share "${roomName}" (${maxPlayers}P) with your teammates!`, "good", 6000);
     };
     document.getElementById("btn-coop-join").onclick = async () => {
       const roomName = document.getElementById("coop-room-name").value.trim();
@@ -3553,14 +3814,18 @@
       const localSlot = Number(document.getElementById("coop-slot").value) || 0;
       if (!roomName) { msgEl.textContent = "Enter the room name to join."; return; }
       msgEl.textContent = "Joining Co-op room...";
+      game.detachCoopSession();
+      game.resetState(false, { isCoop: true, coopRoomName: roomName, coopNickname: nickname });
       const freshInit = game.createInitialState({ isCoop: true, coopRoomName: roomName, coopNickname: nickname });
       const res = await Coop.joinRoom({ roomName, password, nickname, initialState: freshInit });
       if (!res.ok) { msgEl.style.color = "#f87171"; msgEl.textContent = res.error; return; }
+      const joinMaxP = res.roomMeta?.maxPlayers ? Number(res.roomMeta.maxPlayers) : null;
       const mergedState = {
-        ...game.createInitialState({ difficulty: res.roomMeta.difficulty, isCoop: true, saveName: res.roomMeta.roomName }),
+        ...game.createInitialState({ difficulty: res.roomMeta.difficulty, isCoop: true, coopMaxPlayers: joinMaxP, saveName: res.roomMeta.roomName }),
         ...(res.myState || {}),
         difficulty: res.roomMeta.difficulty,
         isCoop: true,
+        coopMaxPlayers: joinMaxP,
         coopRoomKey: res.roomKey,
         coopRoomName: res.roomName,
         coopSlot: res.slot,
@@ -3568,13 +3833,10 @@
         coopNickname: res.myNickname || nickname,
       };
       game.importSaveObject({ game: "deep_miner", version: 3, state: mergedState, player: res.myPlayer, world: res.world }, false);
-      game.applyCoopSharedState(res.shared);
-      if (Array.isArray(res.liveEdits)) {
-        game._suppressCoopBroadcast = true;
-        res.liveEdits.forEach((b) => {
-          (b.edits || []).forEach(([c, r, t, s]) => game.setActiveTile(c, r, t, s || 0, b.bodyId || "earth"));
-        });
-        game._suppressCoopBroadcast = false;
+      if (typeof game.applyAuthoritativeRoomSync === "function") {
+        game.applyAuthoritativeRoomSync(res);
+      } else {
+        game.applyCoopSharedState(res.shared);
       }
       game.activeSlotIdx = localSlot;
       game.saveToSlot(localSlot, res.roomName, true, true);

@@ -2,7 +2,7 @@
   "use strict";
 
   const C = window.MinerApp.Config;
-  const { TILE, TILE_SIZE, GRID_COLS, GRID_ROWS, CORE_CENTER, STRATA, MINERALS, SURFACE_BUILDINGS, TELEPORT_GATES, getEffectiveRow, getEarthCellEffectiveRow, getStratumIndexForEarthCell, getStratumIndexForRow, getStratumForRow, getMineralByIndex } = C;
+  const { TILE, TILE_SIZE, GRID_COLS, GRID_ROWS, CORE_CENTER, EARTH_CORE_RADIUS, STRATA, MINERALS, SURFACE_BUILDINGS, TELEPORT_GATES, getEffectiveRow, getEarthCellEffectiveRow, getStratumIndexForEarthCell, getStratumIndexForEffRow, getStratumIndexForRow, getStratumForRow, getMineralByIndex } = C;
   const ATLAS_STRIDE = 20;
   const ATLAS_PAD = 2;
   const MINERAL_BALANCE_VERSION = 2;
@@ -26,10 +26,11 @@
     };
   }
 
-  function isConcretePadCol(col) {
+  function isConcretePadCol(col, buildingOffset = 0) {
+    const localCol = col - buildingOffset;
     for (let i = 0; i < SURFACE_BUILDINGS.length; i++) {
       const b = SURFACE_BUILDINGS[i];
-      if (col >= b.colStart && col <= b.colEnd) return true;
+      if (localCol >= b.colStart && localCol <= b.colEnd) return true;
     }
     return false;
   }
@@ -38,7 +39,9 @@
     constructor() {
       this.cols = GRID_COLS;
       this.rows = GRID_ROWS;
-      this.total = GRID_COLS * GRID_ROWS;
+      this.centerCol = Math.floor((this.cols - 1) / 2);
+      this.buildingOffset = this.centerCol - 20;
+      this.total = this.cols * this.rows;
       this.seed = 20261219;
       this.tileType = new Uint8Array(this.total);
       this.tileSub = new Uint8Array(this.total);
@@ -50,9 +53,39 @@
       this.teleportSpreadVersion = TELEPORT_SPREAD_VERSION;
       this.band4500Version = BAND_4500_VERSION;
       this.oreFreqMult = 1.0;
+      this.initialLayerOreCounts = null;
       this.version = 1;
       this.dirty = true;
       this._cachedWorldJson = null;
+    }
+
+    resizeCols(cols) {
+      const cleanCols = Math.max(GRID_COLS, Math.min(168, Math.floor(Number(cols) || GRID_COLS)));
+      if (cleanCols === this.cols && this.tileType.length === cleanCols * this.rows) return;
+      this.cols = cleanCols;
+      this.centerCol = Math.floor((this.cols - 1) / 2);
+      this.buildingOffset = this.centerCol - 20;
+      this.total = this.cols * this.rows;
+      this.tileType = new Uint8Array(this.total);
+      this.tileSub = new Uint8Array(this.total);
+      this.explored = new Uint8Array(Math.ceil(this.total / 8));
+      this.maxExploredRow = 0;
+    }
+
+    computeLayerOreCounts() {
+      const counts = {};
+      for (let r = 1; r < this.rows - 1; r++) {
+        const rowOff = r * this.cols;
+        for (let c = 1; c < this.cols - 1; c++) {
+          const i = rowOff + c;
+          if (this.tileType[i] !== TILE.MINERAL) continue;
+          const mIdx = this.tileSub[i];
+          const sIdx = getStratumIndexForEffRow(getEarthCellEffectiveRow(c, r, this.cols, this.centerCol));
+          const key = `${sIdx}:${mIdx}`;
+          counts[key] = (counts[key] || 0) + 1;
+        }
+      }
+      return counts;
     }
 
     idx(c, r) {
@@ -235,7 +268,8 @@
       }
     }
 
-    generate(seed = Date.now(), oreFreqMult = 1.0) {
+    generate(seed = Date.now(), oreFreqMult = 1.0, cols = GRID_COLS, maxPlayers = 1) {
+      this.resizeCols(cols);
       this.seed = (seed >>> 0) || 48271;
       this.oreFreqMult = Math.max(0.5, Number(oreFreqMult) || 1.0);
       this.clearExplored();
@@ -243,6 +277,8 @@
       this.version++;
       this._cachedWorldJson = null;
       const rand = makeRng(this.seed);
+      const bo = this.buildingOffset;
+      const cCenter = this.centerCol;
 
       // 1. Fill base mirrored dirt, upper surface pads & inverted 10,000m bottom open sky row
       for (let r = 0; r < this.rows; r++) {
@@ -254,7 +290,7 @@
           } else if (r === this.rows - 1) {
             this.tileType[i] = TILE.EMPTY;
             this.tileSub[i] = 0;
-          } else if (r === 0 && isConcretePadCol(c)) {
+          } else if (r === 0 && isConcretePadCol(c, bo)) {
             this.tileType[i] = TILE.CONCRETE;
             this.tileSub[i] = 0;
           } else {
@@ -265,7 +301,8 @@
       }
 
       // 2. Carve small natural caverns at deeper depths (skip surfaces and Black Obsidian / Core shell)
-      for (let k = 0; k < 240; k++) {
+      const cavernCount = Math.round(240 * (this.cols / GRID_COLS));
+      for (let k = 0; k < cavernCount; k++) {
         const cr = 16 + Math.floor(rand() * (this.rows - 34));
         const cc = 3 + Math.floor(rand() * (this.cols - 6));
         const w = 2 + Math.floor(rand() * 3);
@@ -274,7 +311,7 @@
           for (let dc = 0; dc < w; dc++) {
             const c = cc + dc;
             const r = cr + dr;
-            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEarthCellEffectiveRow(c, r) < 930) {
+            if (c > 1 && c < this.cols - 2 && r > 12 && r < this.rows - 14 && getEarthCellEffectiveRow(c, r, this.cols, cCenter) < 930) {
               this.setCell(c, r, TILE.EMPTY, 0);
             }
           }
@@ -287,38 +324,47 @@
       this.band4500Version = BAND_4500_VERSION;
 
       // 4. Deterministic starter Coal under spawn (Lv.0 mineable) & visible Lv.1-locked Bronze beside it
-      this.setCell(20, 0, TILE.DIRT, 0); // Always diggable dirt entry
+      this.setCell(cCenter, 0, TILE.DIRT, 0); // Always diggable dirt entry
       const starterSpots = [
-        [20, 1, 1], [19, 2, 1], [20, 3, 1], [19, 4, 1],
-        [21, 1, 2], [22, 3, 2], [20, 5, 2],
+        [0, 1, 1], [-1, 2, 1], [0, 3, 1], [-1, 4, 1],
+        [1, 1, 2], [2, 3, 2], [0, 5, 2],
       ];
-      for (const [sc, sr, sm] of starterSpots) {
-        this.setCell(sc, sr, TILE.MINERAL, sm);
+      for (const [dc, sr, sm] of starterSpots) {
+        this.setCell(cCenter + dc, sr, TILE.MINERAL, sm);
       }
 
       // 5. Place Boulders, Gas Pockets & Lava Pockets (mirrored, excluding 4,650m..5,000m & mirrored south zone)
       this.populateHazards(rand);
 
       // 6. Scatter Buried Relics + Guarantee Heart of the Earth Vault at rows 882..885 (~4,420m)
-      for (let k = 0; k < 55; k++) {
+      // Item #9: Place as many Heart of the Earth chests as maxPlayers (1..6)!
+      const relicCount = Math.round(55 * (this.cols / GRID_COLS));
+      for (let k = 0; k < relicCount; k++) {
         const rr = 22 + Math.floor(rand() * (this.rows - 45));
         const rc = 2 + Math.floor(rand() * (this.cols - 4));
-        const effR = getEarthCellEffectiveRow(rc, rr);
+        const effR = getEarthCellEffectiveRow(rc, rr, this.cols, cCenter);
         if (effR >= 930) continue;
         if (this.getType(rc, rr) !== TILE.DIRT) continue;
         const rTier = effR < 180 ? 1 : effR < 460 ? 2 : 3;
         this.setCell(rc, rr, TILE.RELIC, rTier);
       }
+      const heartCount = Math.max(1, Math.min(6, Math.floor(Number(maxPlayers) || 1)));
+      const vHalf = Math.max(4, heartCount + 2);
+      const vLeft = Math.max(2, cCenter - vHalf);
+      const vRight = Math.min(this.cols - 3, cCenter + vHalf);
       for (let rr = 882; rr <= 885; rr++) {
-        for (let cc = 17; cc <= 24; cc++) {
+        for (let cc = vLeft; cc <= vRight; cc++) {
           this.setCell(cc, rr, rr === 885 ? TILE.MINERAL : TILE.EMPTY, rr === 885 ? (cc % 2 === 0 ? 20 : 19) : 0);
         }
       }
-      this.setCell(20, 884, TILE.RELIC, 4); // Heart of the Earth!
-      this.setCell(21, 884, TILE.MINERAL, 20);
-      this.setCell(19, 884, TILE.MINERAL, 19);
+      const startHeartC = Math.max(vLeft + 1, cCenter - Math.floor((heartCount - 1) / 2));
+      for (let hi = 0; hi < heartCount; hi++) {
+        this.setCell(startHeartC + hi, 884, TILE.RELIC, 4); // Heart of the Earth chest!
+      }
+      if (startHeartC - 1 >= vLeft) this.setCell(startHeartC - 1, 884, TILE.MINERAL, 19);
+      if (startHeartC + heartCount <= vRight) this.setCell(startHeartC + heartCount, 884, TILE.MINERAL, 20);
 
-      // 7. Place the 5x5 Blazing Planet Core at exact center (col 20, row 999 = 5,000m)
+      // 7. Place the 25-block diameter circular Planet Core at exact center (centerCol, row 999 = 5,000m)
       this.ensurePlanetCore(false, false);
 
       // 8. Place 9 symmetric full-width +-200m Teleport Gates (North 1-4, Core 5, South 6-9)
@@ -326,23 +372,34 @@
       this.teleportSpreadVersion = TELEPORT_SPREAD_VERSION;
       this.ensureTeleports(this.seed, [], false);
 
-      // 9. Place permanent South Antipode Surface Teleport Pad at (18, 1999)
-      this.setCell(18, this.rows - 1, TILE.TELEPORT, 99);
+      // 9. Place permanent South Antipode Surface Teleport Pad
+      this.setCell(18 + bo, this.rows - 1, TILE.TELEPORT, 99);
+
+      // 10. Record initial baseline ore counts per layer for slow Co-op Easy/Medium regen
+      this.initialLayerOreCounts = this.computeLayerOreCounts();
     }
 
     ensurePlanetCore(preserveExisting = true, coreAlreadyBroken = false) {
       if (coreAlreadyBroken) return false;
+      const cc = this.centerCol;
+      const cr = CORE_CENTER.row;
+      const coreR = EARTH_CORE_RADIUS || 12;
       if (preserveExisting) {
-        for (let r = CORE_CENTER.row - 2; r <= CORE_CENTER.row + 2; r++) {
-          for (let c = CORE_CENTER.col - 2; c <= CORE_CENTER.col + 2; c++) {
+        for (let r = cr - coreR; r <= cr + coreR; r++) {
+          for (let c = cc - coreR; c <= cc + coreR; c++) {
             if (this.getType(c, r) === TILE.CORE) return false;
           }
         }
       }
-      for (let r = CORE_CENTER.row - 2; r <= CORE_CENTER.row + 2; r++) {
-        for (let c = CORE_CENTER.col - 2; c <= CORE_CENTER.col + 2; c++) {
-          const ring = Math.max(Math.abs(c - CORE_CENTER.col), Math.abs(r - CORE_CENTER.row));
-          const tier = 3 - ring; // 1 = outer yellow, 2 = middle orange, 3 = center red
+      for (let r = cr - coreR; r <= cr + coreR; r++) {
+        for (let c = cc - coreR; c <= cc + coreR; c++) {
+          const dc = c - cc;
+          const dr = r - cr;
+          const d = Math.hypot(dc, dr);
+          if (d > coreR + 0.25) continue;
+          let tier = 1;
+          if (dc === 0 && dr === 0) tier = 3; // Strictly 1 single blazing red center block!
+          else if (d <= coreR * 0.5 + 0.1) tier = 2;
           this.setCell(c, r, TILE.CORE, tier);
         }
       }
@@ -354,7 +411,7 @@
       const endR = Math.min(this.rows - 3, rMax);
       for (let r = startR; r <= endR; r++) {
         for (let c = 1; c < this.cols - 1; c++) {
-          const effR = getEarthCellEffectiveRow(c, r);
+          const effR = getEarthCellEffectiveRow(c, r, this.cols, this.centerCol);
           if (effR < 34 || effR >= 930) continue;
           if (this.getType(c, r) !== TILE.DIRT) continue;
           const p = rand();
@@ -378,11 +435,11 @@
         if (baseEffR >= 930) {
           // Near core: still check per-cell radial distance so corners outside the R=69.3 buffer get ores!
           for (let c = 1; c < this.cols - 1; c++) {
-            const effR = getEarthCellEffectiveRow(c, r);
+            const effR = getEarthCellEffectiveRow(c, r, this.cols, this.centerCol);
             if (effR >= 930) continue;
             if (this.getType(c, r) !== TILE.DIRT) continue;
             const depthFrac = Math.max(0, Math.min(1, effR / 929));
-            const targetTileFreq = Math.min(0.45, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
+            const targetTileFreq = Math.min(0.85, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
             if (rand() >= targetTileFreq) continue;
             const pool = [];
             let totalW = 0;
@@ -411,7 +468,7 @@
           continue;
         }
         const depthFrac = Math.max(0, Math.min(1, baseEffR / 929));
-        const targetTileFreq = Math.min(0.45, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
+        const targetTileFreq = Math.min(0.85, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
 
         const pool = [];
         let totalW = 0;
@@ -428,7 +485,7 @@
         if (totalW <= 0) continue;
 
         for (let c = 1; c < this.cols - 1; c++) {
-          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
+          if (getEarthCellEffectiveRow(c, r, this.cols, this.centerCol) >= 930) continue;
           if (this.getType(c, r) !== TILE.DIRT) continue;
           if (rand() >= targetTileFreq) continue;
 
@@ -541,7 +598,7 @@
     ensureDeepMinerals(seed = this.seed) {
       for (let r = 320; r < this.rows - 1; r++) {
         for (let c = 1; c < this.cols - 1; c++) {
-          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
+          if (getEarthCellEffectiveRow(c, r, this.cols, this.centerCol) >= 930) continue;
           if (this.getType(c, r) === TILE.MINERAL && this.getSub(c, r) >= 13) {
             return false;
           }
@@ -555,7 +612,7 @@
       for (let r = 320; r < this.rows - 1; r++) {
         const density = 0.065 + Math.min(0.08, ((r - 320) / Math.max(1, this.rows - 320)) * 0.075);
         for (let c = 1; c < this.cols - 1; c++) {
-          if (getEarthCellEffectiveRow(c, r) >= 930) continue;
+          if (getEarthCellEffectiveRow(c, r, this.cols, this.centerCol) >= 930) continue;
           const curT = this.getType(c, r);
           if (curT !== TILE.DIRT && !(curT === TILE.MINERAL && this.getSub(c, r) <= 12)) continue;
           if (rand() > density * 0.52) continue;
@@ -638,18 +695,19 @@
         let col = 2 + Math.floor(rand() * (this.cols - 4));
         let row = g.baseRow - g.rangeRows + Math.floor(rand() * (g.rangeRows * 2 + 1));
 
-        // Keep Core Gate #5 outside the 5x5 blazing Planet Core itself
-        for (let tries = 0; tries < 12; tries++) {
-          const inCore =
-            col >= CORE_CENTER.col - 3 &&
-            col <= CORE_CENTER.col + 3 &&
-            row >= CORE_CENTER.row - 3 &&
-            row <= CORE_CENTER.row + 3;
-          const inVault = col >= 17 && col <= 24 && row >= 882 && row <= 885;
+        // Keep Core Gate #5 outside the 25-block circular Planet Core itself
+        const coreR = EARTH_CORE_RADIUS || 12;
+        for (let tries = 0; tries < 24; tries++) {
+          const inCore = Math.hypot(col - this.centerCol, row - CORE_CENTER.row) <= coreR + 2.5;
+          const inVault = col >= this.centerCol - 9 && col <= this.centerCol + 9 && row >= 882 && row <= 885;
           const isSpecial = this.getType(col, row) === TILE.RELIC || this.getType(col, row) === TILE.CORE;
           if (!inCore && !inVault && !isSpecial) break;
           col = 2 + Math.floor(rand() * (this.cols - 4));
           row = g.baseRow - g.rangeRows + Math.floor(rand() * (g.rangeRows * 2 + 1));
+        }
+        if (Math.hypot(col - this.centerCol, row - CORE_CENTER.row) <= coreR + 2.5) {
+          row = CORE_CENTER.row - coreR - 3;
+          col = this.centerCol;
         }
 
         row = Math.max(1, Math.min(this.rows - 2, row));
@@ -1163,7 +1221,7 @@
       const idx = r * this.cols + c;
       const type = this.tileType[idx];
       const sub = this.tileSub[idx];
-      const sIdx = getStratumIndexForEarthCell(c, r);
+      const sIdx = getStratumIndexForEarthCell(c, r, this.cols, this.centerCol);
 
       let sc = 0;
       let sr = 0;
@@ -1248,6 +1306,7 @@
         mineralBalanceVersion: this.mineralBalanceVersion,
         teleportSpreadVersion: this.teleportSpreadVersion,
         band4500Version: this.band4500Version,
+        initialLayerOreCounts: this.initialLayerOreCounts || null,
         exploredB64: this.encodeExploredB64(),
         runs,
       };
@@ -1263,14 +1322,15 @@
     }
 
     deserialize(data, discoveredIds = [], coreAlreadyBroken = false, playerCol = 20, playerRow = -1) {
-      if (!data || !Array.isArray(data.runs) || data.cols !== this.cols || data.rows <= 0 || data.rows > this.rows) {
+      if (!data || !Array.isArray(data.runs) || data.cols < GRID_COLS || data.cols > 168 || data.rows <= 0 || data.rows > this.rows) {
         return false;
       }
+      this.resizeCols(data.cols);
       const oldRows = data.rows;
       const oldTotal = oldRows * this.cols;
       const isUpgrade = oldRows < this.rows;
       if (isUpgrade) {
-        this.generate(data.seed || Date.now(), Number(data.oreFreqMult) || 1.0);
+        this.generate(data.seed || Date.now(), Number(data.oreFreqMult) || 1.0, data.cols, 1);
       } else {
         this.seed = data.seed || this.seed;
         this.oreFreqMult = Math.max(0.5, Number(data.oreFreqMult) || 1.0);
@@ -1292,16 +1352,20 @@
         }
       }
 
-      // Unconditionally protect all concrete building foundation pads (fixes missing metal base blocks)
+      // Unconditionally protect all concrete building foundation pads
       for (let c = 0; c < this.cols; c++) {
-        if (isConcretePadCol(c) && this.getType(c, 0) !== TILE.TELEPORT) {
+        if (isConcretePadCol(c, this.buildingOffset) && this.getType(c, 0) !== TILE.TELEPORT) {
           this.setCell(c, 0, TILE.CONCRETE, 0);
         }
       }
-      // Guarantee permanent South Antipode Surface Teleport Pad at (18, 1999)
-      if (this.getType(18, this.rows - 1) !== TILE.TELEPORT) {
-        this.setCell(18, this.rows - 1, TILE.TELEPORT, 99);
+      // Guarantee permanent South Antipode Surface Teleport Pad
+      const antiC = 18 + this.buildingOffset;
+      if (this.getType(antiC, this.rows - 1) !== TILE.TELEPORT) {
+        this.setCell(antiC, this.rows - 1, TILE.TELEPORT, 99);
       }
+      this.initialLayerOreCounts = data.initialLayerOreCounts && typeof data.initialLayerOreCounts === "object"
+        ? { ...data.initialLayerOreCounts }
+        : null;
 
       const savedTpVer = Number(data.teleportSpreadVersion) || 1;
       const rerollTp = savedTpVer < TELEPORT_SPREAD_VERSION;
