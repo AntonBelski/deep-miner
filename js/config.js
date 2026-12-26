@@ -9,6 +9,7 @@
   const SAVE_KEY = "deep_miner_pixel_hard_v3";
   const BACKUP_SAVE_KEY = "deep_miner_pixel_hard_v3_backup";
   const AUDIO_PREFS_KEY = "deep_miner_audio_prefs_v1";
+  const AUTO_SAVE_PREF_KEY = "deep_miner_autosave_pref_v1";
   const API_BASE = "https://fire-up-the-stadium-api.lego-tracker-pl.workers.dev";
   const _params = new URLSearchParams(window.location.search);
   const _host = String(window.location.hostname || "").toLowerCase();
@@ -1052,6 +1053,7 @@
     SAVE_KEY,
     BACKUP_SAVE_KEY,
     AUDIO_PREFS_KEY,
+    AUTO_SAVE_PREF_KEY,
     MAX_SAVE_SLOTS,
     SLOTS_INDEX_KEY,
     SLOT_DATA_PREFIX,

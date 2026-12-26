@@ -476,14 +476,24 @@
     if (HUD.btnHudSave) {
       const justSaved = Date.now() - lastSavedFlashAt < 2000;
       const dirty = !!game.saveDirty;
-      const txt = justSaved ? "✅ SAVED" : IS_TEST_MODE ? "🧪 TEST SAVE" : dirty ? "💾 SAVE*" : "💾 SAVE";
+      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
+      const txt = justSaved
+        ? "✅ SAVED"
+        : IS_TEST_MODE
+          ? (autoOn ? "⏱️ AUTO 1s (T)" : "🧪 TEST SAVE")
+          : autoOn
+            ? (dirty ? "⏱️ AUTO 1s*" : "⏱️ AUTO 1s")
+            : dirty ? "💾 SAVE*" : "💾 SAVE";
       if (hudCache.btnHudSave !== txt) {
         hudCache.btnHudSave = txt;
         HUD.btnHudSave.textContent = txt;
       }
-      HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !IS_TEST_MODE);
-      HUD.btnHudSave.classList.toggle("just-saved", justSaved);
-      HUD.btnHudSave.classList.toggle("test-mode", IS_TEST_MODE);
+      HUD.btnHudSave.title = autoOn
+        ? "Auto-Save (1s) is ON — click to force an immediate manual save"
+        : "Auto-Save is OFF — click to save current slot (toggle Auto-Save 1s in Slots or Settings)";
+      HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !autoOn && !IS_TEST_MODE);
+      HUD.btnHudSave.classList.toggle("just-saved", justSaved || (autoOn && !dirty && !IS_TEST_MODE));
+      HUD.btnHudSave.classList.toggle("test-mode", IS_TEST_MODE && !autoOn);
     }
     if (HUD.diffBadge) {
       const dDef = game.getDifficultyDef ? game.getDifficultyDef() : DIFFICULTIES.canonical;
@@ -1068,16 +1078,18 @@
       }
       const saveKb = Math.max(1, Math.round(game.lastSaveBytes / 1024));
       const volPct = Math.round(sound.volume * 100);
+      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
 
       bldBody.innerHTML = `
         <div class="save-box" style="border-color:#38bdf8;">
           <div class="row-card-info">
-            <h4>🔊 Audio &amp; Sound Settings</h4>
-            <p>Adjust relaxing mining music, sound effects, and master volume.</p>
+            <h4>🔊 Audio, Sound &amp; Save Settings</h4>
+            <p>Adjust relaxing mining music, sound effects, master volume, and optional 1-second auto-save.</p>
           </div>
           <div class="settings-audio-row">
             <button class="cta-btn" id="set-btn-music">${sound.musicEnabled ? "🎵 Music: ON" : "🎵 Music: OFF"}</button>
             <button class="cta-btn" id="set-btn-mute">${sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON"}</button>
+            <button class="cta-btn${autoOn ? " primary" : ""}" id="set-btn-autosave">⏱️ Auto-Save (1s): ${autoOn ? "ON" : "OFF"}</button>
             <label class="settings-audio-vol" for="set-vol-slider">
               <span>Volume</span>
               <input type="range" id="set-vol-slider" min="0" max="100" value="${volPct}" />
@@ -1178,6 +1190,16 @@
         sound.setMuted(!sound.muted);
         setMuteBtn.textContent = sound.muted ? "🔇 Sound: MUTED" : "🔊 Sound: ON";
       };
+      const setAutoSaveBtn = document.getElementById("set-btn-autosave");
+      if (setAutoSaveBtn) {
+        setAutoSaveBtn.onclick = () => {
+          sound.unlock();
+          const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
+          refreshHUD();
+          renderBuildingModal();
+          showToast(next ? "Auto-Save Enabled" : "Auto-Save Disabled", next ? "Your active slot now saves automatically every 1 second!" : "Manual save only — click 💾 SAVE anytime.", next ? "good" : "info");
+        };
+      }
       setVolSlider.oninput = (e) => {
         sound.unlock();
         const v = Number(e.target.value);
@@ -2366,18 +2388,31 @@
           </div>`;
       }).join("");
 
+      const autoOn = !!(game.isAutoSaveEnabled && game.isAutoSaveEnabled());
       bldBody.innerHTML = `
         <div class="row-card" style="border-color:#38bdf8;">
           <div class="row-card-info">
             <h4>${usedCount} / ${MAX_SAVE_SLOTS} Slots Used · Active: ${activeIdx !== null ? `Slot #${activeIdx + 1}` : "Unsaved Run"}</h4>
-            <p>Auto-save is <strong>OFF</strong>. Click <strong>💾 SAVE</strong> anytime to overwrite your active slot${st.isCoop ? " (syncs BOTH Co-op players!)" : ""}.</p>
+            <p>Auto-save is <strong>${autoOn ? "ON (every 1s)" : "OFF"}</strong>. Click <strong>💾 SAVE</strong> anytime to overwrite your active slot${st.isCoop ? " (syncs BOTH Co-op players!)" : ""}.</p>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="cta-btn${autoOn ? " primary" : ""}" id="act-toggle-autosave">⏱️ Auto-Save (1s): ${autoOn ? "ON" : "OFF"}</button>
             <input type="text" id="save-slot-name-input" class="save-input" maxlength="32" value="${(st.saveName || "").replace(/"/g, "&quot;")}" placeholder="Save name..." />
           </div>
         </div>
         <div class="save-slot-grid">${cardsHtml}</div>
       `;
+
+      const toggleAutoBtn = document.getElementById("act-toggle-autosave");
+      if (toggleAutoBtn) {
+        toggleAutoBtn.onclick = () => {
+          sound.unlock();
+          const next = game.setAutoSaveEnabled(!game.isAutoSaveEnabled());
+          refreshHUD();
+          renderBuildingModal();
+          showToast(next ? "Auto-Save Enabled" : "Auto-Save Disabled", next ? "Your active slot now saves automatically every 1 second!" : "Manual save only — click 💾 SAVE anytime.", next ? "good" : "info");
+        };
+      }
 
       bldBody.querySelectorAll("[data-slot-save]").forEach((btn) => {
         btn.onclick = () => {
@@ -2842,10 +2877,18 @@
     game.clearDigHold();
   });
 
-  // Global first-gesture audio & music unlock + background CPU pause (NO auto-save per Item #12!)
+  // Global first-gesture audio & music unlock + background CPU pause (saves on hide/unload ONLY when Auto-Save is ON!)
   document.addEventListener("pointerdown", () => sound.unlock(), { passive: true });
+  window.addEventListener("beforeunload", () => {
+    if (game.isAutoSaveEnabled() && !IS_TEST_MODE && game.saveDirty) {
+      game.saveNow(false);
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
+      if (game.isAutoSaveEnabled() && !IS_TEST_MODE && game.saveDirty) {
+        game.saveNow(false);
+      }
       sound.setBackgroundPaused(true);
       if (rafId !== null) {
         cancelAnimationFrame(rafId);

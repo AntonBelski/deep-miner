@@ -16,6 +16,7 @@
     CORE_CENTER,
     SAVE_KEY,
     BACKUP_SAVE_KEY,
+    AUTO_SAVE_PREF_KEY,
     MAX_SAVE_SLOTS,
     SLOTS_INDEX_KEY,
     SLOT_DATA_PREFIX,
@@ -261,6 +262,14 @@
       this._suppressCoopBroadcast = false;
       this._pendingCoopEdits = [];
       this._pendingCoopBodyId = "earth";
+      this._lastCornerMapRect = null;
+      this.autoSaveEnabled = false;
+      this.autoSaveTimer = 0;
+      if (!IS_TEST_MODE) {
+        try {
+          this.autoSaveEnabled = localStorage.getItem(AUTO_SAVE_PREF_KEY) === "1";
+        } catch {}
+      }
 
       this.resetState(false);
     }
@@ -1200,7 +1209,7 @@
         maxWarp: walle.canFly ? (spWarp.maxWarp || 1) : 1,
         solarShield: !!cooler.solarShield,
         solarHull: !!hull.solarHull,
-        mapExtraTiles: 2200,
+        mapExtraTiles: 0,
         tpScanLevel: tpScanner.maxGate,
       };
       this._statsVersion = this.stateRevision;
@@ -2664,11 +2673,30 @@
       return false;
     }
 
-    // Manual-only save (auto-save is disabled per Item #12!)
+    isAutoSaveEnabled() {
+      return !!this.autoSaveEnabled;
+    }
+
+    setAutoSaveEnabled(enabled) {
+      this.autoSaveEnabled = !!enabled;
+      this.autoSaveTimer = 0;
+      if (!IS_TEST_MODE) {
+        try {
+          localStorage.setItem(AUTO_SAVE_PREF_KEY, this.autoSaveEnabled ? "1" : "0");
+        } catch {}
+      }
+      this.notifyUI("autosave_pref");
+      return this.autoSaveEnabled;
+    }
+
+    // Manual save by default; supports opt-in 1-second silent local auto-save
     saveNow(forceExplicit = false) {
-      if (!forceExplicit) return false;
+      if (!forceExplicit && !this.autoSaveEnabled) return false;
       const target = this.getActiveSlotIndex();
       const slot = target !== null ? target : 0;
+      if (!forceExplicit) {
+        return this.saveToSlot(slot, null, true, true).ok;
+      }
       return this.saveToSlot(slot).ok;
     }
 
@@ -4127,6 +4155,16 @@
       if (this.paused) {
         sound.setLoops(false, false);
         return;
+      }
+
+      if (this.autoSaveEnabled) {
+        this.autoSaveTimer += dt;
+        if (this.autoSaveTimer >= 1.0) {
+          this.autoSaveTimer = this.autoSaveTimer % 1.0;
+          if (this.saveDirty) {
+            this.saveNow(false);
+          }
+        }
       }
 
       if (this.mapMode === 2) {
@@ -6572,24 +6610,28 @@
       ctx.fillText(distText, Math.round(lx) + 3, Math.round(ly) + 9);
     }
 
-    drawUnifiedCircularMinimap(ctx, W, H, camX, camY, stats) {
+    drawUnifiedCircularMinimap(ctx, W, H, camX, cy, stats) {
+      const camY = cy;
       const body = this.getActiveBody();
       const isMedium = this.cornerMapMode === 2;
-      // Bigger default corner minimap with smaller tiles & smooth drill-width zoom on ALL planets/moons!
-      const targetPxW = isMedium ? Math.min(286, Math.round(W * 0.34)) : Math.min(188, Math.round(W * 0.22));
-      const targetPxH = isMedium ? Math.min(256, Math.max(140, H - 200)) : Math.min(168, Math.max(110, H - 230));
-      const zScale = Math.pow(Math.max(0.09, Math.min(1, this.worldZoom || 1)), 0.52);
-      const cellPx = Math.max(1.15, (isMedium ? 3.2 : 2.6) * zScale);
-      const visCols = Math.max(40, Math.min(180, Math.floor(targetPxW / cellPx)));
-      const visRows = Math.max(36, Math.min(160, Math.floor(targetPxH / cellPx)));
-      const halfC = Math.floor(visCols * 0.5);
-      const halfR = Math.floor(visRows * 0.5);
-      const startC = this.player.col - halfC;
-      const startR = this.player.row - halfR;
-      const endC = startC + visCols - 1;
-      const endR = startR + visRows - 1;
-      const gridW = Math.round(visCols * cellPx);
-      const gridH = Math.round(visRows * cellPx);
+      const z = this.worldZoom || 1;
+      const viewW = W / z;
+      const viewH = H / z;
+      const startC = Math.floor(camX / TILE_SIZE);
+      const endC = Math.floor((camX + viewW - 1) / TILE_SIZE);
+      const startR = Math.floor(camY / TILE_SIZE);
+      const endR = Math.floor((camY + viewH - 1) / TILE_SIZE);
+      const visCols = Math.max(1, endC - startC + 1);
+      const visRows = Math.max(1, endR - startR + 1);
+      // Small & Big corner maps show the EXACT same screen viewport — only box scale differs!
+      const maxBoxW = isMedium ? Math.min(340, Math.round(W * 0.34)) : Math.min(200, Math.round(W * 0.22));
+      const maxBoxH = isMedium ? Math.min(264, Math.max(150, Math.round(H * 0.34))) : Math.min(156, Math.max(96, Math.round(H * 0.22)));
+      const cellPx = Math.max(0.5, Math.min(maxBoxW / visCols, maxBoxH / visRows));
+      const gridW = Math.max(40, Math.round(visCols * cellPx));
+      const gridH = Math.max(30, Math.round(visRows * cellPx));
+      this._lastCornerMapRect = { startC, endC, startR, endR, visCols, visRows, cellPx, gridW, gridH, mode: this.cornerMapMode };
+      const stride = Math.max(1, Math.ceil(Math.sqrt((visCols * visRows) / 5500)));
+      const drawSize = Math.ceil(cellPx * stride);
       const headerH = 18;
       const footerH = isMedium ? 16 : 0;
       const padX = 6;
@@ -6612,10 +6654,10 @@
       const solidR = body.id === "earth" ? Space.EARTH_SOLID_R : body.collisionRadius;
       const tNow = this.time * 5.2;
 
-      for (let ry = 0; ry < visRows; ry++) {
+      for (let ry = 0; ry < visRows; ry += stride) {
         const r = startR + ry;
         const py = gy + ry * cellPx;
-        for (let cx = 0; cx < visCols; cx++) {
+        for (let cx = 0; cx < visCols; cx += stride) {
           const c = startC + cx;
           const px = gx + cx * cellPx;
           const dist = Math.hypot(c - cxB, r - cyB);
@@ -6628,12 +6670,12 @@
             } else {
               ctx.fillStyle = "#04060d";
             }
-            ctx.fillRect(px, py, cellPx, cellPx);
+            ctx.fillRect(px, py, drawSize, drawSize);
             continue;
           }
           if (!this.isTileExploredOnBody(body.id, c, r)) {
             ctx.fillStyle = "#04060d";
-            ctx.fillRect(px, py, cellPx, cellPx);
+            ctx.fillRect(px, py, drawSize, drawSize);
             continue;
           }
           const t = this.getActiveTile(c, r, body.id);
@@ -6662,7 +6704,7 @@
           } else {
             ctx.fillStyle = t.sub >= 10 ? "#18182a" : t.sub >= 5 ? (body.mantleColor || "#334155") : (body.crustColor || "#64748b");
           }
-          ctx.fillRect(px, py, cellPx, cellPx);
+          ctx.fillRect(px, py, drawSize, drawSize);
         }
       }
 
@@ -6670,26 +6712,9 @@
         this.drawMapSurfaceOverlay(ctx, gx, gy, startC, endC, startR, endR, cellPx, false);
       }
 
-      // White live camera viewport rectangle centered seamlessly
-      const z = this.worldZoom || 1;
-      const sc0 = Math.max(startC, Math.floor(camX / TILE_SIZE));
-      const sc1 = Math.min(endC, Math.floor((camX + W / z) / TILE_SIZE));
-      const sr0 = Math.max(startR, Math.floor(camY / TILE_SIZE));
-      const sr1 = Math.min(endR, Math.floor((camY + H / z) / TILE_SIZE));
-      if (sc0 <= sc1 && sr0 <= sr1) {
-        ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(
-          gx + (sc0 - startC) * cellPx,
-          gy + (sr0 - startR) * cellPx,
-          (sc1 - sc0 + 1) * cellPx,
-          (sr1 - sr0 + 1) * cellPx
-        );
-      }
-
-      // Always centered white player square + live Co-op partner marker
-      const rigPx = gx + halfC * cellPx + cellPx * 0.5;
-      const rigPy = gy + halfR * cellPx + cellPx * 0.5;
+      // Player marker at true screen-relative position + live Co-op partner marker
+      const rigPx = Math.max(gx + 2, Math.min(gx + gridW - 2, gx + (this.player.col - startC + 0.5) * cellPx));
+      const rigPy = Math.max(gy + 2, Math.min(gy + gridH - 2, gy + (this.player.row - startR + 0.5) * cellPx));
       ctx.fillStyle = "#090a0f";
       ctx.fillRect(Math.round(rigPx) - 3, Math.round(rigPy) - 3, 7, 7);
       ctx.fillStyle = "#ffffff";
@@ -6729,27 +6754,24 @@
         this.drawUnifiedCircularMinimap(ctx, W, H, cx, cy, stats);
         return;
       }
-      const b = this.getMapBounds(cx, cy, W, H, stats);
       const isMedium = this.cornerMapMode === 2;
-      const accCols = Math.max(1, b.visC1 - b.visC0 + 1);
-      const maxBoxW = isMedium ? Math.min(286, Math.round(W * 0.34)) : Math.min(188, Math.round(W * 0.22));
-      const zScale = Math.pow(Math.max(0.09, Math.min(1, this.worldZoom || 1)), 0.52);
-      const cellPx = Math.max(2, (isMedium ? 4.4 : 3.4) * zScale);
+      const z = this.worldZoom || 1;
+      const viewW = W / z;
+      const viewH = H / z;
+      const startC = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(cx / TILE_SIZE)));
+      const endC = Math.max(startC, Math.min(GRID_COLS - 1, Math.floor((cx + viewW - 1) / TILE_SIZE)));
+      const startR = Math.max(SKY_TOP_ROW, Math.min(ANTIPODE_BOT_ROW, Math.floor(cy / TILE_SIZE)));
+      const endR = Math.max(startR, Math.min(ANTIPODE_BOT_ROW, Math.floor((cy + viewH - 1) / TILE_SIZE)));
+      const visCols = Math.max(1, endC - startC + 1);
+      const visRows = Math.max(1, endR - startR + 1);
 
-      const maxColsFit = Math.max(18, Math.floor(maxBoxW / cellPx));
-      const visCols = Math.min(accCols, maxColsFit);
-      const startC = Math.max(b.visC0, Math.min(b.visC1 - visCols + 1, this.player.col - Math.floor(visCols * 0.5)));
-      const endC = startC + visCols - 1;
-
-      const maxBoxH = isMedium ? Math.min(276, Math.max(140, H - 200)) : Math.min(176, Math.max(112, H - 230));
-      const accRowSpan = Math.max(1, b.accR1 - b.accR0 + 1);
-      const visRows = Math.min(accRowSpan, Math.max(12, Math.floor(maxBoxH / cellPx)));
-      const idealTop = this.player.row - Math.floor(visRows * 0.36);
-      const startR = Math.max(b.accR0, Math.min(b.accR1 - visRows + 1, idealTop));
-      const endR = startR + visRows - 1;
-
+      // Small & Big corner maps show the EXACT same screen viewport — only box scale differs!
+      const maxBoxW = isMedium ? Math.min(340, Math.round(W * 0.34)) : Math.min(200, Math.round(W * 0.22));
+      const maxBoxH = isMedium ? Math.min(264, Math.max(150, Math.round(H * 0.34))) : Math.min(156, Math.max(96, Math.round(H * 0.22)));
+      const cellPx = Math.max(1, Math.min(maxBoxW / visCols, maxBoxH / visRows));
       const gridW = Math.round(visCols * cellPx);
       const gridH = Math.round(visRows * cellPx);
+      this._lastCornerMapRect = { startC, endC, startR, endR, visCols, visRows, cellPx, gridW, gridH, mode: this.cornerMapMode };
       const headerH = 18;
       const footerH = isMedium ? 16 : 0;
       const padX = 6;
@@ -6803,23 +6825,6 @@
         }
       }
 
-      // Live screen viewport frame
-      if (b.extra > 0) {
-        const sc0 = Math.max(startC, b.screenC0);
-        const sc1 = Math.min(endC, b.screenC1);
-        const sr0 = Math.max(startR, b.rawScreenR0);
-        const sr1 = Math.min(endR, b.rawScreenR1);
-        if (sc0 <= sc1 && sr0 <= sr1) {
-          const sx = gridX + (sc0 - startC) * cellPx;
-          const sy = gridY + (sr0 - startR) * cellPx;
-          const sw = (sc1 - sc0 + 1) * cellPx;
-          const sh = (sr1 - sr0 + 1) * cellPx;
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(sx, sy, sw, sh);
-        }
-      }
-
       // Player square at true col & row (including -1 on surface!)
       const pXCenter = gridX + (this.player.col - startC + 0.5) * cellPx;
       const pYCenter = gridY + (this.player.row - startR + 0.5) * cellPx;
@@ -6848,8 +6853,7 @@
       ctx.font = 'bold 10px "Courier New", monospace';
       ctx.fillStyle = "#7dd3fc";
       ctx.textAlign = "left";
-      const mapLabel = b.isFull ? "MAP 1:1 · FULL" : b.extra === 0 ? "MAP 1:1 · SCR" : `MAP 1:1 +${b.extra}`;
-      ctx.fillText(mapLabel, mx + 6, my + 13);
+      ctx.fillText("MAP · SCREEN", mx + 6, my + 13);
 
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "right";
