@@ -5969,7 +5969,7 @@
         const lodOres = [];
         const lodTps = [];
         const lodCore = [];
-        const oreStep = Math.max(1, Math.ceil((vCols * vRows) / 1400));
+        const oreStep = Math.max(1, Math.ceil((vCols * vRows * 0.14) / 1400));
 
         for (let ry = 0; ry < vRows; ry++) {
           const r = lr0 + ry;
@@ -7810,7 +7810,8 @@
       this._lastCornerMapRect = { startC, endC, startR, endR, camTileX, camTileY, exactCols, exactRows, visCols, visRows, cellPx, gridW, gridH, pad, mode: this.cornerMapMode };
 
       const headerH = 18;
-      const footerH = isMedium ? 16 : 0;
+      const showFooter = isMedium || maxZoomLv > 0;
+      const footerH = showFooter ? 16 : 0;
       const padX = 6;
       const mw = gridW + padX * 2;
       const mh = headerH + gridH + footerH + 4;
@@ -7987,7 +7988,7 @@
           : null;
         if (veinBuf) this._circMiniVeinBuf = veinBuf;
         const ores = [];
-        const miniOreMod = Math.max(1, Math.ceil((bufW * bufH) / 1400));
+        const miniOreMod = Math.max(1, Math.ceil((bufW * bufH * 0.14) / 1400));
         for (let by = 0; by < bufH; by++) {
           const r = reqR0 + by * stride;
           for (let bx = 0; bx < bufW; bx++) {
@@ -8162,14 +8163,17 @@
       ctx.fillRect(Math.round(rigPx) - 3, Math.round(rigPy) - 3, 7, 7);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(Math.round(rigPx) - 2, Math.round(rigPy) - 2, 5, 5);
-      if (this.coopPartner && this.coopPartner.online && this.coopPartner.bodyId === body.id) {
-        const px2 = gx + ((this.coopPartner.renderX || (this.coopPartner.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
-        const py2 = gy + (((this.coopPartner.renderY || (this.coopPartner.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
-        if (px2 >= gx && px2 <= gx + gridW && py2 >= gy && py2 <= gy + gridH) {
-          ctx.fillStyle = "#090a0f";
-          ctx.fillRect(Math.round(px2) - 3, Math.round(py2) - 3, 7, 7);
-          ctx.fillStyle = "#22d3ee";
-          ctx.fillRect(Math.round(px2) - 2, Math.round(py2) - 2, 5, 5);
+      if (this.coopPlayers && this.coopPlayers.size > 0) {
+        for (const pt of this.coopPlayers.values()) {
+          if (!pt || !pt.online || pt.bodyId !== body.id) continue;
+          const px2 = gx + ((pt.renderX || (pt.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
+          const py2 = gy + (((pt.renderY || (pt.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
+          if (px2 >= gx && px2 <= gx + gridW && py2 >= gy && py2 <= gy + gridH) {
+            ctx.fillStyle = "#090a0f";
+            ctx.fillRect(Math.round(px2) - 3, Math.round(py2) - 3, 7, 7);
+            ctx.fillStyle = "#22d3ee";
+            ctx.fillRect(Math.round(px2) - 2, Math.round(py2) - 2, 5, 5);
+          }
         }
       }
       ctx.restore();
@@ -8183,13 +8187,17 @@
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "right";
       ctx.fillText(`${this.getDepthMeters()}m`, mx + mw - 6, my + 13);
-      // Item #31: Move [Z] zoom hint into bottom footer!
-      if (isMedium) {
+      // Item #31: Move [Z] zoom hint into bottom footer on both small & medium minimaps!
+      if (showFooter) {
         ctx.font = 'bold 9px "Courier New", monospace';
         ctx.textAlign = "center";
         ctx.fillStyle = "#fde047";
         const zFoot = maxZoomLv > 0 ? (pad > 0 ? `[Z] +${pad} · ` : "[Z] ZOOM · ") : "";
-        ctx.fillText(`${zFoot}[F] FULL MAP · [M] HIDE`, mx + mw * 0.5, my + mh - 5);
+        ctx.fillText(
+          isMedium ? `${zFoot}[F] FULL MAP · [M] HIDE` : (pad > 0 ? `[Z] ZOOM +${pad}` : "[Z] ZOOM"),
+          mx + mw * 0.5,
+          my + mh - 5
+        );
       }
       ctx.restore();
     }
@@ -8228,7 +8236,8 @@
       this._lastCornerMapRect = { startC, endC, startR, endR, camTileX, camTileY, exactCols, exactRows, cellPx, gridW, gridH, pad, mode: this.cornerMapMode };
 
       const headerH = 18;
-      const footerH = isMedium ? 16 : 0;
+      const showFooter = isMedium || maxZoomLv > 0;
+      const footerH = showFooter ? 16 : 0;
       const padX = 6;
       const mw = gridW + padX * 2;
       const mh = headerH + gridH + footerH + 4;
@@ -8303,14 +8312,17 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(Math.round(px) - pHalf, Math.round(py) - pHalf, pSize, pSize);
 
-      if (this.coopPartner && this.coopPartner.online && this.coopPartner.bodyId === "earth") {
-        const px2 = gridX + ((this.coopPartner.renderX || (this.coopPartner.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
-        const py2 = gridY + (((this.coopPartner.renderY || (this.coopPartner.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
-        if (px2 >= gridX && px2 <= gridX + gridW && py2 >= gridY && py2 <= gridY + gridH) {
-          ctx.fillStyle = "#090a0f";
-          ctx.fillRect(Math.round(px2) - pHalf - 1, Math.round(py2) - pHalf - 1, pSize + 2, pSize + 2);
-          ctx.fillStyle = "#22d3ee";
-          ctx.fillRect(Math.round(px2) - pHalf, Math.round(py2) - pHalf, pSize, pSize);
+      if (this.coopPlayers && this.coopPlayers.size > 0) {
+        for (const pt of this.coopPlayers.values()) {
+          if (!pt || !pt.online || pt.bodyId !== "earth") continue;
+          const px2 = gridX + ((pt.renderX || (pt.col + 0.5) * TILE_SIZE) / TILE_SIZE - camTileX) * cellPx;
+          const py2 = gridY + (((pt.renderY || (pt.row + 0.5) * TILE_SIZE) - TILE_SIZE * 0.5) / TILE_SIZE - camTileY) * cellPx;
+          if (px2 >= gridX && px2 <= gridX + gridW && py2 >= gridY && py2 <= gridY + gridH) {
+            ctx.fillStyle = "#090a0f";
+            ctx.fillRect(Math.round(px2) - pHalf - 1, Math.round(py2) - pHalf - 1, pSize + 2, pSize + 2);
+            ctx.fillStyle = "#22d3ee";
+            ctx.fillRect(Math.round(px2) - pHalf, Math.round(py2) - pHalf, pSize, pSize);
+          }
         }
       }
       ctx.restore();
@@ -8326,13 +8338,17 @@
       ctx.textAlign = "right";
       ctx.fillText(`${this.getDepthMeters()}m`, mx + mw - 6, my + 13);
 
-      // Item #31: Move [Z] zoom hint into bottom footer!
-      if (isMedium) {
+      // Item #31: Move [Z] zoom hint into bottom footer on both small & medium minimaps!
+      if (showFooter) {
         ctx.font = 'bold 9px "Courier New", monospace';
         ctx.textAlign = "center";
         ctx.fillStyle = "#fde047";
         const zFoot = maxZoomLv > 0 ? (pad > 0 ? `[Z] +${pad} · ` : "[Z] ZOOM · ") : "";
-        ctx.fillText(`${zFoot}[F] FULL MAP · [M] HIDE`, mx + mw * 0.5, my + mh - 5);
+        ctx.fillText(
+          isMedium ? `${zFoot}[F] FULL MAP · [M] HIDE` : (pad > 0 ? `[Z] ZOOM +${pad}` : "[Z] ZOOM"),
+          mx + mw * 0.5,
+          my + mh - 5
+        );
       }
       ctx.restore();
     }
@@ -8498,7 +8514,7 @@
       const cRgb = [(cN >> 16) & 255, (cN >> 8) & 255, cN & 255];
       const coreR = Space.getBodyCoreRadius(body);
       const ores = [];
-      const oreStep = 4;
+      const oreStep = body.id === "earth" ? 6 : 4;
 
       for (let py = 0; py < SZ; py++) {
         const r = Math.floor(cyB + (py - half) * scale);
@@ -8728,7 +8744,7 @@
           if (showDetailedTiles) {
             const dStep = Math.max(1, Math.ceil(Math.sqrt((bufW * bufH) / 52000)));
             // Item #35: Deterministic hash-stratified all-layer ore sampling (cap 1400)
-            const spOreMod = Math.max(1, Math.ceil((bufW * bufH) / (dStep * dStep * 2800)));
+            const spOreMod = Math.max(1, Math.ceil((((bufW / dStep) * (bufH / dStep)) * 0.14) / 1400));
             for (let py = 0; py < bufH; py += dStep) {
               const r = Math.floor(rCenter + (py - oyBase) / zoom);
               for (let px = 0; px < bufW; px += dStep) {
@@ -8853,6 +8869,7 @@
               const mCols = Math.max(1, mcMax - mcMin + 1);
               const mRows = Math.max(1, mrMax - mrMin + 1);
               const mStep = Math.max(1, Math.ceil(Math.sqrt((mCols * mRows) / maxMacroCells)));
+              const vOreMod = Math.max(1, Math.ceil((((mCols / mStep) * (mRows / mStep)) * 0.25) / 1400));
               const vSz = Math.max(2, Math.ceil(zoom * 2.5));
               for (let mc = mcMin; mc <= mcMax; mc += mStep) {
                 for (let mr = mrMin; mr <= mrMax; mr += mStep) {
@@ -8872,8 +8889,47 @@
                       data[di] = rr; data[di + 1] = gg; data[di + 2] = bb; data[di + 3] = 255;
                     }
                   }
-                  if (ores.length < 1400) {
+                  if (ores.length < 1400 && (Space.coordHash(seed, body.idx || 0, mc, mr) % vOreMod === 0)) {
                     ores.push({ c: vein.vc, r: vein.vr, col: m?.shineColor || "#ffffff", isNat: Space.isNativeMineralForBody(body, vein.mineralIdx) });
+                  }
+                }
+              }
+            } else if (isEarth && zoom >= 0.08) {
+              // Item #35: Deterministic world-aligned ore sampling across ALL Earth strata & depths on analytical zoom
+              const spanC = Math.max(1, endC - startC + 1);
+              const spanR = Math.max(1, endR - startR + 1);
+              const eStep = Math.max(2, Math.ceil(Math.sqrt((spanC * spanR) / 6500)));
+              const eOreMod = Math.max(1, Math.ceil((((spanC / eStep) * (spanR / eStep)) * 0.16) / 1400));
+              const eStartC = Math.floor(startC / eStep) * eStep;
+              const eStartR = Math.floor(startR / eStep) * eStep;
+              const eSz = Math.max(1, Math.min(2, Math.ceil(zoom * 1.5)));
+              const eMaxR2 = (solidR - 1) * (solidR - 1);
+              for (let r = eStartR; r <= endR; r += eStep) {
+                const dr = r - cyB;
+                const dr2 = dr * dr;
+                const sy = Math.floor(oyBase + (r - rCenter) * zoom);
+                if (sy + eSz < 0 || sy >= bufH) continue;
+                for (let c = eStartC; c <= endC; c += eStep) {
+                  const dc = c - cxB;
+                  if (dc * dc + dr2 > eMaxR2) continue;
+                  const sx = Math.floor(oxBase + (c - cCenter) * zoom);
+                  if (sx + eSz < 0 || sx >= bufW) continue;
+                  const t = this.getActiveTile(c, r, "earth");
+                  if (t.type !== TILE.MINERAL) continue;
+                  const m = Space.getAnyMineralByIndex(t.sub);
+                  const rgb = t.sub <= 20 ? MINERAL_RGB[t.sub] : null;
+                  let rr = 250, gg = 204, bb = 21;
+                  if (rgb) { rr = rgb[0]; gg = rgb[1]; bb = rgb[2]; }
+                  else if (m && m.color) { const hn = parseInt(String(m.color).replace("#", ""), 16) || 0xfacc15; rr = (hn >> 16) & 255; gg = (hn >> 8) & 255; bb = hn & 255; }
+                  for (let yy = Math.max(0, sy); yy < Math.min(bufH, sy + eSz); yy++) {
+                    const pRow = yy * bufW;
+                    for (let xx = Math.max(0, sx); xx < Math.min(bufW, sx + eSz); xx++) {
+                      const di = (pRow + xx) * 4;
+                      data[di] = rr; data[di + 1] = gg; data[di + 2] = bb; data[di + 3] = 255;
+                    }
+                  }
+                  if (ores.length < 1400 && (Space.coordHash(seed, 0, c, r) % eOreMod === 0)) {
+                    ores.push({ c, r, col: m?.shineColor || "#ffffff", isNat: true });
                   }
                 }
               }

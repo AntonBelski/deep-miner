@@ -264,15 +264,22 @@ html, body {
   box-sizing: border-box;
 }
 
-.hud-btn:hover {
-  border-color: #f59e0b;
-  background: #1e293b;
+.hud-btn.active {
+  border-color: #475569;
+  background: #0f172a;
+  color: #f8fafc;
 }
 
-.hud-btn.active {
+.hud-btn.active kbd {
+  color: #38bdf8;
   border-color: #38bdf8;
-  background: #0c4a6e;
-  color: #e0f2fe;
+}
+
+.hud-btn:hover,
+.hud-btn.active:hover {
+  border-color: #f59e0b;
+  background: #1e293b;
+  color: #f8fafc;
 }
 
 .fullmap-bar {
