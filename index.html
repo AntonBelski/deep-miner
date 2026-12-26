@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Deep Miner — Classic 2D Underground Mining Game</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛏️</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=space27" />
+  <link rel="stylesheet" href="./styles.css?v=space28" />
 </head>
 <body>
   <canvas id="miner-canvas"></canvas>
@@ -32,13 +32,20 @@
         </div>
         <div class="mission-pill" id="hud-mission">Mission: First Excavation</div>
         <div class="save-badge-row">
-          <div class="save-badge" id="hud-save-badge">💾 AUTO 1s</div>
+          <button type="button" class="save-badge save-action-btn" id="btn-hud-save" title="Save to current slot (manual save only)">💾 SAVE</button>
+          <button type="button" class="save-badge save-action-btn" id="btn-hud-save-as" title="Save As / Manage 10 Save Slots">📁 SLOTS</button>
+          <span class="save-badge diff-badge" id="hud-diff-badge">CANONICAL</span>
           <div class="drill-width-ctrl hidden" id="drill-width-ctrl" title="Select active Drill Width">
             <button type="button" class="dw-btn" id="dw-dec" title="Narrower Drill Width">−</button>
             <span class="dw-val" id="dw-val">3b</span>
             <button type="button" class="dw-btn" id="dw-inc" title="Wider Drill Width">+</button>
           </div>
           <button type="button" class="save-badge test-cash-btn hidden" id="btn-test-add-cash" title="Localhost ?test=1 mode: Add $50,000,000">+$50M</button>
+        </div>
+        <div class="hud-coop-pill hidden" id="hud-coop-pill">
+          <span id="coop-partner-txt">👥 Waiting...</span>
+          <button type="button" class="coop-mini-btn" id="btn-coop-gift" title="Send Cash to Co-op Partner">💸</button>
+          <button type="button" class="coop-mini-btn" id="btn-coop-ping" title="Ping your location to Partner">📍</button>
         </div>
         <div class="drill-cap-pill hidden" id="hud-drill-cap">Earth Cap: 5×</div>
       </div>
@@ -167,9 +174,12 @@
       </div>
 
       <div class="welcome-btns">
-        <button id="btn-continue" class="cta-btn hidden">▶ CONTINUE MINE</button>
-        <button id="btn-new-game" class="cta-btn primary">⛏️ START NEW MINE</button>
+        <button id="btn-continue" class="cta-btn hidden">▶ CONTINUE</button>
+        <button id="btn-new-game" class="cta-btn primary">⛏️ NEW SOLO MINE</button>
+        <button id="btn-welcome-slots" class="cta-btn">📁 LOAD SAVE (0/10)</button>
+        <button id="btn-welcome-coop" class="cta-btn" style="border-color:#22d3ee;color:#7dd3fc;">👥 CO-OP ROOM</button>
       </div>
+      <div id="welcome-panel" class="welcome-panel hidden"></div>
     </div>
   </div>
 
@@ -207,12 +217,13 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=space27"></script>
-  <script src="./js/space.js?v=space27"></script>
-  <script src="./js/achievements.js?v=space27"></script>
-  <script src="./js/audio.js?v=space27"></script>
-  <script src="./js/world.js?v=space27"></script>
-  <script src="./js/game.js?v=space27"></script>
-  <script src="./js/ui.js?v=space27"></script>
+  <script src="./js/config.js?v=space28"></script>
+  <script src="./js/space.js?v=space28"></script>
+  <script src="./js/achievements.js?v=space28"></script>
+  <script src="./js/audio.js?v=space28"></script>
+  <script src="./js/world.js?v=space28"></script>
+  <script src="./js/coop.js?v=space28"></script>
+  <script src="./js/game.js?v=space28"></script>
+  <script src="./js/ui.js?v=space28"></script>
 </body>
 </html>

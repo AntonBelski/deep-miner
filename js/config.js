@@ -746,21 +746,6 @@
         { name: "Obsidian Zero-K Shield", cost: 380000, safeDepth: 5200, lavaMult: 0.15, family: "obsidian" },
       ],
     },
-    mapRange: {
-      id: "mapRange",
-      name: "Map Vision",
-      icon: "🗺️",
-      desc: "Expands fog-of-war scan radius & zooms out your corner map [M] and full map [F].",
-      tiers: [
-        { name: "Starter Screen View", cost: 0, extraTiles: 0, family: "starter", summary: "Shows only what fits on your screen" },
-        { name: "Stone Scout Optics (+8 sq)", cost: 400, extraTiles: 8, family: "stone", summary: "+8 squares (+40m) beyond screen" },
-        { name: "Bronze Survey Lens (+16 sq)", cost: 1600, extraTiles: 16, family: "bronze", summary: "+16 squares (+80m) beyond screen" },
-        { name: "Sapphire Cartographer (+28 sq)", cost: 5800, extraTiles: 28, family: "sapphire", summary: "+28 squares (+140m) beyond screen" },
-        { name: "Titanium Deep Radar (+44 sq)", cost: 20000, extraTiles: 44, family: "titanium", summary: "+44 squares (+220m) beyond screen" },
-        { name: "Adamantite Satellite (+64 sq)", cost: 70000, extraTiles: 64, family: "adamantite", summary: "+64 squares (+320m) beyond screen" },
-        { name: "Planetary Full Scan", cost: 220000, extraTiles: 2200, family: "planetary", summary: "Unlocks full-map scrolling across all explored depths" },
-      ],
-    },
     tpScanner: {
       id: "tpScanner",
       name: "Teleport Locator",
@@ -967,6 +952,96 @@
     return UPGRADE_FAMILIES[famId] || UPGRADE_FAMILIES.starter;
   }
 
+  const CASH_DIGIT_COLORS = ["#f8fafc", "#facc15", "#4ade80", "#38bdf8", "#f472b6"];
+
+  const DRILL_WIDTH_LADDER = [1, 3, 5, 7, 11, 15, 21, 27, 35, 45, 60];
+
+  function snapDrillWidthToLadder(w) {
+    const val = Math.max(1, Number(w) || 1);
+    let best = 1;
+    for (let i = 0; i < DRILL_WIDTH_LADDER.length; i++) {
+      if (DRILL_WIDTH_LADDER[i] <= val) best = DRILL_WIDTH_LADDER[i];
+      else break;
+    }
+    return best;
+  }
+
+  function getSwathRange(w) {
+    const n = Math.max(1, Math.floor(Number(w) || 1));
+    const left = -Math.floor((n - 1) / 2);
+    return { left, right: left + n - 1 };
+  }
+
+  const MAX_SAVE_SLOTS = 10;
+  const SLOTS_INDEX_KEY = "deep_miner_slots_index_v1";
+  const SLOT_DATA_PREFIX = "deep_miner_slot_data_";
+  const ACTIVE_SLOT_KEY = "deep_miner_active_slot_v1";
+  const DEVICE_ID_KEY = "deep_miner_device_id_v1";
+
+  const DIFFICULTY_ORDER = ["easy", "medium", "hard", "extreme", "canonical"];
+  const DIFFICULTIES = {
+    easy: {
+      id: "easy",
+      name: "Easy",
+      color: "#4ade80",
+      oreFreqMult: 1.80,
+      oreValueMult: 1.60,
+      upgradeCostMult: 0.55,
+      fuelUseMult: 0.65,
+      rescueFee: 0.15,
+      maxStage: "earth_core",
+      summary: "Ends after Earth Core & Obsidian shell (5,250m) · +80% ores · -45% prices",
+    },
+    medium: {
+      id: "medium",
+      name: "Medium",
+      color: "#38bdf8",
+      oreFreqMult: 1.45,
+      oreValueMult: 1.30,
+      upgradeCostMult: 0.72,
+      fuelUseMult: 0.80,
+      rescueFee: 0.25,
+      maxStage: "levitation",
+      summary: "Reach 10,000m Antipode & Levitate (no Space/Moon) · +45% ores · -28% prices",
+    },
+    hard: {
+      id: "hard",
+      name: "Hard",
+      color: "#facc15",
+      oreFreqMult: 1.22,
+      oreValueMult: 1.15,
+      upgradeCostMult: 0.85,
+      fuelUseMult: 0.90,
+      rescueFee: 0.30,
+      maxStage: "moon_core",
+      summary: "Unlocks 2D Earth, Flight & Moon (ends after Moon Core) · +22% ores",
+    },
+    extreme: {
+      id: "extreme",
+      name: "Extreme",
+      color: "#f97316",
+      oreFreqMult: 1.10,
+      oreValueMult: 1.05,
+      upgradeCostMult: 0.92,
+      fuelUseMult: 0.95,
+      rescueFee: 0.35,
+      maxStage: "solar_system",
+      summary: "Full Solar System through The Sun's Core · +10% ores",
+    },
+    canonical: {
+      id: "canonical",
+      name: "Canonical",
+      color: "#f43f5e",
+      oreFreqMult: 1.0,
+      oreValueMult: 1.0,
+      upgradeCostMult: 1.0,
+      fuelUseMult: 1.0,
+      rescueFee: 0.35,
+      maxStage: "interstellar",
+      summary: "Original hardcore balance (unchanged) · Solar System + future Star Systems & Galaxies",
+    },
+  };
+
   window.MinerApp = window.MinerApp || {};
   window.MinerApp.Config = {
     TILE_SIZE,
@@ -977,6 +1052,17 @@
     SAVE_KEY,
     BACKUP_SAVE_KEY,
     AUDIO_PREFS_KEY,
+    MAX_SAVE_SLOTS,
+    SLOTS_INDEX_KEY,
+    SLOT_DATA_PREFIX,
+    ACTIVE_SLOT_KEY,
+    DEVICE_ID_KEY,
+    CASH_DIGIT_COLORS,
+    DRILL_WIDTH_LADDER,
+    snapDrillWidthToLadder,
+    getSwathRange,
+    DIFFICULTY_ORDER,
+    DIFFICULTIES,
     API_BASE,
     IS_LOCALHOST,
     IS_TEST_MODE,

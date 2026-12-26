@@ -26,7 +26,8 @@
     { id: "upgrades", label: "Upgrades (80)" },
     { id: "teleports", label: "Teleports (25)" },
     { id: "volume", label: "Ore Totals (30)" },
-    { id: "mastery", label: "Core & Mastery (65)" },
+    { id: "mastery", label: "Core & Mastery (71)" },
+    { id: "coop", label: "Co-op (16)" },
   ];
 
   function clampTier(t) {
@@ -202,15 +203,15 @@
       }
     }
 
-    const totalUpgTargets = [1, 3, 5, 8, 12, 16, 20, 25, 30, 36, 42, 48, 55, 60];
+    const totalUpgTargets = [1, 3, 5, 8, 12, 16, 20, 24, 28, 32, 37, 42, 48, 54];
     for (let i = 0; i < totalUpgTargets.length; i++) {
       const ut = totalUpgTargets[i];
-      const aTier = ut <= 3 ? 1 : ut <= 12 ? 2 : ut <= 25 ? 3 : ut <= 42 ? 4 : ut < 60 ? 5 : 6;
+      const aTier = ut <= 3 ? 1 : ut <= 12 ? 2 : ut <= 24 ? 3 : ut <= 37 ? 4 : ut < 54 ? 5 : 6;
       add(
         `upg_total_${ut}`,
         "upgrades",
         aTier,
-        `Engineer Lv.${ut} (${ut}/60)`,
+        `Engineer Lv.${ut} (${ut}/54)`,
         `Purchase ${ut} total upgrades across all rig systems.`,
         ut,
         (_s, agg) => agg.totalUpg
@@ -444,12 +445,37 @@
       const c = s.consumables || {};
       return (c.reserve_fuel > 0 ? 1 : 0) + (c.repair_kit > 0 ? 1 : 0) + (c.dynamite > 0 ? 1 : 0) + (c.teleporter > 0 ? 1 : 0);
     });
+    add("manual_save_first", "mastery", 1, "Logged Expedition", "Manually save your expedition into one of your 10 save slots.", 1, (s) => s.manualSavesCount || 0);
+    add("diff_easy_clear", "mastery", 2, "Easy Campaign Complete", "Clear Earth Core & Obsidian shell on Easy difficulty.", 1, (s) => (s.easyCompleted ? 1 : 0));
+    add("diff_medium_clear", "mastery", 3, "Medium Campaign Complete", "Reach 10,000m and achieve Levitation on Medium difficulty.", 1, (s) => (s.mediumCompleted ? 1 : 0));
+    add("diff_hard_clear", "mastery", 4, "Hard Campaign Complete", "Break The Moon's Core on Hard difficulty.", 1, (s) => (s.hardCompleted ? 1 : 0));
+    add("diff_extreme_clear", "mastery", 5, "Extreme Campaign Complete", "Conquer The Sun's Core on Extreme difficulty.", 1, (s) => (s.extremeCompleted ? 1 : 0));
+    add("diff_canonical_clear", "mastery", 6, "Canonical Legend", "Conquer The Sun's Core on Canonical difficulty.", 1, (s) => (s.canonicalCompleted ? 1 : 0));
 
     if (list.length !== TOTAL_ACHIEVEMENTS) {
       throw new Error(`Expected ${TOTAL_ACHIEVEMENTS} achievements, got ${list.length}`);
     }
     return list;
   }
+
+  const COOP_ACHIEVEMENTS = [
+    { id: "coop_join", cat: "coop", tier: 1, name: "Crew Assembled", desc: "Enter a 2-player Co-op Room.", target: 1, valFn: (s) => (s.isCoop ? 1 : 0) },
+    { id: "coop_dig_100", cat: "coop", tier: 1, name: "Partner Excavators", desc: "Dig 100 blocks inside a Co-op world.", target: 100, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },
+    { id: "coop_dig_1000", cat: "coop", tier: 2, name: "Deep Duo", desc: "Dig 1,000 blocks inside a Co-op world.", target: 1000, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },
+    { id: "coop_dig_5000", cat: "coop", tier: 4, name: "Twin Tunnelers", desc: "Dig 5,000 blocks inside a Co-op world.", target: 5000, valFn: (s) => (s.isCoop ? s.blocksDug || 0 : 0) },
+    { id: "coop_gift_1", cat: "coop", tier: 1, name: "Share the Haul", desc: "Send Cash to your Co-op partner.", target: 1, valFn: (s) => s.coopCashGifted || 0 },
+    { id: "coop_gift_1m", cat: "coop", tier: 3, name: "Million-Dollar Partner", desc: "Send $1,000,000+ to your Co-op partner.", target: 1000000, valFn: (s) => s.coopCashGifted || 0 },
+    { id: "coop_gift_1b", cat: "coop", tier: 5, name: "Cosmic Syndicate", desc: "Send $1,000,000,000+ to your Co-op partner.", target: 1000000000, valFn: (s) => s.coopCashGifted || 0 },
+    { id: "coop_sync_save", cat: "coop", tier: 1, name: "Synchronized Log", desc: "Save a Co-op room for both players.", target: 1, valFn: (s) => s.coopSavesCount || 0 },
+    { id: "coop_tp_share", cat: "coop", tier: 2, name: "Shared Relay", desc: "Link a Teleport Gate together in Co-op.", target: 1, valFn: (s) => (s.isCoop && Array.isArray(s.discoveredTeleports) ? s.discoveredTeleports.length : 0) },
+    { id: "coop_earth_core", cat: "coop", tier: 4, name: "Twin Core Breakers", desc: "Shatter Earth's Core together in Co-op.", target: 1, valFn: (s) => (s.isCoop && s.planetCoreBroken ? 1 : 0) },
+    { id: "coop_levitate_self", cat: "coop", tier: 3, name: "First To Float", desc: "Reach 10,000m levitation in Co-op.", target: 1, valFn: (s) => (s.isCoop && s.coopLevitated && (s.coopLevitated[s.coopSlot || 1]) ? 1 : 0) },
+    { id: "coop_levitate_both", cat: "coop", tier: 5, name: "Dual Ascension", desc: "BOTH players complete 5-min levitation to unlock 2D Earth & Moon!", target: 2, valFn: (s) => (s.coopLevitated ? (s.coopLevitated[1] ? 1 : 0) + (s.coopLevitated[2] ? 1 : 0) : 0) },
+    { id: "coop_moon_core", cat: "coop", tier: 4, name: "Lunar Partnership", desc: "Break The Moon's Core together in Co-op.", target: 1, valFn: (s) => (s.isCoop && Array.isArray(s.coredBodies) && s.coredBodies.includes("moon") ? 1 : 0) },
+    { id: "coop_two_worlds", cat: "coop", tier: 3, name: "Worlds Apart", desc: "Explore two different planets/moons simultaneously with your partner.", target: 1, valFn: (s) => (s.coopTwoWorlds ? 1 : 0) },
+    { id: "coop_ping", cat: "coop", tier: 1, name: "Vein Beacon", desc: "Send a location ping to your Co-op partner.", target: 1, valFn: (s) => s.coopPingsSent || 0 },
+    { id: "coop_sun_core", cat: "coop", tier: 6, name: "Binary Stars", desc: "Conquer The Sun's Core together in Co-op.", target: 1, valFn: (s) => (s.isCoop && Array.isArray(s.coredBodies) && s.coredBodies.includes("sun") ? 1 : 0) },
+  ];
 
   const ACHIEVEMENTS = buildAchievements();
 
@@ -551,11 +577,24 @@
         newlyUnlocked.push(ach);
       }
     }
-    // Evaluate Earth 1000 achievements + Space achievements (returned cleanly for toast alerts)
+    // Evaluate Earth 1000 achievements + Space achievements + Co-op achievements
     const Space = window.MinerApp.Space;
     if (Space && typeof Space.evaluateSpaceAchievements === "function") {
       const spNew = Space.evaluateSpaceAchievements(state);
       for (let i = 0; i < spNew.length; i++) newlyUnlocked.push(spNew[i]);
+    }
+    if (state && state.isCoop) {
+      if (!Array.isArray(state.unlockedCoopAch)) state.unlockedCoopAch = [];
+      const coopSet = new Set(state.unlockedCoopAch);
+      for (let i = 0; i < COOP_ACHIEVEMENTS.length; i++) {
+        const ca = COOP_ACHIEVEMENTS[i];
+        if (coopSet.has(ca.id)) continue;
+        if (ca.valFn(state, agg) >= ca.target) {
+          coopSet.add(ca.id);
+          state.unlockedCoopAch.push(ca.id);
+          newlyUnlocked.push(ca);
+        }
+      }
     }
     return newlyUnlocked;
   }
@@ -563,20 +602,27 @@
   function getCombinedCounts(state, bytes) {
     const earthUnlocked = countUnlocked(bytes);
     const Space = window.MinerApp.Space;
-    if (!state || !state.spaceUnlocked || !Space || typeof Space.getVisibleSpaceAchievements !== "function") {
-      return { unlocked: earthUnlocked, total: TOTAL_ACHIEVEMENTS, spaceUnlocked: 0, spaceTotal: 0 };
-    }
-    const vis = Space.getVisibleSpaceAchievements(state);
-    const unlockedSet = new Set(state.unlockedSpaceAch || []);
+    const hasSpace = !!(state && state.spaceUnlocked && Space && typeof Space.getVisibleSpaceAchievements === "function");
     let spDone = 0;
-    for (let i = 0; i < vis.length; i++) {
-      if (unlockedSet.has(vis[i].id)) spDone++;
+    let spTotal = 0;
+    if (hasSpace) {
+      const vis = Space.getVisibleSpaceAchievements(state);
+      const unlockedSet = new Set(state.unlockedSpaceAch || []);
+      spTotal = vis.length;
+      for (let i = 0; i < vis.length; i++) {
+        if (unlockedSet.has(vis[i].id)) spDone++;
+      }
     }
+    const coopDone = state && Array.isArray(state.unlockedCoopAch) ? state.unlockedCoopAch.length : 0;
+    const showCoop = !!(state && (state.isCoop || coopDone > 0));
+    const coopTotal = showCoop ? COOP_ACHIEVEMENTS.length : 0;
     return {
-      unlocked: earthUnlocked + spDone,
-      total: TOTAL_ACHIEVEMENTS + vis.length,
+      unlocked: earthUnlocked + spDone + coopDone,
+      total: TOTAL_ACHIEVEMENTS + spTotal + coopTotal,
       spaceUnlocked: spDone,
-      spaceTotal: vis.length,
+      spaceTotal: spTotal,
+      coopUnlocked: coopDone,
+      coopTotal,
     };
   }
 
@@ -597,6 +643,7 @@
     ACH_TIERS,
     ACH_CATEGORIES,
     ACHIEVEMENTS,
+    COOP_ACHIEVEMENTS,
     decodeBits,
     encodeBits,
     isUnlocked,

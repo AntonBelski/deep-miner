@@ -49,6 +49,7 @@
       this.mineralBalanceVersion = MINERAL_BALANCE_VERSION;
       this.teleportSpreadVersion = TELEPORT_SPREAD_VERSION;
       this.band4500Version = BAND_4500_VERSION;
+      this.oreFreqMult = 1.0;
       this.version = 1;
       this.dirty = true;
       this._cachedWorldJson = null;
@@ -234,8 +235,9 @@
       }
     }
 
-    generate(seed = Date.now()) {
+    generate(seed = Date.now(), oreFreqMult = 1.0) {
       this.seed = (seed >>> 0) || 48271;
+      this.oreFreqMult = Math.max(0.5, Number(oreFreqMult) || 1.0);
       this.clearExplored();
       this.dirty = true;
       this.version++;
@@ -380,7 +382,7 @@
             if (effR >= 930) continue;
             if (this.getType(c, r) !== TILE.DIRT) continue;
             const depthFrac = Math.max(0, Math.min(1, effR / 929));
-            const targetTileFreq = 0.026 + depthFrac * 0.032;
+            const targetTileFreq = Math.min(0.45, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
             if (rand() >= targetTileFreq) continue;
             const pool = [];
             let totalW = 0;
@@ -409,7 +411,7 @@
           continue;
         }
         const depthFrac = Math.max(0, Math.min(1, baseEffR / 929));
-        const targetTileFreq = 0.026 + depthFrac * 0.032;
+        const targetTileFreq = Math.min(0.45, (0.026 + depthFrac * 0.032) * (this.oreFreqMult || 1.0));
 
         const pool = [];
         let totalW = 0;
@@ -1242,6 +1244,7 @@
         seed: this.seed,
         cols: this.cols,
         rows: this.rows,
+        oreFreqMult: this.oreFreqMult || 1.0,
         mineralBalanceVersion: this.mineralBalanceVersion,
         teleportSpreadVersion: this.teleportSpreadVersion,
         band4500Version: this.band4500Version,
@@ -1267,9 +1270,10 @@
       const oldTotal = oldRows * this.cols;
       const isUpgrade = oldRows < this.rows;
       if (isUpgrade) {
-        this.generate(data.seed || Date.now());
+        this.generate(data.seed || Date.now(), Number(data.oreFreqMult) || 1.0);
       } else {
         this.seed = data.seed || this.seed;
+        this.oreFreqMult = Math.max(0.5, Number(data.oreFreqMult) || 1.0);
       }
 
       const copyLimit = isUpgrade ? (oldRows - 1) * this.cols : this.total;

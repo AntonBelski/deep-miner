@@ -7,6 +7,7 @@
   const MinerGame = window.MinerApp.MinerGame;
   const Ach = window.MinerApp.Achievements;
   const Space = window.MinerApp.Space;
+  const Coop = window.MinerApp.Coop;
 
   const {
     TILE_SIZE,
@@ -20,6 +21,10 @@
     CONSUMABLES,
     MISSIONS,
     TELEPORT_GATES,
+    CASH_DIGIT_COLORS,
+    DIFFICULTY_ORDER,
+    DIFFICULTIES,
+    MAX_SAVE_SLOTS,
     getStratumForRow,
     getUpgradeFamily,
   } = C;
@@ -52,8 +57,7 @@
   let tpWheelAccum = 0;
   let tpWheelLastSwitchAt = 0;
   let tpWheelLastEventAt = 0;
-
-  const CASH_DIGIT_COLORS = ["#f8fafc", "#facc15", "#4ade80", "#38bdf8", "#f472b6"];
+  let lastSavedFlashAt = 0;
 
   function formatColoredCashHtml(v) {
     const n = Number(v) || 0;
@@ -140,7 +144,13 @@
     heatFill: document.getElementById("heat-fill"),
     heat: document.getElementById("hud-heat"),
     achCount: document.getElementById("hud-ach-count"),
-    saveBadge: document.getElementById("hud-save-badge"),
+    btnHudSave: document.getElementById("btn-hud-save"),
+    btnHudSaveAs: document.getElementById("btn-hud-save-as"),
+    diffBadge: document.getElementById("hud-diff-badge"),
+    coopPill: document.getElementById("hud-coop-pill"),
+    coopPartnerTxt: document.getElementById("coop-partner-txt"),
+    btnCoopGift: document.getElementById("btn-coop-gift"),
+    btnCoopPing: document.getElementById("btn-coop-ping"),
     dwCtrl: document.getElementById("drill-width-ctrl"),
     dwDec: document.getElementById("dw-dec"),
     dwVal: document.getElementById("dw-val"),
@@ -463,23 +473,40 @@
       }
     }
 
-    if (HUD.saveBadge) {
-      let badgeTxt;
-      let isTest = false;
-      if (IS_TEST_MODE) {
-        badgeTxt = "🧪 TEST MODE (SAVE ISOLATED)";
-        isTest = true;
-      } else {
-        const agoSec = game.lastSavedTime ? Math.max(0, Math.floor((Date.now() - game.lastSavedTime) / 1000)) : 0;
-        badgeTxt = agoSec <= 2 ? "💾 AUTO-SAVED" : "💾 AUTO 1s";
+    if (HUD.btnHudSave) {
+      const justSaved = Date.now() - lastSavedFlashAt < 2000;
+      const dirty = !!game.saveDirty;
+      const txt = justSaved ? "✅ SAVED" : IS_TEST_MODE ? "🧪 TEST SAVE" : dirty ? "💾 SAVE*" : "💾 SAVE";
+      if (hudCache.btnHudSave !== txt) {
+        hudCache.btnHudSave = txt;
+        HUD.btnHudSave.textContent = txt;
       }
-      if (hudCache.saveBadge !== badgeTxt) {
-        hudCache.saveBadge = badgeTxt;
-        HUD.saveBadge.textContent = badgeTxt;
+      HUD.btnHudSave.classList.toggle("unsaved", dirty && !justSaved && !IS_TEST_MODE);
+      HUD.btnHudSave.classList.toggle("just-saved", justSaved);
+      HUD.btnHudSave.classList.toggle("test-mode", IS_TEST_MODE);
+    }
+    if (HUD.diffBadge) {
+      const dDef = game.getDifficultyDef ? game.getDifficultyDef() : DIFFICULTIES.canonical;
+      const dTxt = dDef.name.toUpperCase();
+      if (hudCache.diffTxt !== dTxt) {
+        hudCache.diffTxt = dTxt;
+        HUD.diffBadge.textContent = dTxt;
+        HUD.diffBadge.style.borderColor = dDef.color;
+        HUD.diffBadge.style.color = dDef.color;
       }
-      if (hudCache.saveBadgeTest !== isTest) {
-        hudCache.saveBadgeTest = isTest;
-        HUD.saveBadge.classList.toggle("test-mode", isTest);
+    }
+    if (HUD.coopPill) {
+      const inCoop = !!st.isCoop;
+      HUD.coopPill.classList.toggle("hidden", !inCoop);
+      if (inCoop && HUD.coopPartnerTxt) {
+        const pt = game.coopPartner;
+        const pTxt = pt
+          ? `${pt.online ? "🟢" : "⚪"} ${pt.nickname || "Partner"}${pt.online && pt.bodyId ? ` (${pt.bodyId})` : ""}`
+          : "🟡 Waiting for Partner...";
+        if (hudCache.coopTxt !== pTxt) {
+          hudCache.coopTxt = pTxt;
+          HUD.coopPartnerTxt.textContent = pTxt;
+        }
       }
     }
 
@@ -600,7 +627,6 @@
     }
     sound.playRefuel();
     game.markSaveDirty();
-    game.saveNow();
     refreshHUD();
     renderBuildingModal();
     return true;
@@ -623,7 +649,6 @@
     game.checkMissions();
     game.checkAchievements(false);
     game.markSaveDirty();
-    game.saveNow();
     refreshHUD();
     renderBuildingModal();
     showToast("Minerals Sold!", `Cashed in +$${totalVal.toLocaleString()}!`, "good");
@@ -650,7 +675,6 @@
     }
     sound.playRepair();
     game.markSaveDirty();
-    game.saveNow();
     refreshHUD();
     renderBuildingModal();
     return true;
@@ -693,7 +717,8 @@
     game.keys = {};
     game.clearPathState();
     bldCard.classList.toggle("wide-ach", id === "achievements" || (id === "teleport" && !!game.state.spaceUnlocked));
-    bldCard.classList.toggle("wide-hq", id === "hq");
+    bldCard.classList.toggle("wide-hq", id === "hq" || id === "saves");
+    bldCard.classList.toggle("wide-smelter", id === "sell");
     buildingModal.classList.remove("hidden");
     renderBuildingModal();
     wakeLoop();
@@ -709,6 +734,7 @@
     buildingModal.classList.add("hidden");
     bldCard.classList.remove("wide-ach");
     bldCard.classList.remove("wide-hq");
+    bldCard.classList.remove("wide-smelter");
     bldBody.innerHTML = "";
     game.modalOpen = false;
     game.paused =
@@ -737,22 +763,24 @@
       const spRow = st.spaceUnlocked && stats.maxSpaceFuel > 0
         ? `<div class="row-card" style="border-color:#00e5a0;">
             <div class="row-card-info">
-              <h4>🚀 Space Fuel Reserve: ${Math.round(st.spaceFuel || 0)} / ${stats.maxSpaceFuel} sF</h4>
+              <h4>🚀 Space Fuel Reserve: ${formatGaugeNum(st.spaceFuel || 0, 0)} / ${formatGaugeNum(stats.maxSpaceFuel, 0)} sF</h4>
               <p>Propellant Price: $${SPACE_FUEL_PRICE_PER_UNIT} per unit · Refilled on <strong>ENTER</strong></p>
             </div>
-            <button class="cta-btn primary" id="act-spfuel-full" ${spMissing < 0.1 || st.money < spMinCost ? "disabled" : ""}>FILL SPACE ($${spCost.toLocaleString()})${spEnterBadge}</button>
+            <button class="cta-btn action-cash-btn space-border" id="act-spfuel-full" ${spMissing < 0.1 || st.money < spMinCost ? "disabled" : ""}><div>FILL SPACE${spEnterBadge}</div><div class="cash-price-line">${formatColoredCashHtml(spCost)}</div></button>
           </div>`
         : "";
 
+      const fuelBtnLabel = st.money >= fullCost ? "FILL FULL [ENTER]" : "TOP UP [ENTER]";
+      const fuelBtnVal = st.money >= fullCost ? fullCost : Math.floor(st.money);
       bldBody.innerHTML = `
         <div class="row-card">
           <div class="row-card-info">
-            <h4>Tank Level: ${st.fuel.toFixed(1)} / ${stats.maxFuel} L</h4>
+            <h4>Tank Level: ${formatGaugeNum(st.fuel, 1)} / ${formatGaugeNum(stats.maxFuel, 0)} L</h4>
             <p>Price: $${FUEL_PRICE_PER_LITER.toFixed(2)} per Liter · Press <strong>ENTER</strong> to refuel</p>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button class="cta-btn" id="act-fuel-10" ${missing < 0.2 || st.money < cost10 ? "disabled" : ""}>+10 L ($${cost10})</button>
-            <button class="cta-btn primary" id="act-fuel-full" ${missing < 0.2 || st.money < 1 ? "disabled" : ""}>${st.money >= fullCost ? `FILL FULL ($${fullCost})` : `TOP UP ($${st.money})`} [ENTER]</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="cta-btn" id="act-fuel-10" ${missing < 0.2 || st.money < cost10 ? "disabled" : ""}>+10 L ($${formatGaugeNum(cost10, 0)})</button>
+            <button class="cta-btn action-cash-btn" id="act-fuel-full" ${missing < 0.2 || st.money < 1 ? "disabled" : ""}><div>${fuelBtnLabel}</div><div class="cash-price-line">${formatColoredCashHtml(fuelBtnVal)}</div></button>
           </div>
         </div>
         ${spRow}
@@ -769,7 +797,6 @@
         game.markSaveDirty();
         refreshHUD();
         renderBuildingModal();
-        game.saveNow();
       };
       const bFull = document.getElementById("act-fuel-full");
       if (bFull) bFull.onclick = () => performRefuelAction();
@@ -792,9 +819,9 @@
         <div class="row-card">
           <div class="row-card-info">
             <h4>Cargo Bay: ${game.getCargoUsedSlots()} / ${stats.maxCargo} slots (${st.cargo.length} ores)</h4>
-            <p>Total Shipment Value: <strong style="color:#facc15">$${totalVal.toLocaleString()}</strong> · Press <strong>ENTER</strong> to sell</p>
+            <p>Total Shipment Value: <strong>${formatColoredCashHtml(totalVal)}</strong> · Press <strong>ENTER</strong> to sell</p>
           </div>
-          <button class="cta-btn primary" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}>💰 SELL ALL ($${totalVal.toLocaleString()}) [ENTER]</button>
+          <button class="cta-btn action-cash-btn" id="act-sell-all" ${st.cargo.length === 0 ? "disabled" : ""}><div>💰 SELL ALL [ENTER]</div><div class="cash-price-line">${formatColoredCashHtml(totalVal)}</div></button>
         </div>
         ${
           list.length === 0
@@ -805,9 +832,9 @@
                 <div class="row-card">
                   <div class="row-card-info">
                     <h4><span class="ore-swatch" style="background:${g.color}"></span>${g.name} × ${g.count}${(g.slots || 1) > 1 ? ` <span class="slot-badge">${g.slots} slots ea</span>` : ""}</h4>
-                    <p>$${g.value.toLocaleString()} each</p>
+                    <p>${formatColoredCashHtml(g.value)} each</p>
                   </div>
-                  <strong style="color:#facc15">$${g.total.toLocaleString()}</strong>
+                  <strong style="text-align:right;">${formatColoredCashHtml(g.total)}</strong>
                 </div>`
                 )
                 .join("")
@@ -926,26 +953,23 @@
               tr.id === "spaceWarp"
                 ? `<br/><span style="color:#c084fc">Max Coast Warp: ${(cur.maxWarp || 1).toLocaleString()}×${next ? ` → ${(next.maxWarp || 1).toLocaleString()}×` : " (MAX)"}</span>`
                 : "";
-            const mapHint =
-              tr.id === "mapRange"
-                ? `<br/><span style="color:#7dd3fc">Current: ${cur.summary}${next ? ` · Next: ${next.summary}` : ""}</span>`
-                : "";
             const tpHint =
               tr.id === "tpScanner"
                 ? `<br/><span style="color:#e879f9">${lv > 0 ? `Current: ~${(cur.depthM || 1000).toLocaleString()}m` : "Current: Inactive"}${next ? ` · Next: ~${(next.depthM || 1000).toLocaleString()}m` : ""}</span>`
                 : "";
             const titleLvTxt = tr.id === "tpScanner" ? `${tr.icon} ${tr.name} — ${cur.name}` : `${tr.icon} ${tr.name} — Lv.${lv} (${cur.name})`;
+            const nextCost = next ? game.getAdjustedUpgradeCost(next.cost) : 0;
 
             return `
               <div class="row-card upg-card" style="border-color:${curFam.color};">
                 <div class="row-card-info">
                   <h4>${titleLvTxt} <span style="color:${curFam.color};font-size:11px;">[${curFam.label}]</span></h4>
-                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${spWarpHint}${mapHint}${tpHint}</p>
+                  <p>${tr.desc}${unlockHint}${fuelHint}${cargoHint}${engineHint}${coolerHint}${walleHint}${spEngHint}${spFuelHint}${spWarpHint}${tpHint}</p>
                   ${pips ? `<div class="pip-bar">${pips}</div>` : ""}
                 </div>
                 ${
                   next
-                    ? `<button class="cta-btn upg-buy-btn" data-upg="${tr.id}" style="border-color:${nextFam.color};" ${st.money < next.cost ? "disabled" : ""}><div>${next.name}</div><div class="upg-price-line">${formatColoredCashHtml(next.cost)}</div></button>`
+                    ? `<button class="cta-btn upg-buy-btn" data-upg="${tr.id}" style="border-color:${nextFam.color};" ${st.money < nextCost ? "disabled" : ""}><div>${next.name}</div><div class="upg-price-line">${formatColoredCashHtml(nextCost)}</div></button>`
                     : `<strong class="upg-maxed-col" style="color:${curFam.color}">MAXED</strong>`
                 }
               </div>
@@ -966,11 +990,12 @@
             const tiers = Space ? Space.getMergedTiers(tid) : tr.tiers;
             const lv = st.upgrades[tid] || 0;
             const next = tiers[lv + 1];
-            if (!next || (Space && !Space.isTierUnlocked(next, st, lv, lv + 1)) || st.money < next.cost) {
+            const nextCost = next ? game.getAdjustedUpgradeCost(next.cost) : 0;
+            if (!next || (Space && !Space.isTierUnlocked(next, st, lv, lv + 1)) || st.money < nextCost) {
               sound.playDenied();
               return;
             }
-            st.money -= next.cost;
+            st.money -= nextCost;
             st.upgrades[tid] = lv + 1;
             if (tid === "fuel") st.fuel = Math.min(next.maxFuel, st.fuel + 12);
             if (tid === "walleFlight" && next.canFly) st.spaceFuel = Math.max(st.spaceFuel || 0, Space ? (Space.SPACE_FUEL_TIERS[0]?.maxSpaceFuel || 20) : 20);
@@ -979,7 +1004,6 @@
             game.invalidateStats();
             sound.playUpgrade();
             game.checkAchievements(false);
-            game.saveNow();
             refreshHUD();
             renderBuildingModal();
             showToast("Upgraded!", `${tr.name}: ${next.name}`, "good");
@@ -1013,7 +1037,6 @@
             game.checkAchievements(false);
             game.markSaveDirty();
             sound.playCash();
-            game.saveNow();
             refreshHUD();
             renderBuildingModal();
           };
@@ -1077,7 +1100,7 @@
 
         <div class="save-box">
           <div class="row-card-info">
-            <h4>💾 Backup, Export &amp; Import (${IS_TEST_MODE ? `TEST MODE — Isolated · Save: ~${saveKb} KB` : `Auto-saving every 1s · Save: ${saveKb} KB · Last: ${lastTimeStr}`})</h4>
+            <h4>💾 Backup, Export &amp; Import (${IS_TEST_MODE ? `TEST MODE — Isolated · Save: ~${saveKb} KB` : `Manual Save Only · Save: ${saveKb} KB · Last: ${lastTimeStr}`})</h4>
             <p>Back up your mine locally as JSON or paste a backup anytime so progress is never lost.</p>
           </div>
           <div class="save-actions-row">
@@ -1114,10 +1137,12 @@
           ].map((m) => {
             const mined = (st.mineralsMined && st.mineralsMined[m.id]) || 0;
             const slotBadge = (m.slots || 1) > 1 ? ` <span class="slot-badge">${m.slots}s</span>` : "";
-            const shortVal = formatCashShort(m.value);
-            return `<div class="mineral-chip" title="${m.name} — $${m.value.toLocaleString()}">
+            const adjVal = game.getAdjustedOreValue ? game.getAdjustedOreValue(m.value) : m.value;
+            const valLabel = mined > 0 ? formatCashShort(adjVal) : "???";
+            const tip = mined > 0 ? `${m.name} — $${adjVal.toLocaleString()}` : `${m.name} — Mine 1 to reveal price`;
+            return `<div class="mineral-chip" title="${tip}">
               <div class="mineral-chip-top">
-                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> (${shortVal})${slotBadge}</span>
+                <span><span class="ore-swatch" style="background:${m.color}"></span><strong>${m.name}</strong> (${valLabel})${slotBadge}</span>
                 <span style="color:${drillLv >= m.minDrillLv ? "#4ade80" : "#f87171"};white-space:nowrap;">Lv.${m.minDrillLv}</span>
               </div>
               <div class="mineral-chip-mined">Mined: <strong style="color:${mined > 0 ? "#facc15" : "#64748b"}">${mined.toLocaleString()}</strong></div>
@@ -1200,7 +1225,6 @@
         }
         game.resetState(true);
         clearHudCache();
-        game.saveNow(true);
         refreshHUD();
         closeBuildingModal();
         game.render();
@@ -2154,10 +2178,13 @@
       const agg = Ach.computeAggregates(st);
       const spaceVis = st.spaceUnlocked && Space ? Space.getVisibleSpaceAchievements(st) : [];
       const unlockedSp = new Set(st.unlockedSpaceAch || []);
-      const combined = Ach.ACHIEVEMENTS.map((a) => ({ ...a, isSpace: false, done: Ach.isUnlocked(game.achBits, a.idx) }));
-      spaceVis.forEach((sa, si) => {
+      const unlockedCoop = new Set(st.unlockedCoopAch || []);
+      const showCoopAch = !!(st.isCoop || unlockedCoop.size > 0);
+      const coopList = showCoopAch && Array.isArray(Ach.COOP_ACHIEVEMENTS) ? Ach.COOP_ACHIEVEMENTS : [];
+      const combined = Ach.ACHIEVEMENTS.map((a) => ({ ...a, isSpace: false, isCoop: false, done: Ach.isUnlocked(game.achBits, a.idx) }));
+      spaceVis.forEach((sa) => {
         combined.push({
-          idx: Ach.ACHIEVEMENTS.length + si,
+          idx: combined.length,
           id: sa.id,
           cat: "space",
           tier: sa.tier,
@@ -2165,7 +2192,23 @@
           desc: sa.desc,
           target: 1,
           isSpace: true,
+          isCoop: false,
           done: unlockedSp.has(sa.id),
+        });
+      });
+      coopList.forEach((ca) => {
+        combined.push({
+          idx: combined.length,
+          id: ca.id,
+          cat: "coop",
+          tier: ca.tier,
+          name: ca.name,
+          desc: ca.desc,
+          target: ca.target,
+          isSpace: false,
+          isCoop: true,
+          valFn: ca.valFn,
+          done: unlockedCoop.has(ca.id),
         });
       });
 
@@ -2197,7 +2240,7 @@
         })
         .join("");
 
-      const cats = Ach.ACH_CATEGORIES.slice();
+      const cats = Ach.ACH_CATEGORIES.filter((c) => c.id !== "coop" || showCoopAch);
       if (st.spaceUnlocked && spaceVis.length > 0) {
         cats.push({ id: "space", label: `Cosmos (${spaceVis.length})` });
       }
@@ -2239,7 +2282,11 @@
         }
         const done = a.done;
         const ti = Ach.ACH_TIERS[a.tier];
-        const prog = a.isSpace ? { cur: done ? 1 : 0, target: 1 } : Ach.getProgress(st, idx, agg);
+        const prog = a.isSpace
+          ? { cur: done ? 1 : 0, target: 1 }
+          : a.isCoop
+            ? { cur: Math.min(a.target, Math.max(0, a.valFn ? a.valFn(st, agg) : 0)), target: a.target }
+            : Ach.getProgress(st, idx, agg);
         detailEl.style.borderColor = done ? ti.color : "#475569";
         detailEl.innerHTML = `
           <div class="ach-detail-top">
@@ -2281,6 +2328,120 @@
       };
       gridEl.addEventListener("mouseover", onSquareInspect);
       gridEl.addEventListener("click", onSquareInspect);
+    } else if (currentBuildingId === "saves") {
+      bldTitle.textContent = "📁 SAVE SLOTS (UP TO 10) — MANUAL SAVE ONLY";
+      const slots = game.getSaveSlotsIndex();
+      const activeIdx = game.getActiveSlotIndex();
+      const usedCount = slots.filter((s) => s && !s.empty).length;
+      const cardsHtml = slots.map((slot, i) => {
+        const isActive = activeIdx === i;
+        const dDef = DIFFICULTIES[slot?.difficulty || "canonical"] || DIFFICULTIES.canonical;
+        if (!slot || slot.empty) {
+          return `
+            <div class="save-slot-card">
+              <div>
+                <strong style="color:#64748b;">Slot #${i + 1} — Empty</strong>
+                <div style="font-size:10px;color:#475569;">Click Save Here to store your current run.</div>
+              </div>
+              <div class="save-slot-actions">
+                <button class="cta-btn primary" data-slot-save="${i}">💾 Save Here</button>
+              </div>
+            </div>`;
+        }
+        const dateStr = slot.savedAt ? new Date(slot.savedAt).toLocaleString() : "Saved";
+        return `
+          <div class="save-slot-card${isActive ? " active" : ""}${slot.isCoop ? " coop" : ""}">
+            <div>
+              <strong>Slot #${i + 1} · ${slot.name || `Mine #${i + 1}`}${isActive ? ` <span style="color:#4ade80;font-size:10px;">[ACTIVE]</span>` : ""}${slot.isCoop ? ` <span style="color:#22d3ee;font-size:10px;">[CO-OP: ${slot.coopRoomName || slot.coopRoomKey}]</span>` : ""}</strong>
+              <div style="font-size:10px;color:#94a3b8;">
+                <span style="color:${dDef.color};font-weight:900;">${dDef.name.toUpperCase()}</span> · Depth: ${(slot.depthM || 0).toLocaleString()}m · Cash: ${formatCashShort(slot.money || 0)} · ${dateStr}
+              </div>
+            </div>
+            <div class="save-slot-actions">
+              <button class="cta-btn" data-slot-save="${i}">${isActive ? "💾 Overwrite" : "💾 Save"}</button>
+              <button class="cta-btn primary" data-slot-load="${i}">▶ Load</button>
+              <button class="cta-btn" data-slot-rename="${i}" title="Rename">✏️</button>
+              <button class="cta-btn" data-slot-del="${i}" style="border-color:#ef4444;color:#fca5a5;" title="Delete">🗑️</button>
+            </div>
+          </div>`;
+      }).join("");
+
+      bldBody.innerHTML = `
+        <div class="row-card" style="border-color:#38bdf8;">
+          <div class="row-card-info">
+            <h4>${usedCount} / ${MAX_SAVE_SLOTS} Slots Used · Active: ${activeIdx !== null ? `Slot #${activeIdx + 1}` : "Unsaved Run"}</h4>
+            <p>Auto-save is <strong>OFF</strong>. Click <strong>💾 SAVE</strong> anytime to overwrite your active slot${st.isCoop ? " (syncs BOTH Co-op players!)" : ""}.</p>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="text" id="save-slot-name-input" class="save-input" maxlength="32" value="${(st.saveName || "").replace(/"/g, "&quot;")}" placeholder="Save name..." />
+          </div>
+        </div>
+        <div class="save-slot-grid">${cardsHtml}</div>
+      `;
+
+      bldBody.querySelectorAll("[data-slot-save]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.slotSave);
+          const nm = document.getElementById("save-slot-name-input")?.value?.trim() || null;
+          const res = game.saveToSlot(i, nm);
+          if (!res.ok) {
+            sound.playDenied();
+            showToast("Save Failed", res.error || "Could not write slot.", "warn");
+            return;
+          }
+          lastSavedFlashAt = Date.now();
+          sound.playUpgrade();
+          refreshHUD();
+          renderBuildingModal();
+          showToast("Saved!", `Progress saved to Slot #${i + 1}${st.isCoop ? " & synced to Co-op room!" : "!"}`, "good");
+        };
+      });
+      bldBody.querySelectorAll("[data-slot-load]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.slotLoad);
+          const res = game.loadFromSlot(i);
+          if (!res.ok) {
+            sound.playDenied();
+            showToast("Load Failed", res.error || "Could not load slot.", "warn");
+            return;
+          }
+          if (res.isCoop && Coop && res.state.coopRoomKey) {
+            reconnectCoopFromState(res.state);
+          } else {
+            game.detachCoopSession();
+          }
+          clearHudCache();
+          sound.playTeleport();
+          closeBuildingModal();
+          refreshHUD();
+          game.render();
+          wakeLoop();
+          showToast("Loaded!", `Resumed Slot #${i + 1} (${res.state.saveName || "Mine"}).`, "good");
+        };
+      });
+      bldBody.querySelectorAll("[data-slot-rename]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.slotRename);
+          const next = window.prompt(`Rename Slot #${i + 1}:`, slots[i]?.name || "");
+          if (next && game.renameSlot(i, next)) renderBuildingModal();
+        };
+      });
+      bldBody.querySelectorAll("[data-slot-del]").forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.slotDel);
+          if (btn.dataset.armed !== "1") {
+            btn.dataset.armed = "1";
+            btn.textContent = "Confirm?";
+            setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = "0"; btn.textContent = "🗑️"; } }, 3500);
+            return;
+          }
+          game.deleteSlot(i);
+          sound.playRockBreak();
+          refreshHUD();
+          renderBuildingModal();
+          showToast("Slot Cleared", `Deleted Slot #${i + 1}.`, "info");
+        };
+      });
     }
   }
 
@@ -2374,14 +2535,18 @@
       info.cargoLost.length > 0
         ? info.cargoLost.map((c) => c.name).slice(0, 12).join(", ") + (info.cargoLost.length > 12 ? "..." : "")
         : "None";
+    const feePct = Math.round(((game.getDifficultyDef && game.getDifficultyDef().rescueFee) ?? 0.35) * 100);
     document.getElementById("death-details").innerHTML = `
       <div><strong>Unsold Cargo Lost:</strong> ${info.cargoLost.length} ores (${listHtml}) — worth <strong>$${info.cargoLostValue.toLocaleString()}</strong></div>
-      <div><strong>35% Rescue Tow Fee Deducted:</strong> <span style="color:#f87171">-$${info.fee.toLocaleString()}</span></div>
+      <div><strong>${feePct}% Rescue Tow Fee Deducted:</strong> <span style="color:#f87171">-$${info.fee.toLocaleString()}</span></div>
       <div><strong>Remaining Cash:</strong> <span style="color:#facc15">$${info.remainingMoney.toLocaleString()}</span></div>
       <div><strong>Respawned At:</strong> <span style="color:#22d3ee">${info.respawnLabel || "Earth Surface Teleport Hub"}</span></div>
       <div style="color:#94a3b8;margin-top:6px;">Watch your red return tick on the Fuel Gauge before digging too deep!</div>
     `;
     deathModal.classList.remove("hidden");
+    if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+    const okBtn = document.getElementById("btn-death-ok");
+    if (okBtn && typeof okBtn.focus === "function") okBtn.focus();
     wakeLoop();
   };
   game.onVictory = (info) => {
@@ -2414,6 +2579,37 @@
       `;
     }
     victoryModal.classList.remove("hidden");
+    if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+    const vBtn = document.getElementById("btn-victory-continue");
+    if (vBtn && typeof vBtn.focus === "function") vBtn.focus();
+    wakeLoop();
+  };
+  game.onDifficultyEnding = (info) => {
+    const modal = document.getElementById("victory-modal");
+    const badge = modal.querySelector(".title-badge");
+    const heading = modal.querySelector("h2");
+    const sub = modal.querySelector(".subtitle");
+    const btn = document.getElementById("btn-victory-continue");
+    if (info.mode === "medium") {
+      if (badge) badge.textContent = "✨ MEDIUM CAMPAIGN COMPLETE";
+      if (heading) heading.textContent = "ANTIPODE LEVITATION ACHIEVED!";
+      if (sub) sub.innerHTML = `You reached <strong>10,000m</strong> and hovered above the reversed sky! Medium Mode ends here — try <strong>Hard</strong> for The Moon, <strong>Extreme</strong> for the Solar System, or <strong>Canonical</strong> for full challenge.`;
+      if (btn) btn.textContent = "⛏️ KEEP PLAYING";
+    } else if (info.mode === "hard") {
+      if (badge) badge.textContent = "🌙 HARD CAMPAIGN COMPLETE";
+      if (heading) heading.textContent = "LUNAR CORE CONQUERED!";
+      if (sub) sub.innerHTML = `You shattered <strong>The Moon's Core</strong>! Hard Mode ends here — start <strong>Extreme</strong> or <strong>Canonical</strong> to explore Mars, Jupiter, Saturn &amp; The Sun!`;
+      if (btn) btn.textContent = "🌙 KEEP EXPLORING";
+    }
+    document.getElementById("victory-details").innerHTML = `
+      <div><strong>Total Cash:</strong> <span style="color:#4ade80">$${info.money.toLocaleString()}</span></div>
+      <div><strong>Blocks Excavated:</strong> ${info.blocksDug.toLocaleString()}</div>
+      <div><strong>Rescues:</strong> ${info.deaths}</div>
+    `;
+    victoryModal.classList.remove("hidden");
+    if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+    const vBtn = document.getElementById("btn-victory-continue");
+    if (vBtn && typeof vBtn.focus === "function") vBtn.focus();
     wakeLoop();
   };
 
@@ -2468,6 +2664,19 @@
       }
     }
     if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) {
+      // Item #7: Enter dismisses Emergency Tow & Rescue and Victory modals!
+      if (!deathModal.classList.contains("hidden")) {
+        e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        document.getElementById("btn-death-ok").click();
+        return;
+      }
+      if (!victoryModal.classList.contains("hidden")) {
+        e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        document.getElementById("btn-victory-continue").click();
+        return;
+      }
       if (!buildingModal.classList.contains("hidden")) {
         e.preventDefault();
         if (currentBuildingId === "sell") {
@@ -2633,13 +2842,11 @@
     game.clearDigHold();
   });
 
-  // Global first-gesture audio & music unlock + unload/background CPU pause guarantee
+  // Global first-gesture audio & music unlock + background CPU pause (NO auto-save per Item #12!)
   document.addEventListener("pointerdown", () => sound.unlock(), { passive: true });
-  window.addEventListener("beforeunload", () => game.saveNow(true));
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       sound.setBackgroundPaused(true);
-      game.saveNow(true);
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -2754,6 +2961,8 @@
   if (btnDieNow) {
     btnDieNow.onclick = () => {
       sound.unlock();
+      if (typeof btnDieNow.blur === "function") btnDieNow.blur();
+      if (!deathModal.classList.contains("hidden")) return;
       if (game.paused && game.modalOpen && currentBuildingId) closeBuildingModal();
       if (!welcomeModal.classList.contains("hidden")) return;
       game.dieNow();
@@ -2764,7 +2973,7 @@
     HUD.dwDec.onclick = () => {
       sound.unlock();
       sound.playUiTick?.(0.95);
-      game.adjustSelectedDrillWidth(-2);
+      game.adjustSelectedDrillWidth(-1);
       refreshHUD();
       wakeLoop();
     };
@@ -2773,9 +2982,63 @@
     HUD.dwInc.onclick = () => {
       sound.unlock();
       sound.playUiTick?.(1.1);
-      game.adjustSelectedDrillWidth(2);
+      game.adjustSelectedDrillWidth(1);
       refreshHUD();
       wakeLoop();
+    };
+  }
+  if (HUD.btnHudSave) {
+    HUD.btnHudSave.onclick = () => {
+      sound.unlock();
+      if (HUD.btnHudSave.blur) HUD.btnHudSave.blur();
+      const active = game.getActiveSlotIndex();
+      if (active === null) {
+        openBuilding("saves");
+        return;
+      }
+      const res = game.saveToSlot(active);
+      if (res.ok) {
+        lastSavedFlashAt = Date.now();
+        sound.playUpgrade();
+        refreshHUD();
+        showToast("Saved!", `Overwrote Slot #${active + 1}${game.state.isCoop ? " & synced to partner!" : "!"}`, "good");
+      } else {
+        sound.playDenied();
+        showToast("Save Failed", res.error || "Storage error", "warn");
+      }
+    };
+  }
+  if (HUD.btnHudSaveAs) {
+    HUD.btnHudSaveAs.onclick = () => {
+      sound.unlock();
+      if (HUD.btnHudSaveAs.blur) HUD.btnHudSaveAs.blur();
+      openBuilding("saves");
+    };
+  }
+  if (HUD.btnCoopGift) {
+    HUD.btnCoopGift.onclick = () => {
+      sound.unlock();
+      const raw = window.prompt(`Send Cash to partner (Balance: $${game.state.money.toLocaleString()}):`, "1000");
+      if (!raw) return;
+      const amt = Math.floor(Number(String(raw).replace(/[^0-9]/g, "")));
+      const res = game.sendCoopCashGift(amt);
+      if (res.ok) {
+        sound.playCash();
+        refreshHUD();
+        showToast("Cash Sent!", `Sent $${res.amount.toLocaleString()} to your Co-op partner!`, "good");
+      } else {
+        sound.playDenied();
+        showToast("Cannot Send", res.error, "warn");
+      }
+    };
+  }
+  if (HUD.btnCoopPing) {
+    HUD.btnCoopPing.onclick = () => {
+      sound.unlock();
+      if (game.sendCoopPing(`Depth ${game.getDepthMeters()}m!`)) {
+        sound.playBraceClick();
+        showToast("Ping Sent!", "Sent your location to your Co-op partner!", "info");
+      }
     };
   }
   if (HUD.shFastLand) {
@@ -2918,10 +3181,10 @@
     wakeLoop();
   };
 
-  // Init World & Save check
+  // Init World & Save check (10-slot manager; manual save only)
   const hasSave = game.loadSave();
   if (!hasSave) {
-    game.world.generate(Date.now());
+    game.world.generate(Date.now(), game.getOreFreqMultiplier());
     if (IS_TEST_MODE && IS_LOCALHOST && Space) {
       game.resetState(false);
     } else {
@@ -2932,53 +3195,268 @@
   refreshHUD();
 
   const btnContinue = document.getElementById("btn-continue");
-  if (hasSave) {
-    btnContinue.classList.remove("hidden");
+  const btnWelcomeSlots = document.getElementById("btn-welcome-slots");
+  const btnWelcomeCoop = document.getElementById("btn-welcome-coop");
+  const welcomePanel = document.getElementById("welcome-panel");
+  let selectedNewDiff = "canonical";
+
+  function updateWelcomeSlotsCount() {
+    if (!btnWelcomeSlots) return;
+    const used = game.getSaveSlotsIndex().filter((s) => s && !s.empty).length;
+    btnWelcomeSlots.textContent = `📁 LOAD SAVE (${used}/${MAX_SAVE_SLOTS})`;
+  }
+  updateWelcomeSlotsCount();
+  if (hasSave) btnContinue.classList.remove("hidden");
+
+  function reconnectCoopFromState(st) {
+    if (!Coop || !st.isCoop || !st.coopRoomKey) return;
+    const sess = new Coop.CoopSession({
+      roomKey: st.coopRoomKey,
+      roomName: st.coopRoomName || st.coopRoomKey,
+      password: st.coopPassword || "",
+      slot: st.coopSlot || 1,
+      nickname: st.coopNickname || `Player ${st.coopSlot || 1}`,
+      onStatusChange: () => refreshHUD(),
+    });
+    game.onCoopUpdate = () => refreshHUD();
+    game.attachCoopSession(sess);
   }
 
   btnContinue.onclick = () => {
     sound.unlock();
+    if (game.state.isCoop && game.state.coopRoomKey) reconnectCoopFromState(game.state);
     welcomeModal.classList.add("hidden");
     game.paused = false;
     refreshHUD();
     wakeLoop();
   };
 
-  let newMineArmed = false;
-  let newMineTimer = null;
-  const btnNewGame = document.getElementById("btn-new-game");
-  btnNewGame.onclick = () => {
-    sound.unlock();
-    const saveExists = !IS_TEST_MODE && !!(localStorage.getItem(C.SAVE_KEY) || localStorage.getItem(C.BACKUP_SAVE_KEY));
-    if (saveExists && !newMineArmed) {
-      newMineArmed = true;
-      btnNewGame.textContent = "⚠️ CLICK AGAIN TO WIPE SAVE";
-      btnNewGame.classList.add("confirm-wipe");
-      clearTimeout(newMineTimer);
-      newMineTimer = setTimeout(() => {
-        newMineArmed = false;
-        btnNewGame.textContent = "⛏️ START NEW MINE";
-        btnNewGame.classList.remove("confirm-wipe");
-      }, 4200);
-      return;
-    }
-    clearTimeout(newMineTimer);
-    newMineArmed = false;
-    btnNewGame.textContent = "⛏️ START NEW MINE";
-    btnNewGame.classList.remove("confirm-wipe");
-    if (!IS_TEST_MODE) {
-      localStorage.removeItem(C.SAVE_KEY);
-      localStorage.removeItem(C.BACKUP_SAVE_KEY);
-    }
-    game.resetState(true);
-    clearHudCache();
-    welcomeModal.classList.add("hidden");
-    game.paused = false;
-    refreshHUD();
-    game.saveNow(true);
-    game.render();
-    wakeLoop();
+  const renderNewSoloPanel = () => {
+    if (!welcomePanel) return;
+    const slots = game.getSaveSlotsIndex();
+    const firstEmpty = slots.findIndex((s) => !s || s.empty);
+    const defaultSlot = firstEmpty >= 0 ? firstEmpty : 0;
+    welcomePanel.classList.remove("hidden");
+    welcomePanel.innerHTML = `
+      <strong style="font-size:12px;color:#facc15;">NEW SOLO EXPEDITION — CHOOSE DIFFICULTY</strong>
+      <div class="diff-grid">
+        ${DIFFICULTY_ORDER.map((id) => {
+          const d = DIFFICULTIES[id];
+          return `<button type="button" class="diff-card${selectedNewDiff === id ? " selected" : ""}" data-pick-diff="${id}" style="border-color:${d.color};">
+            <strong style="color:${d.color};">${d.name}</strong>
+            <span>${d.summary}</span>
+          </button>`;
+        }).join("")}
+      </div>
+      <div class="coop-form-grid">
+        <label class="coop-field">Save Name
+          <input type="text" id="new-solo-name" class="save-input" maxlength="32" value="Mine #${defaultSlot + 1}" />
+        </label>
+        <label class="coop-field">Save Slot (1–10)
+          <select id="new-solo-slot" class="ach-select">
+            ${slots.map((s, i) => `<option value="${i}"${i === defaultSlot ? " selected" : ""}>Slot #${i + 1}${s && !s.empty ? ` (Overwrite: ${s.name})` : " (Empty)"}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="cta-btn" id="btn-cancel-wpanel">Cancel</button>
+        <button type="button" class="cta-btn primary" id="btn-launch-solo">🚀 LAUNCH EXPEDITION</button>
+      </div>
+    `;
+    welcomePanel.querySelectorAll("[data-pick-diff]").forEach((b) => {
+      b.onclick = () => { selectedNewDiff = b.dataset.pickDiff; renderNewSoloPanel(); };
+    });
+    document.getElementById("btn-cancel-wpanel").onclick = () => welcomePanel.classList.add("hidden");
+    document.getElementById("btn-launch-solo").onclick = () => {
+      const slotIdx = Number(document.getElementById("new-solo-slot").value) || 0;
+      const saveName = document.getElementById("new-solo-name").value.trim() || `Mine #${slotIdx + 1}`;
+      game.detachCoopSession();
+      game.resetState(true, { difficulty: selectedNewDiff, saveName, isCoop: false });
+      game.activeSlotIdx = slotIdx;
+      clearHudCache();
+      welcomePanel.classList.add("hidden");
+      welcomeModal.classList.add("hidden");
+      game.paused = false;
+      game.saveToSlot(slotIdx, saveName, false, true);
+      updateWelcomeSlotsCount();
+      refreshHUD();
+      game.render();
+      wakeLoop();
+    };
   };
+
+  const renderWelcomeSlotsPanel = () => {
+    if (!welcomePanel) return;
+    const slots = game.getSaveSlotsIndex();
+    welcomePanel.classList.remove("hidden");
+    welcomePanel.innerHTML = `
+      <strong style="font-size:12px;color:#38bdf8;">LOAD SAVED MINE (10 SLOTS)</strong>
+      <div class="save-slot-grid" style="margin-top:8px;">
+        ${slots.map((s, i) => {
+          if (!s || s.empty) return `<div class="save-slot-card"><span style="color:#64748b;font-size:11px;">Slot #${i + 1} — Empty</span><span></span></div>`;
+          const dDef = DIFFICULTIES[s.difficulty || "canonical"] || DIFFICULTIES.canonical;
+          return `<div class="save-slot-card${s.isCoop ? " coop" : ""}">
+            <div>
+              <strong>Slot #${i + 1} · ${s.name}${s.isCoop ? ` <span style="color:#22d3ee;font-size:10px;">[CO-OP]</span>` : ""}</strong>
+              <div style="font-size:10px;color:#94a3b8;"><span style="color:${dDef.color};font-weight:900;">${dDef.name.toUpperCase()}</span> · ${(s.depthM || 0).toLocaleString()}m · ${formatCashShort(s.money || 0)}</div>
+            </div>
+            <div class="save-slot-actions">
+              <button class="cta-btn primary" data-wload="${i}">▶ Load</button>
+              <button class="cta-btn" data-wdel="${i}" style="border-color:#ef4444;color:#fca5a5;">🗑️</button>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+    `;
+    welcomePanel.querySelectorAll("[data-wload]").forEach((b) => {
+      b.onclick = () => {
+        const res = game.loadFromSlot(Number(b.dataset.wload));
+        if (!res.ok) { showToast("Load Failed", res.error, "warn"); return; }
+        if (res.isCoop && res.state.coopRoomKey) reconnectCoopFromState(res.state);
+        else game.detachCoopSession();
+        clearHudCache();
+        welcomePanel.classList.add("hidden");
+        welcomeModal.classList.add("hidden");
+        game.paused = false;
+        refreshHUD();
+        game.render();
+        wakeLoop();
+      };
+    });
+    welcomePanel.querySelectorAll("[data-wdel]").forEach((b) => {
+      b.onclick = () => {
+        game.deleteSlot(Number(b.dataset.wdel));
+        updateWelcomeSlotsCount();
+        renderWelcomeSlotsPanel();
+      };
+    });
+  };
+
+  const renderWelcomeCoopPanel = () => {
+    if (!welcomePanel) return;
+    const slots = game.getSaveSlotsIndex();
+    const firstEmpty = slots.findIndex((s) => !s || s.empty);
+    const defaultSlot = firstEmpty >= 0 ? firstEmpty : 0;
+    welcomePanel.classList.remove("hidden");
+    welcomePanel.innerHTML = `
+      <strong style="font-size:12px;color:#22d3ee;">👥 2-PLAYER ONLINE CO-OP (2× ORES · SHARED WORLD · SEPARATE MAPS &amp; WALLETS)</strong>
+      <div class="coop-form-grid">
+        <label class="coop-field">Room Name
+          <input type="text" id="coop-room-name" class="save-input" maxlength="48" placeholder="e.g. anton-and-alex" />
+        </label>
+        <label class="coop-field">Password (Optional)
+          <input type="password" id="coop-room-pw" class="save-input" maxlength="64" placeholder="Leave blank for open room" />
+        </label>
+        <label class="coop-field">Your Nickname
+          <input type="text" id="coop-nick" class="save-input" maxlength="24" value="Miner" />
+        </label>
+        <label class="coop-field">Difficulty (Create Only)
+          <select id="coop-diff" class="ach-select">
+            ${DIFFICULTY_ORDER.map((id) => `<option value="${id}"${id === "canonical" ? " selected" : ""}>${DIFFICULTIES[id].name}</option>`).join("")}
+          </select>
+        </label>
+        <label class="coop-field">Local Save Slot
+          <select id="coop-slot" class="ach-select">
+            ${slots.map((s, i) => `<option value="${i}"${i === defaultSlot ? " selected" : ""}>Slot #${i + 1}${s && !s.empty ? ` (Overwrite)` : " (Empty)"}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+        <button type="button" class="cta-btn" id="btn-coop-cancel">Cancel</button>
+        <button type="button" class="cta-btn" id="btn-coop-join" style="border-color:#22d3ee;color:#7dd3fc;">🔗 JOIN ROOM</button>
+        <button type="button" class="cta-btn primary" id="btn-coop-create">✨ CREATE ROOM</button>
+      </div>
+      <div id="coop-status-msg" style="font-size:11px;color:#94a3b8;margin-top:6px;"></div>
+    `;
+    const msgEl = document.getElementById("coop-status-msg");
+    document.getElementById("btn-coop-cancel").onclick = () => welcomePanel.classList.add("hidden");
+    document.getElementById("btn-coop-create").onclick = async () => {
+      const roomName = document.getElementById("coop-room-name").value.trim();
+      const password = document.getElementById("coop-room-pw").value;
+      const nickname = document.getElementById("coop-nick").value.trim() || "Player 1";
+      const difficulty = document.getElementById("coop-diff").value || "canonical";
+      const localSlot = Number(document.getElementById("coop-slot").value) || 0;
+      if (!roomName) { msgEl.textContent = "Enter a room name first."; return; }
+      msgEl.textContent = "Creating Co-op room...";
+      const seed = Date.now();
+      const newState = game.createInitialState({ difficulty, saveName: roomName, isCoop: true, coopRoomName: roomName, coopPassword: password, coopNickname: nickname, coopSlot: 1 });
+      game.state = newState;
+      game.world.generate(seed, game.getOreFreqMultiplier());
+      game.resetPlayerToSurface();
+      const res = await Coop.createRoom({
+        roomName, password, difficulty, nickname, seed,
+        world: game.world.serialize(),
+        myState: game.state,
+        myPlayer: { col: game.player.col, row: game.player.row },
+        shared: game.buildCoopSharedState(),
+      });
+      if (!res.ok) { msgEl.style.color = "#f87171"; msgEl.textContent = res.error; return; }
+      game.state.coopRoomKey = res.roomKey;
+      game.state.coopSlot = res.slot;
+      game.activeSlotIdx = localSlot;
+      game.saveToSlot(localSlot, roomName, true, true);
+      reconnectCoopFromState(game.state);
+      clearHudCache();
+      welcomePanel.classList.add("hidden");
+      welcomeModal.classList.add("hidden");
+      game.paused = false;
+      updateWelcomeSlotsCount();
+      refreshHUD();
+      game.render();
+      wakeLoop();
+      showToast("Co-op Room Created!", `Share "${roomName}" with your partner to play together!`, "good", 6000);
+    };
+    document.getElementById("btn-coop-join").onclick = async () => {
+      const roomName = document.getElementById("coop-room-name").value.trim();
+      const password = document.getElementById("coop-room-pw").value;
+      const nickname = document.getElementById("coop-nick").value.trim() || "Player 2";
+      const localSlot = Number(document.getElementById("coop-slot").value) || 0;
+      if (!roomName) { msgEl.textContent = "Enter the room name to join."; return; }
+      msgEl.textContent = "Joining Co-op room...";
+      const freshInit = game.createInitialState({ isCoop: true, coopRoomName: roomName, coopNickname: nickname });
+      const res = await Coop.joinRoom({ roomName, password, nickname, initialState: freshInit });
+      if (!res.ok) { msgEl.style.color = "#f87171"; msgEl.textContent = res.error; return; }
+      const mergedState = {
+        ...game.createInitialState({ difficulty: res.roomMeta.difficulty, isCoop: true, saveName: res.roomMeta.roomName }),
+        ...(res.myState || {}),
+        difficulty: res.roomMeta.difficulty,
+        isCoop: true,
+        coopRoomKey: res.roomKey,
+        coopRoomName: res.roomName,
+        coopSlot: res.slot,
+        coopPassword: password,
+        coopNickname: res.myNickname || nickname,
+      };
+      game.importSaveObject({ game: "deep_miner", version: 3, state: mergedState, player: res.myPlayer, world: res.world }, false);
+      game.applyCoopSharedState(res.shared);
+      if (Array.isArray(res.liveEdits)) {
+        game._suppressCoopBroadcast = true;
+        res.liveEdits.forEach((b) => {
+          (b.edits || []).forEach(([c, r, t, s]) => game.setActiveTile(c, r, t, s || 0, b.bodyId || "earth"));
+        });
+        game._suppressCoopBroadcast = false;
+      }
+      game.activeSlotIdx = localSlot;
+      game.saveToSlot(localSlot, res.roomName, true, true);
+      reconnectCoopFromState(game.state);
+      clearHudCache();
+      welcomePanel.classList.add("hidden");
+      welcomeModal.classList.add("hidden");
+      game.paused = false;
+      updateWelcomeSlotsCount();
+      refreshHUD();
+      game.render();
+      wakeLoop();
+      showToast("Joined Co-op Room!", `Connected as Player ${res.slot} in "${res.roomName}"!`, "good", 5000);
+    };
+  };
+
+  document.getElementById("btn-new-game").onclick = () => {
+    sound.unlock();
+    renderNewSoloPanel();
+  };
+  if (btnWelcomeSlots) btnWelcomeSlots.onclick = () => { sound.unlock(); renderWelcomeSlotsPanel(); };
+  if (btnWelcomeCoop) btnWelcomeCoop.onclick = () => { sound.unlock(); renderWelcomeCoopPanel(); };
 
   // Render initial frame & start event-driven animation loop
   game.render();

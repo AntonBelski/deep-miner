@@ -21,8 +21,8 @@
   const EARTH_BASE_MAX_SPEED = 14.5;
 
   function getMaxDrillWidthForRadius(radius, id = "") {
-    if (id === "sun") return 65;
-    if (id === "jupiter") return 25;
+    if (id === "sun") return 60;
+    if (id === "jupiter") return 35;
     if (id === "saturn") return 27;
     if (id === "uranus" || id === "neptune") return 21;
     if (id === "earth") return 5;
@@ -33,8 +33,8 @@
     if (radius < 350) return 3;
     if (radius < 1500) return 5;
     if (radius < 6000) return 21;
-    if (radius < 50000) return 25;
-    return 65;
+    if (radius < 50000) return 27;
+    return 60;
   }
 
   function getBodySpeedCaps(body) {
@@ -696,57 +696,57 @@
     { name: "Helios Starcore Aegis V", safeDepth: 999999, lavaMult: 0.0002, cost: 2400000000000000000, family: "helios", req: "core:pluto&visit:sun", solarShield: true },
   ];
 
-  // Drill Bit Lv.12..50 (contiguous, ZERO skipped levels; each core unlocks the next planet's breach drill!)
+  // Drill Bit Lv.12..50 (contiguous, ZERO skipped levels; widths strictly on [1,3,5,7,11,15,21,27,35,45,60]!)
   const EXTRA_DRILL_TIERS = [
-    // Moon (Lv.12-13) + Core Breach -> Mars (Lv.14) [locally smoothed Planetary -> Lunar -> Martian -> Venusian]
+    // Moon (Lv.12-13) + Core Breach -> Mars (Lv.14)
     { name: "Lunar Plasma Auger I", speed: 1850, digWidth: 3, boulder: true, cost: 420000000, family: "lunar", req: "visit:moon", unlocks: "3-Wide · Helium-3 Isotope & Moon Mantle (Lv.12)" },
     { name: "Lunar Core-Bore II", speed: 3400, digWidth: 5, boulder: true, cost: 1180000000, family: "lunar", req: "visit:moon", unlocks: "5-Wide · Mare Tranquil Pearl & Moon Core (Lv.13)" },
     { name: "Mars-Breach Auger III", speed: 5200, digWidth: 5, boulder: true, cost: 2150000000, family: "lunar", req: "core:moon", unlocks: "5-Wide · Breaches Mars Surface (Lv.14)" },
     // Mars (Lv.15-16) + Core Breach -> Venus (Lv.17)
     { name: "Martian Oxide Ripper I", speed: 8400, digWidth: 7, boulder: true, cost: 3500000000, family: "martian", req: "core:moon&visit:mars", unlocks: "7-Wide · Valles Rust Opal & Mars Mantle (Lv.15)" },
-    { name: "Martian Core Cutter II", speed: 13800, digWidth: 9, boulder: true, cost: 5400000000, family: "martian", req: "core:moon&visit:mars", unlocks: "9-Wide · Olympus Craterite & Mars Core (Lv.16)" },
-    { name: "Venus-Breach Cutter III", speed: 21500, digWidth: 9, boulder: true, cost: 7200000000, family: "martian", req: "core:mars", unlocks: "9-Wide · Breaches Venus Surface (Lv.17)" },
+    { name: "Martian Core Cutter II", speed: 13800, digWidth: 7, boulder: true, cost: 5400000000, family: "martian", req: "core:moon&visit:mars", unlocks: "7-Wide · Olympus Craterite & Mars Core (Lv.16)" },
+    { name: "Venus-Breach Cutter III", speed: 21500, digWidth: 7, boulder: true, cost: 7200000000, family: "martian", req: "core:mars", unlocks: "7-Wide · Breaches Venus Surface (Lv.17)" },
     // Venus (Lv.18-19) + Core Breach -> Mercury (Lv.20)
     { name: "Venusian Sulfur Drill I", speed: 34000, digWidth: 11, boulder: true, cost: 9500000000, family: "venusian", req: "core:mars&visit:venus", unlocks: "11-Wide · Aphrodite Topaz & Venus Mantle (Lv.18)" },
-    { name: "Venusian Acid-Diamond II", speed: 54000, digWidth: 13, boulder: true, cost: 22000000000, family: "venusian", req: "core:mars&visit:venus", unlocks: "13-Wide · Venusian Pyro-Gem & Venus Core (Lv.19)" },
-    { name: "Mercury-Breach Lance III", speed: 82000, digWidth: 13, boulder: true, cost: 34000000000, family: "venusian", req: "core:venus", unlocks: "13-Wide · Breaches Mercury Surface (Lv.20)" },
+    { name: "Venusian Acid-Diamond II", speed: 54000, digWidth: 11, boulder: true, cost: 22000000000, family: "venusian", req: "core:mars&visit:venus", unlocks: "11-Wide · Venusian Pyro-Gem & Venus Core (Lv.19)" },
+    { name: "Mercury-Breach Lance III", speed: 82000, digWidth: 11, boulder: true, cost: 34000000000, family: "venusian", req: "core:venus", unlocks: "11-Wide · Breaches Mercury Surface (Lv.20)" },
     // Mercury (Lv.21-22) + Core Breach -> Jupiter (Lv.23, 15-wide!)
-    { name: "Mercurian Sun-Lance I", speed: 128000, digWidth: 13, boulder: true, cost: 52000000000, family: "mercurian", req: "core:venus&visit:mercury", unlocks: "13-Wide · Sun-Baked Iridium & Mercury Mantle (Lv.21)" },
+    { name: "Mercurian Sun-Lance I", speed: 128000, digWidth: 11, boulder: true, cost: 52000000000, family: "mercurian", req: "core:venus&visit:mercury", unlocks: "11-Wide · Sun-Baked Iridium & Mercury Mantle (Lv.21)" },
     { name: "Mercurian Caloris Bore II", speed: 200000, digWidth: 15, boulder: true, cost: 115000000000, family: "mercurian", req: "core:venus&visit:mercury", unlocks: "15-Wide · Caloris Star-Pearl & Mercury Core (Lv.22)" },
     { name: "Jovian-Breach Bore III", speed: 310000, digWidth: 15, boulder: true, cost: 180000000000, family: "mercurian", req: "core:mercury", unlocks: "15-Wide · Breaches Jupiter Surface (Lv.23)" },
     // Jupiter (Lv.24-27) + Core Breach -> Saturn (Lv.28)
-    { name: "Jovian Storm Cutter I", speed: 480000, digWidth: 17, boulder: true, cost: 320000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "17-Wide · Red-Spot Amber (Lv.24)" },
-    { name: "Jovian Pressure Auger II", speed: 750000, digWidth: 19, boulder: true, cost: 680000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "19-Wide · Ionian Sulfur Opal (Lv.25)" },
-    { name: "Jovian Mantle Ripper III", speed: 1180000, digWidth: 21, boulder: true, cost: 1450000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "21-Wide · Ganymede Quartz (Lv.26)" },
-    { name: "Jovian Core Breaker IV", speed: 1850000, digWidth: 25, boulder: true, cost: 2900000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "25-Wide · Europan Abyss Gem & Jupiter Core (Lv.27)" },
-    { name: "Saturn-Breach Shear V", speed: 2900000, digWidth: 25, boulder: true, cost: 4400000000000, family: "jovian", req: "core:jupiter", unlocks: "25-Wide · Breaches Saturn Surface (Lv.28)" },
+    { name: "Jovian Storm Cutter I", speed: 480000, digWidth: 15, boulder: true, cost: 320000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "15-Wide · Red-Spot Amber (Lv.24)" },
+    { name: "Jovian Pressure Auger II", speed: 750000, digWidth: 21, boulder: true, cost: 680000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "21-Wide · Ionian Sulfur Opal (Lv.25)" },
+    { name: "Jovian Mantle Ripper III", speed: 1180000, digWidth: 27, boulder: true, cost: 1450000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "27-Wide · Ganymede Quartz (Lv.26)" },
+    { name: "Jovian Core Breaker IV", speed: 1850000, digWidth: 35, boulder: true, cost: 2900000000000, family: "jovian", req: "core:mercury&visit:jupiter", unlocks: "35-Wide · Europan Abyss Gem & Jupiter Core (Lv.27)" },
+    { name: "Saturn-Breach Shear V", speed: 2900000, digWidth: 35, boulder: true, cost: 4400000000000, family: "jovian", req: "core:jupiter", unlocks: "35-Wide · Breaches Saturn Surface (Lv.28)" },
     // Saturn (Lv.29-32) + Core Breach -> Uranus (Lv.33)
-    { name: "Saturnian Ring-Shear I", speed: 4500000, digWidth: 25, boulder: true, cost: 7200000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "25-Wide · Hexagon Storm Opal (Lv.29)" },
-    { name: "Saturnian Titan Lance II", speed: 7100000, digWidth: 27, boulder: true, cost: 14500000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "27-Wide · Titanian Methane Amber (Lv.30)" },
-    { name: "Saturnian Geyser Saw III", speed: 11200000, digWidth: 27, boulder: true, cost: 28000000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "27-Wide · Enceladus Geyser Gem (Lv.31)" },
-    { name: "Saturnian Halo Bore IV", speed: 17500000, digWidth: 29, boulder: true, cost: 54000000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "29-Wide · Cassini Halo Opal & Saturn Core (Lv.32)" },
-    { name: "Uranus-Breach Bore V", speed: 27500000, digWidth: 29, boulder: true, cost: 82000000000000, family: "saturnian", req: "core:saturn", unlocks: "29-Wide · Breaches Uranus Surface (Lv.33)" },
+    { name: "Saturnian Ring-Shear I", speed: 4500000, digWidth: 35, boulder: true, cost: 7200000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "35-Wide · Hexagon Storm Opal (Lv.29)" },
+    { name: "Saturnian Titan Lance II", speed: 7100000, digWidth: 35, boulder: true, cost: 14500000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "35-Wide · Titanian Methane Amber (Lv.30)" },
+    { name: "Saturnian Geyser Saw III", speed: 11200000, digWidth: 35, boulder: true, cost: 28000000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "35-Wide · Enceladus Geyser Gem (Lv.31)" },
+    { name: "Saturnian Halo Bore IV", speed: 17500000, digWidth: 35, boulder: true, cost: 54000000000000, family: "saturnian", req: "core:jupiter&visit:saturn", unlocks: "35-Wide · Cassini Halo Opal & Saturn Core (Lv.32)" },
+    { name: "Uranus-Breach Bore V", speed: 27500000, digWidth: 35, boulder: true, cost: 82000000000000, family: "saturnian", req: "core:saturn", unlocks: "35-Wide · Breaches Uranus Surface (Lv.33)" },
     // Uranus (Lv.34-36) + Core Breach -> Neptune (Lv.37)
-    { name: "Uranian Cryo-Laser I", speed: 43000000, digWidth: 31, boulder: true, cost: 130000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "31-Wide · Ariel Frost Crystal (Lv.34)" },
-    { name: "Uranian Frost Saw II", speed: 67000000, digWidth: 33, boulder: true, cost: 245000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "33-Wide · Titania Ice Quartz (Lv.35)" },
-    { name: "Uranian Core-Shatter III", speed: 105000000, digWidth: 35, boulder: true, cost: 460000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "35-Wide · Miranda Iceheart & Uranus Core (Lv.36)" },
-    { name: "Neptune-Breach Drill IV", speed: 165000000, digWidth: 35, boulder: true, cost: 690000000000000, family: "uranian", req: "core:uranus", unlocks: "35-Wide · Breaches Neptune Surface (Lv.37)" },
+    { name: "Uranian Cryo-Laser I", speed: 43000000, digWidth: 35, boulder: true, cost: 130000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "35-Wide · Ariel Frost Crystal (Lv.34)" },
+    { name: "Uranian Frost Saw II", speed: 67000000, digWidth: 35, boulder: true, cost: 245000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "35-Wide · Titania Ice Quartz (Lv.35)" },
+    { name: "Uranian Core-Shatter III", speed: 105000000, digWidth: 45, boulder: true, cost: 460000000000000, family: "uranian", req: "core:saturn&visit:uranus", unlocks: "45-Wide · Miranda Iceheart & Uranus Core (Lv.36)" },
+    { name: "Neptune-Breach Drill IV", speed: 165000000, digWidth: 45, boulder: true, cost: 690000000000000, family: "uranian", req: "core:uranus", unlocks: "45-Wide · Breaches Neptune Surface (Lv.37)" },
     // Neptune (Lv.38-40) + Core Breach -> Pluto (Lv.41)
-    { name: "Neptunian Abyss-Bore I", speed: 258000000, digWidth: 37, boulder: true, cost: 1100000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "37-Wide · Dark-Spot Sapphire (Lv.38)" },
-    { name: "Neptunian Storm Lance II", speed: 405000000, digWidth: 39, boulder: true, cost: 2050000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "39-Wide · Nereid Storm Beryl (Lv.39)" },
-    { name: "Neptunian Vortex Drill III", speed: 635000000, digWidth: 41, boulder: true, cost: 3800000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "41-Wide · Triton Vortex Gem & Neptune Core (Lv.40)" },
-    { name: "Pluto-Breach Drill IV", speed: 1000000000, digWidth: 41, boulder: true, cost: 5600000000000000, family: "neptunian", req: "core:neptune", unlocks: "41-Wide · Breaches Pluto Surface (Lv.41)" },
+    { name: "Neptunian Abyss-Bore I", speed: 258000000, digWidth: 45, boulder: true, cost: 1100000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "45-Wide · Dark-Spot Sapphire (Lv.38)" },
+    { name: "Neptunian Storm Lance II", speed: 405000000, digWidth: 45, boulder: true, cost: 2050000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "45-Wide · Nereid Storm Beryl (Lv.39)" },
+    { name: "Neptunian Vortex Drill III", speed: 635000000, digWidth: 45, boulder: true, cost: 3800000000000000, family: "neptunian", req: "core:uranus&visit:neptune", unlocks: "45-Wide · Triton Vortex Gem & Neptune Core (Lv.40)" },
+    { name: "Pluto-Breach Drill IV", speed: 1000000000, digWidth: 45, boulder: true, cost: 5600000000000000, family: "neptunian", req: "core:neptune", unlocks: "45-Wide · Breaches Pluto Surface (Lv.41)" },
     // Pluto (Lv.42-43) + Core Breach -> Sun (Lv.44, 45-wide!)
-    { name: "Plutonian Singularity I", speed: 1580000000, digWidth: 43, boulder: true, cost: 9200000000000000, family: "plutonian", req: "core:neptune&visit:pluto", unlocks: "43-Wide · Kuiper Void Opal (Lv.42)" },
+    { name: "Plutonian Singularity I", speed: 1580000000, digWidth: 45, boulder: true, cost: 9200000000000000, family: "plutonian", req: "core:neptune&visit:pluto", unlocks: "45-Wide · Kuiper Void Opal (Lv.42)" },
     { name: "Plutonian Kuiper Bit II", speed: 2480000000, digWidth: 45, boulder: true, cost: 18500000000000000, family: "plutonian", req: "core:neptune&visit:pluto", unlocks: "45-Wide · Charon Styxium & Pluto Core (Lv.43)" },
     { name: "Solar-Breach Lance III", speed: 3900000000, digWidth: 45, boulder: true, cost: 34000000000000000, family: "plutonian", req: "core:pluto", unlocks: "45-Wide · Breaches The Sun Surface (Lv.44)" },
-    // The Sun (Lv.45-50 -> 49 -> 53 -> 57 -> 61 -> 63 -> 65 wide!)
-    { name: "Helios Corona Cutter I", speed: 6150000000, digWidth: 49, boulder: true, cost: 72000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "49-Wide · Granule Plasma Opal (Lv.45)" },
-    { name: "Helios Flare Lance II", speed: 9700000000, digWidth: 53, boulder: true, cost: 165000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "53-Wide · Chromosphere Flare (Lv.46)" },
-    { name: "Helios Prominence Saw III", speed: 15300000000, digWidth: 57, boulder: true, cost: 360000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "57-Wide · Prominence Amber (Lv.47)" },
-    { name: "Helios Plasma Saw IV", speed: 24200000000, digWidth: 61, boulder: true, cost: 760000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "61-Wide · Convection Ruby (Lv.48)" },
-    { name: "Helios Fusion Auger V", speed: 38200000000, digWidth: 63, boulder: true, cost: 1550000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "63-Wide · Radiative Fusion Gem (Lv.49)" },
-    { name: "Helios Starbreaker VI", speed: 61000000000, digWidth: 65, boulder: true, cost: 3100000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "65-Wide · Singularity Starheart & Sun Core (Lv.50)" },
+    // The Sun (Lv.45-50 -> 45 -> 60 wide!)
+    { name: "Helios Corona Cutter I", speed: 6150000000, digWidth: 45, boulder: true, cost: 72000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "45-Wide · Granule Plasma Opal (Lv.45)" },
+    { name: "Helios Flare Lance II", speed: 9700000000, digWidth: 45, boulder: true, cost: 165000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "45-Wide · Chromosphere Flare (Lv.46)" },
+    { name: "Helios Prominence Saw III", speed: 15300000000, digWidth: 45, boulder: true, cost: 360000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "45-Wide · Prominence Amber (Lv.47)" },
+    { name: "Helios Plasma Saw IV", speed: 24200000000, digWidth: 60, boulder: true, cost: 760000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "60-Wide · Convection Ruby (Lv.48)" },
+    { name: "Helios Fusion Auger V", speed: 38200000000, digWidth: 60, boulder: true, cost: 1550000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "60-Wide · Radiative Fusion Gem (Lv.49)" },
+    { name: "Helios Starbreaker VI", speed: 61000000000, digWidth: 60, boulder: true, cost: 3100000000000000000, family: "helios", req: "core:pluto&visit:sun", unlocks: "60-Wide · Singularity Starheart & Sun Core (Lv.50)" },
   ];
 
   const EXTRA_CARGO_TIERS = [
@@ -907,10 +907,23 @@
     return isSingleReqMet(req, state);
   }
 
+  function isHardBlockedReq(req) {
+    if (!req) return false;
+    const parts = req.split("&");
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i].trim();
+      if (p === "core:moon") return true;
+      if (p.startsWith("core:") && p !== "core:earth") return true;
+      if (p.startsWith("visit:") && p !== "visit:earth" && p !== "visit:moon") return true;
+    }
+    return false;
+  }
+
   function isTierUnlocked(tier, state, curLv, idx) {
     if (C.IS_UNLOCK_ALL_TEST) return true;
     if (!tier || !tier.req) return true;
     if (idx <= curLv) return true;
+    if (state && state.difficulty === "hard" && isHardBlockedReq(tier.req)) return false;
     return isRequirementMet(tier.req, state);
   }
 
@@ -1163,7 +1176,7 @@
 
   // O(1) deterministic macro-cell chunked cosmic ore generator (Small 1-10, Medium 11-49, Big 50+)
   // Plus ~20% ultra-rare exclusive Moon Ores (EXACTLY 1 small vein of 1-10 ores per moon!)
-  function getCosmicChunkMineral(body, c, r, seed) {
+  function getCosmicChunkMineral(body, c, r, seed, oreMult = 1.0) {
     if (body.hasExclusiveOre && body.exclusiveOreIndex) {
       const eh = coordHash(seed || 1337, body.idx + 333, 17, 53);
       const maxR = Math.max(6, Math.min(body.radius - 4, Math.round(body.radius * 0.55)));
@@ -1208,7 +1221,7 @@
         if (rankRoll < 12 && rank > 0) rank--;
 
         const baseChance = rank === 0 ? 150 : rank === 1 ? 105 : rank === 2 ? 75 : rank === 3 ? 52 : rank === 4 ? 38 : 28;
-        const spawnChance = Math.min(350, Math.round(baseChance * densityMult)); // out of 1000
+        const spawnChance = Math.min(850, Math.round(baseChance * densityMult * Math.max(0.5, oreMult))); // out of 1000
         if (((vh >>> 20) % 1000) >= spawnChance) continue;
 
         const sizeRoll = ((vh >>> 4) ^ (vh >>> 14)) % 100;
@@ -1240,7 +1253,7 @@
   }
 
   // O(1) Procedural Cell Generator for any circular planet/moon (and Earth outside its core 42x2000 strip)
-  function getPlanetTile(body, c, r, seed, editsMap) {
+  function getPlanetTile(body, c, r, seed, editsMap, oreMult = 1.0) {
     if (editsMap) {
       const ed = editsMap[`${c},${r}`];
       if (ed !== undefined) return ed;
@@ -1284,9 +1297,9 @@
         if ((ch % 1000) < 10) return { type: TILE.EMPTY, sub: 0 };
       }
 
-      // Exact same mineral frequency & depth-weighted pool as world.js
+      // Exact same mineral frequency & depth-weighted pool as world.js (scaled by difficulty / co-op oreMult)
       const depthFrac = Math.max(0, Math.min(1, effR / 929));
-      const targetTileFreq = 0.026 + depthFrac * 0.032;
+      const targetTileFreq = Math.min(0.72, (0.026 + depthFrac * 0.032) * Math.max(0.5, oreMult));
       const roll = (h % 10000) / 10000;
       if (roll < targetTileFreq) {
         let totalW = 0;
@@ -1344,7 +1357,7 @@
 
     // Chunked cosmic mineral veins (Small 1-10, Medium 11-49, Big 50+)
     if (surfDist >= 1.5) {
-      const mIdx = getCosmicChunkMineral(body, c, r, seed);
+      const mIdx = getCosmicChunkMineral(body, c, r, seed, oreMult);
       if (mIdx > 0) return { type: TILE.MINERAL, sub: mIdx };
     }
 
@@ -1691,6 +1704,18 @@
 
     // Always include Earth
     pushUnique({ body: BODY_BY_ID.earth, kind: "home", color: "#38bdf8" });
+
+    // Hard mode caps progression at Earth & The Moon
+    if (state.difficulty === "hard") {
+      if (BODY_BY_ID.moon) {
+        pushUnique({
+          body: BODY_BY_ID.moon,
+          kind: coredSet.has("moon") ? "moon_home" : "priority",
+          color: coredSet.has("moon") ? "#e2e8f0" : "#fbbf24",
+        });
+      }
+      return targets;
+    }
 
     // Include bodies with a teleport / already visited (planets, Moon, dwarf planet, Sun)
     for (let i = 0; i < SOLAR_BODIES.length; i++) {
